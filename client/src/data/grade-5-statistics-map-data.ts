@@ -2,232 +2,288 @@ import { ArithmeticNode } from './arithmetic-map-data';
 
 export const grade5StatisticsNodes: ArithmeticNode[] = [
     // ==========================================
-    // UNIDAD 1: TABULACIÓN CON FRECUENCIAS ACUMULADAS
+    // UNIDAD 1: MUESTREO, FRECUENCIAS ACUMULADAS E INTERVALOS
     // ==========================================
     {
-        id: 'g5-stat-u1-investigacion-tabulacion',
-        label: 'Tabulación con Frecuencias Acumuladas',
+        id: 'g5-stat-u1-muestreo-acumuladas-intervalos',
+        label: 'Muestreo, Frecuencias Acumuladas e Intervalos',
         level: 0,
         type: 'basic',
         requires: [],
-        description: 'Planificación de una investigación estadística: diseño muestral sin sesgos y cálculo sistemático de frecuencias acumuladas.',
+        description: 'Planificación estadística sin sesgos, cálculo de frecuencias acumuladas (F, H, %acum) y agrupación de datos en intervalos.',
         xOffset: 0,
         behavior: 'container'
     },
     {
-        id: 'g5-stat-diseno-muestra-representativa',
-        label: 'Diseño de Muestras Representativas y Prevención de Sesgos',
+        id: 'g5-stat-muestreo-aleatorio-sesgos',
+        label: 'Muestreo Aleatorio Simple y Detección de Sesgos en la Muestra',
         level: 1,
         type: 'basic',
-        requires: ['g5-stat-u1-investigacion-tabulacion'],
-        description: 'Comprende por qué una muestra debe ser representativa y aleatoria para no generar conclusiones erradas o sesgadas.',
+        requires: ['g5-stat-u1-muestreo-acumuladas-intervalos'],
+        description: 'Comprende la representatividad de la muestra y evita sesgos de selección en encuestas escolares.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 865,
+        additionalQuizzes: [1390]
     },
     {
-        id: 'g5-stat-frecuencias-acumuladas-intro',
-        label: 'Frecuencias Absolutas y Relativas Acumuladas (Fᵢ y Hᵢ)',
+        id: 'g5-stat-frecuencia-absoluta-acumulada',
+        label: 'Frecuencia Absoluta Acumulada (F) en Tablas de Datos',
         level: 1,
         type: 'basic',
-        requires: ['g5-stat-u1-investigacion-tabulacion'],
-        description: 'Suma acumulativa de frecuencias: responde preguntas de umbral (¿cuántos obtuvieron nota menor o igual a 4?).',
+        requires: ['g5-stat-u1-muestreo-acumuladas-intervalos'],
+        description: 'Calcula e interpreta la acumulación sucesiva de datos para responder cuántos valores son menores o iguales.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 866,
+        additionalQuizzes: [1391]
     },
     {
-        id: 'g5-stat-tabulacion-datos-cuantitativos',
-        label: 'Tabulación Integral de Datos con Porcentajes Acumulados',
+        id: 'g5-stat-frecuencia-relativa-porcentual-acumulada',
+        label: 'Frecuencia Relativa Acumulada (H) y Porcentual Acumulada (%acum)',
         level: 2,
         type: 'applied',
-        requires: ['g5-stat-diseno-muestra-representativa', 'g5-stat-frecuencias-acumuladas-intro'],
-        description: 'Construye tablas completas con columnas: Dato, fᵢ, hᵢ, %fᵢ, Fᵢ y %Fᵢ, verificando sumas y totales.',
-        xOffset: 0,
-        behavior: 'quiz_list'
+        requires: ['g5-stat-muestreo-aleatorio-sesgos', 'g5-stat-frecuencia-absoluta-acumulada'],
+        description: 'Construye proporciones acumuladas hasta alcanzar el total de 1.00 o el 100% en tablas estadísticas.',
+        xOffset: -35,
+        behavior: 'quiz_list',
+        subcategoryId: 867,
+        additionalQuizzes: [1392]
+    },
+    {
+        id: 'g5-stat-agrupacion-intervalos-marcas',
+        label: 'Agrupación de Datos en Intervalos y Marcas de Clase',
+        level: 2,
+        type: 'applied',
+        requires: ['g5-stat-muestreo-aleatorio-sesgos', 'g5-stat-frecuencia-absoluta-acumulada'],
+        description: 'Organiza datos continuos en clases de igual amplitud y calcula su punto medio o marca de clase.',
+        xOffset: 35,
+        behavior: 'quiz_list',
+        subcategoryId: 868,
+        additionalQuizzes: [1393]
     },
 
     // ==========================================
-    // UNIDAD 2: VISUALIZACIÓN: SECTORES CIRCULARES Y TALLO Y HOJAS
+    // UNIDAD 2: VISUALIZACIÓN AVANZADA Y LECTURA CRÍTICA
     // ==========================================
     {
-        id: 'g5-stat-u2-graficos-circulares-tallo-hojas',
-        label: 'Visualización: Sectores Circulares y Tallo y Hojas',
+        id: 'g5-stat-u2-visualizacion-critica',
+        label: 'Visualización Avanzada y Lectura Crítica de Gráficos',
         level: 3,
         type: 'basic',
-        requires: ['g5-stat-tabulacion-datos-cuantitativos'],
-        description: 'Representación proporcional en grados sexagesimales para sectores circulares y preservación de datos en tallo y hojas.',
+        requires: ['g5-stat-frecuencia-relativa-porcentual-acumulada', 'g5-stat-agrupacion-intervalos-marcas'],
+        description: 'Construcción e interpretación de histogramas, polígonos de frecuencia, líneas múltiples, sectores circulares y escalas engañosas.',
         xOffset: 0,
         behavior: 'container'
     },
     {
-        id: 'g5-stat-construccion-grafico-circular',
-        label: 'Construcción Geométrica del Gráfico Circular (Ángulo = h × 360°)',
+        id: 'g5-stat-histogramas-vs-barras',
+        label: 'Histogramas de Frecuencia vs. Gráficos de Barras',
         level: 4,
         type: 'basic',
-        requires: ['g5-stat-u2-graficos-circulares-tallo-hojas'],
-        description: 'Calcula el ángulo de cada sector con regla de tres: Grados = (% × 360°) / 100 o Grados = hᵢ × 360° con transportador.',
+        requires: ['g5-stat-u2-visualizacion-critica'],
+        description: 'Diferencia gráficos de barras separadas de histogramas de columnas contiguas para variables continuas.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 869,
+        additionalQuizzes: [1394]
     },
     {
-        id: 'g5-stat-diagramas-tallo-hojas',
-        label: 'Diagramas de Tallo y Hojas (Stem-and-Leaf)',
+        id: 'g5-stat-poligonos-frecuencia',
+        label: 'Polígonos de Frecuencia y Análisis de Siluetas',
         level: 4,
         type: 'basic',
-        requires: ['g5-stat-u2-graficos-circulares-tallo-hojas'],
-        description: 'Separa decenas (tallo) de unidades (hojas) para visualizar la forma de la distribución sin perder los datos originales.',
+        requires: ['g5-stat-u2-visualizacion-critica'],
+        description: 'Une marcas de clase superiores para visualizar la silueta de distribución y comparar poblaciones.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 870,
+        additionalQuizzes: [1395]
     },
     {
-        id: 'g5-stat-comparacion-distribuciones-graficas',
-        label: 'Comparación Gráfica Simultánea de Dos Distribuciones',
+        id: 'g5-stat-graficos-lineas-multiples',
+        label: 'Gráficos de Líneas Múltiples (Comparación Temporal)',
         level: 5,
         type: 'applied',
-        requires: ['g5-stat-construccion-grafico-circular', 'g5-stat-diagramas-tallo-hojas'],
-        description: 'Compara dos grupos a través de gráficos de sectores o diagramas de tallo y hojas espalda con espalda (back-to-back).',
-        xOffset: 0,
-        behavior: 'quiz_list'
+        requires: ['g5-stat-histogramas-vs-barras', 'g5-stat-poligonos-frecuencia'],
+        description: 'Interpreta tendencias comparadas de dos o más series cronológicas e identifica puntos de cruce.',
+        xOffset: -45,
+        behavior: 'quiz_list',
+        subcategoryId: 871,
+        additionalQuizzes: [1396]
     },
-
-    // ==========================================
-    // UNIDAD 3: MEDIDAS DE RESUMEN Y SENSIBILIDAD ANTE OUTLIERS
-    // ==========================================
     {
-        id: 'g5-stat-u3-sensibilidad-valores-extremos',
-        label: 'Medidas de Resumen y Sensibilidad ante Outliers',
+        id: 'g5-stat-construccion-graficos-circulares',
+        label: 'Construcción de Gráficos Circulares y Cálculo de Ángulos (360°)',
+        level: 5,
+        type: 'applied',
+        requires: ['g5-stat-histogramas-vs-barras', 'g5-stat-poligonos-frecuencia'],
+        description: 'Calcula el ángulo sexagesimal central con la regla α = h × 360° y usa el transportador escolar.',
+        xOffset: 45,
+        behavior: 'quiz_list',
+        subcategoryId: 872,
+        additionalQuizzes: [1397]
+    },
+    {
+        id: 'g5-stat-graficos-enganosos-escalas',
+        label: 'Análisis Crítico de Gráficos Engañosos y Escalas Truncadas',
         level: 6,
+        type: 'applied',
+        requires: ['g5-stat-graficos-lineas-multiples', 'g5-stat-construccion-graficos-circulares'],
+        description: 'Identifica ejes que no parten de cero y manipulaciones visuales para desarrollar pensamiento crítico.',
+        xOffset: 0,
+        behavior: 'quiz_list',
+        subcategoryId: 873,
+        additionalQuizzes: [1398]
+    },
+
+    // ==========================================
+    // UNIDAD 3: MEDIDAS PONDERADAS, MEDIANA PAR Y VARIABILIDAD
+    // ==========================================
+    {
+        id: 'g5-stat-u3-resumen-variabilidad',
+        label: 'Medidas Ponderadas, Mediana Par y Variabilidad',
+        level: 7,
         type: 'basic',
-        requires: ['g5-stat-comparacion-distribuciones-graficas'],
-        description: 'Descubre por qué un dato atípico distorsiona la media aritmética y cuándo la mediana resulta más confiable.',
+        requires: ['g5-stat-graficos-enganosos-escalas'],
+        description: 'Media ponderada en tablas, mediana para conjuntos pares y análisis de homogeneidad mediante el rango.',
         xOffset: 0,
         behavior: 'container'
     },
     {
-        id: 'g5-stat-mediana-cantidad-par-datos',
-        label: 'Cálculo de la Mediana (Me) para Cantidades Pares de Datos',
-        level: 7,
+        id: 'g5-stat-media-aritmetica-ponderada',
+        label: 'Media Aritmética Ponderada a partir de Tablas de Frecuencia',
+        level: 8,
         type: 'basic',
-        requires: ['g5-stat-u3-sensibilidad-valores-extremos'],
-        description: 'Cuando n es par no hay un único dato central: halla el promedio exacto de los dos valores centrales ordenados.',
+        requires: ['g5-stat-u3-resumen-variabilidad'],
+        description: 'Calcula promedios multiplicando cada dato por su frecuencia absoluta y dividiendo entre el total n.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 874,
+        additionalQuizzes: [1399]
     },
     {
-        id: 'g5-stat-efecto-outliers-en-promedio',
-        label: 'Efecto de Valores Atípicos (Outliers) en la Media Aritmética',
-        level: 7,
+        id: 'g5-stat-mediana-cantidad-par',
+        label: 'Cálculo de la Mediana con Cantidad Par de Datos',
+        level: 8,
         type: 'basic',
-        requires: ['g5-stat-u3-sensibilidad-valores-extremos'],
-        description: 'Si un salario es 10 veces mayor que los demás, la media se dispara hacia arriba pero la mediana se mantiene firme.',
+        requires: ['g5-stat-u3-resumen-variabilidad'],
+        description: 'Promedia los dos valores centrales contiguos en conjuntos ordenados con número par de elementos.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 875,
+        additionalQuizzes: [1400]
     },
     {
-        id: 'g5-stat-eleccion-medida-representativa',
-        label: 'Elección Ética y Científica de la Medida más Representativa',
-        level: 8,
-        type: 'applied',
-        requires: ['g5-stat-mediana-cantidad-par-datos', 'g5-stat-efecto-outliers-en-promedio'],
-        description: 'Decide con criterio fundamentado: ¿cuándo reportar la media, cuándo la mediana y cuándo la moda?',
-        xOffset: -35,
-        behavior: 'quiz_list'
-    },
-    {
-        id: 'g5-stat-rango-interpretacion-dispersion',
-        label: 'El Rango y las Desviaciones Visuales como Medida de Variabilidad',
-        level: 8,
-        type: 'applied',
-        requires: ['g5-stat-mediana-cantidad-par-datos', 'g5-stat-efecto-outliers-en-promedio'],
-        description: 'Calcula R = x_máx - x_mín y observa la distancia de los datos hacia la media para evaluar homogeneidad vs dispersión.',
-        xOffset: 35,
-        behavior: 'quiz_list'
-    },
-
-    // ==========================================
-    // UNIDAD 4: LEY DE GRANDES NÚMEROS Y SUCESOS COMPUESTOS
-    // ==========================================
-    {
-        id: 'g5-stat-u4-probabilidad-grandes-numeros',
-        label: 'Ley de Grandes Números y Sucesos Compuestos',
+        id: 'g5-stat-rango-variabilidad-homogeneidad',
+        label: 'El Rango y la Variabilidad: Conjuntos Homogéneos vs. Dispersos',
         level: 9,
-        type: 'basic',
-        requires: ['g5-stat-eleccion-medida-representativa', 'g5-stat-rango-interpretacion-dispersion'],
-        description: 'Experimentación masiva y simulación: cómo las frecuencias relativas convergen hacia la probabilidad teórica.',
-        xOffset: 0,
-        behavior: 'container'
-    },
-    {
-        id: 'g5-stat-ley-grandes-numeros-simulacion',
-        label: 'La Ley de los Grandes Números mediante Simulaciones Repetidas',
-        level: 10,
-        type: 'basic',
-        requires: ['g5-stat-u4-probabilidad-grandes-numeros'],
-        description: 'En 10 lanzamientos la moneda puede engañar, pero en 100 o 1000 repeticiones la proporción de caras se estabiliza en 0.5 (50%).',
-        xOffset: -45,
-        behavior: 'quiz_list'
-    },
-    {
-        id: 'g5-stat-sucesos-compuestos-uniones',
-        label: 'Sucesos Compuestos y Conectivos "O" (Unión) e "Y" (Intersección)',
-        level: 10,
-        type: 'basic',
-        requires: ['g5-stat-u4-probabilidad-grandes-numeros'],
-        description: 'Calcular la probabilidad de sacar "un número par o mayor que 4" o "un as y de picas" en dados y barajas.',
-        xOffset: 45,
-        behavior: 'quiz_list'
-    },
-    {
-        id: 'g5-stat-comparacion-teorica-experimental-juegos',
-        label: 'Contraste Teórico vs. Empírico y Falacias Comunes del Jugador',
-        level: 11,
         type: 'applied',
-        requires: ['g5-stat-ley-grandes-numeros-simulacion', 'g5-stat-sucesos-compuestos-uniones'],
-        description: 'Desmonta mitos: si han salido 5 caras seguidas, ¿la próxima moneda tiene más probabilidad de ser sello? (independencia).',
+        requires: ['g5-stat-media-aritmetica-ponderada', 'g5-stat-mediana-cantidad-par'],
+        description: 'Compara la dispersión y consistencia de grupos con idéntico promedio mediante el rango de datos.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 876,
+        additionalQuizzes: [1401]
     },
 
     // ==========================================
-    // UNIDAD 5: CONTEO COMBINATORIO: ORDENAR VS. SELECCIONAR
+    // UNIDAD 4: PROBABILIDAD COMPUESTA, REGLAS Y ÁRBOLES
     // ==========================================
     {
-        id: 'g5-stat-u5-conteo-orden-seleccion',
-        label: 'Conteo Combinatorio: Ordenar vs. Seleccionar',
-        level: 12,
-        type: 'advanced',
-        requires: ['g5-stat-comparacion-teorica-experimental-juegos'],
-        description: 'La gran pregunta combinatoria: ¿importa el orden? Permutaciones intuitivas y problemas de selección.',
+        id: 'g5-stat-u4-probabilidad-reglas-arbol',
+        label: 'Probabilidad Compuesta, Reglas y Diagramas de Árbol',
+        level: 10,
+        type: 'basic',
+        requires: ['g5-stat-rango-variabilidad-homogeneidad'],
+        description: 'Espacios muestrales compuestos, regla de la suma en sucesos excluyentes, suceso contrario y regla del producto en árboles.',
         xOffset: 0,
         behavior: 'container'
     },
     {
-        id: 'g5-stat-diferencia-ordenar-seleccionar',
-        label: 'La Pregunta Fundamental: ¿Importa el Orden? (Podio vs. Equipo)',
-        level: 13,
+        id: 'g5-stat-espacio-muestral-compuesto',
+        label: 'Espacio Muestral Compuesto: Experimentos de Dos Etapas',
+        level: 11,
         type: 'basic',
-        requires: ['g5-stat-u5-conteo-orden-seleccion'],
-        description: 'En una carrera el podio sí importa (1°, 2° y 3°). Al elegir 3 amigos para un equipo, el orden no altera el grupo resultante.',
+        requires: ['g5-stat-u4-probabilidad-reglas-arbol'],
+        description: 'Determina todos los pares ordenados posibles al combinar dos experimentos aleatorios sucesivos.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 877,
+        additionalQuizzes: [1402]
     },
     {
-        id: 'g5-stat-permutaciones-intuitivas-conteo',
-        label: 'Ordenamientos Completos de 3 y 4 Elementos (Factorial Inicial)',
-        level: 13,
+        id: 'g5-stat-regla-suma-excluyentes',
+        label: 'Regla de la Suma: Probabilidad de Sucesos Mutuamente Excluyentes',
+        level: 11,
         type: 'basic',
-        requires: ['g5-stat-u5-conteo-orden-seleccion'],
-        description: '¿De cuántas formas pueden sentarse 3 amigos en 3 sillas? 3 × 2 × 1 = 6 formas. Primer acercamiento intuitivo al factorial.',
+        requires: ['g5-stat-u4-probabilidad-reglas-arbol'],
+        description: 'Calcula la probabilidad de la unión de eventos disyuntos que no pueden ocurrir simultáneamente.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 878,
+        additionalQuizzes: [1403]
     },
     {
-        id: 'g5-stat-problemas-seleccion-equipos-intro',
-        label: 'Problemas de Selección sin Importar el Orden y Árboles',
+        id: 'g5-stat-sucesos-complementarios',
+        label: 'Sucesos Complementarios o Contrarios: P(No A) = 1 - P(A)',
+        level: 12,
+        type: 'applied',
+        requires: ['g5-stat-espacio-muestral-compuesto', 'g5-stat-regla-suma-excluyentes'],
+        description: 'Aplica la propiedad del suceso contrario para resolver problemas de probabilidad de forma simplificada.',
+        xOffset: -35,
+        behavior: 'quiz_list',
+        subcategoryId: 879,
+        additionalQuizzes: [1404]
+    },
+    {
+        id: 'g5-stat-arbol-probabilidades-fraccionarias',
+        label: 'Diagramas de Árbol con Probabilidades Fraccionarias en las Ramas',
+        level: 12,
+        type: 'applied',
+        requires: ['g5-stat-espacio-muestral-compuesto', 'g5-stat-regla-suma-excluyentes'],
+        description: 'Multiplica fracciones a lo largo de las ramas del árbol para hallar probabilidades compuestas independientes.',
+        xOffset: 35,
+        behavior: 'quiz_list',
+        subcategoryId: 880,
+        additionalQuizzes: [1405]
+    },
+
+    // ==========================================
+    // UNIDAD 5: PRINCIPIOS DE CONTEO: PERMUTACIONES Y COMBINACIONES
+    // ==========================================
+    {
+        id: 'g5-stat-u5-conteo-permutaciones-combinaciones',
+        label: 'Principios de Conteo: Permutaciones y Combinaciones',
+        level: 13,
+        type: 'advanced',
+        requires: ['g5-stat-sucesos-complementarios', 'g5-stat-arbol-probabilidades-fraccionarias'],
+        description: 'Distinción fundamental entre ordenar elementos (permutaciones) y seleccionar grupos sin orden (combinaciones).',
+        xOffset: 0,
+        behavior: 'container'
+    },
+    {
+        id: 'g5-stat-permutaciones-simples',
+        label: 'Principios de Conteo: Permutaciones Simples (El Orden Sí Importa)',
         level: 14,
         type: 'applied',
-        requires: ['g5-stat-diferencia-ordenar-seleccionar', 'g5-stat-permutaciones-intuitivas-conteo'],
-        description: 'Cuenta cuántos pares o tríos distintos se pueden formar a partir de un grupo pequeño de personas eliminando repeticiones.',
-        xOffset: 0,
-        behavior: 'quiz_list'
+        requires: ['g5-stat-u5-conteo-permutaciones-combinaciones'],
+        description: 'Calcula de cuántas maneras se pueden ordenar elementos en fila o asignar posiciones jerárquicas.',
+        xOffset: -40,
+        behavior: 'quiz_list',
+        subcategoryId: 881,
+        additionalQuizzes: [1406]
+    },
+    {
+        id: 'g5-stat-combinaciones-elementales',
+        label: 'Principios de Conteo: Combinaciones Elementales (El Orden No Importa)',
+        level: 14,
+        type: 'advanced',
+        requires: ['g5-stat-u5-conteo-permutaciones-combinaciones'],
+        description: 'Cuenta selecciones y grupos donde cambiar el orden no produce un resultado diferente (equipos, ensaladas).',
+        xOffset: 40,
+        behavior: 'quiz_list',
+        subcategoryId: 882,
+        additionalQuizzes: [1407]
     }
 ];

@@ -22,6 +22,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-u1-clasificacion-recoleccion'],
         description: 'Junta juguetes rojos con rojos, círculos con círculos y separa elementos grandes de pequeños en grupos ordenados.',
         xOffset: -45,
+        subcategoryId: 803,
+        additionalQuizzes: [1328],
         behavior: 'quiz_list'
     },
     {
@@ -32,6 +34,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-u1-clasificacion-recoleccion'],
         description: 'Descubre qué elemento no pertenece a la colección y explica qué característica comparten todos los demás.',
         xOffset: 45,
+        subcategoryId: 804,
+        additionalQuizzes: [1329],
         behavior: 'quiz_list'
     },
     {
@@ -42,6 +46,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-clasificar-color-forma', 'g1-stat-criterio-pertenencia'],
         description: 'Pregunta a tus compañeros sobre sus preferencias (fruta favorita, mascota) y aprende a reunir respuestas ordenadas.',
         xOffset: -30,
+        subcategoryId: 805,
+        additionalQuizzes: [1330],
         behavior: 'quiz_list'
     },
     {
@@ -52,6 +58,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-clasificar-color-forma', 'g1-stat-criterio-pertenencia'],
         description: 'Cuenta cada elemento sin omitir ninguno y utiliza marcas o palitos en grupos de 5 para llevar el registro rápido.',
         xOffset: 30,
+        subcategoryId: 806,
+        additionalQuizzes: [1331],
         behavior: 'quiz_list'
     },
 
@@ -76,6 +84,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-u2-tablas-graficos-elementales'],
         description: 'Construye tablas con el dibujo o nombre de la categoría en una columna y el número total de marcas en la otra.',
         xOffset: -45,
+        subcategoryId: 807,
+        additionalQuizzes: [1332],
         behavior: 'quiz_list'
     },
     {
@@ -86,6 +96,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-u2-tablas-graficos-elementales'],
         description: 'Observa filas de figuras donde cada dibujo o carita vale exactamente 1 elemento para responder preguntas directas.',
         xOffset: 45,
+        subcategoryId: 808,
+        additionalQuizzes: [1333],
         behavior: 'quiz_list'
     },
     {
@@ -96,6 +108,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-tabla-conteo-simple', 'g1-stat-lectura-pictogramas-unitarios'],
         description: 'Dibuja la cantidad correcta de símbolos en una fila a partir de los datos dados en una tabla o lista.',
         xOffset: -30,
+        subcategoryId: 809,
+        additionalQuizzes: [1334],
         behavior: 'quiz_list'
     },
     {
@@ -106,6 +120,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-tabla-conteo-simple', 'g1-stat-lectura-pictogramas-unitarios'],
         description: 'Compara cantidades mediante torres o barras de cuadritos: identifica la más alta (más que), la más baja (menos que) y empates.',
         xOffset: 30,
+        subcategoryId: 810,
+        additionalQuizzes: [1335],
         behavior: 'quiz_list'
     },
 
@@ -130,6 +146,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-u3-azar-intuitivo-prediccion'],
         description: 'Identifica sucesos que ocurrirán con total seguridad (mañana saldrá el sol) y sucesos que jamás pueden ocurrir (un pez caminando por la calle).',
         xOffset: -45,
+        subcategoryId: 811,
+        additionalQuizzes: [1336],
         behavior: 'quiz_list'
     },
     {
@@ -140,6 +158,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-u3-azar-intuitivo-prediccion'],
         description: 'Extracción sin mirar: si en una bolsa hay bolas rojas y azules, sacar una roja es posible pero no seguro. Compara más y menos probable.',
         xOffset: 45,
+        subcategoryId: 812,
+        additionalQuizzes: [1337],
         behavior: 'quiz_list'
     },
     {
@@ -150,6 +170,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-distinguir-seguro-imposible', 'g1-stat-sucesos-posibles-bolsas'],
         description: 'Anticipa resultados al lanzar una moneda (cara o sello) o un dado de seis caras, reconociendo la incertidumbre.',
         xOffset: 0,
+        subcategoryId: 813,
+        additionalQuizzes: [1338],
         behavior: 'quiz_list'
     },
 
@@ -174,6 +196,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-u4-conteo-sistematico-investigacion'],
         description: 'Encuentra todas las formas posibles de combinar elementos concretos (ejemplo: 2 camisetas × 2 pantalones) organizadamente.',
         xOffset: -40,
+        subcategoryId: 814,
+        additionalQuizzes: [1339],
         behavior: 'quiz_list'
     },
     {
@@ -184,6 +208,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-u4-conteo-sistematico-investigacion'],
         description: 'Plantea una pregunta a tus compañeros, haz marcas de conteo, arma la tabla y construye el gráfico de barras final.',
         xOffset: 40,
+        subcategoryId: 815,
+        additionalQuizzes: [1340],
         behavior: 'quiz_list'
     },
     {
@@ -194,6 +220,8 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         requires: ['g1-stat-combinacion-material-concreto', 'g1-stat-proyecto-encuesta-aula'],
         description: 'Usa los resultados del gráfico para resolver situaciones reales (elegir el sabor de helado o el juego favorito para una fiesta).',
         xOffset: 0,
+        subcategoryId: 816,
+        additionalQuizzes: [1341],
         behavior: 'quiz_list'
     }
 ];

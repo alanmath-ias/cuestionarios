@@ -22,7 +22,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-u1-variables-discretas'],
         description: 'Clasifica variables cotidianas: ¿el color favorito es cualitativo? ¿el número de hermanos es cuantitativo discreto?',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 833,
+        additionalQuizzes: [1358]
     },
     {
         id: 'g3-stat-dato-mayor-menor-orden',
@@ -32,7 +34,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-u1-variables-discretas'],
         description: 'Ordena colecciones numéricas de menor a mayor, identificando claramente el dato menor (mínimo) y el dato mayor (máximo).',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 834,
+        additionalQuizzes: [1359]
     },
     {
         id: 'g3-stat-frecuencias-en-listas-largas',
@@ -42,7 +46,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-cualitativas-vs-cuantitativas', 'g3-stat-dato-mayor-menor-orden'],
         description: 'Organiza conjuntos de 20 o más datos en tablas limpias con sus respectivas frecuencias absolutas sin cometer omisiones.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 835,
+        additionalQuizzes: [1360]
     },
 
     // ==========================================
@@ -66,7 +72,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-u2-proporciones-lineas-tendencias'],
         description: 'Si 4 de cada 10 estudiantes prefieren leer, expresa esa relación como la fracción 4/10 del grupo total.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 836,
+        additionalQuizzes: [1361]
     },
     {
         id: 'g3-stat-graficos-de-lineas-tiempo',
@@ -76,7 +84,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-u2-proporciones-lineas-tendencias'],
         description: 'Puntos unidos por segmentos continuos para registrar la temperatura durante una semana o la estatura año a año.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 837,
+        additionalQuizzes: [1362]
     },
     {
         id: 'g3-stat-tendencias-sube-baja-estable',
@@ -86,7 +96,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-fraccion-del-total-relativa', 'g3-stat-graficos-de-lineas-tiempo'],
         description: 'Analiza si un gráfico de líneas muestra aumento sostenido, disminución o comportamiento estable a lo largo del tiempo.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 838,
+        additionalQuizzes: [1363]
     },
 
     // ==========================================
@@ -110,7 +122,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-u3-medidas-centro-dispersion'],
         description: 'Encuentra el valor que más veces se repite en listas y tablas. Reconoce distribuciones unimodales y bimodales.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 839,
+        additionalQuizzes: [1364]
     },
     {
         id: 'g3-stat-calculo-rango-recorrido',
@@ -120,7 +134,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-u3-medidas-centro-dispersion'],
         description: 'Calcula la distancia numérica entre el valor máximo y el mínimo para evaluar qué tan separados están los datos.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 840,
+        additionalQuizzes: [1365]
     },
     {
         id: 'g3-stat-nivelar-torres-bloques',
@@ -130,7 +146,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-concepto-calculo-moda', 'g3-stat-calculo-rango-recorrido'],
         description: 'Modelo visual concreto: pasar bloques de la torre más alta a la más baja hasta que todas queden exactamente iguales.',
         xOffset: -35,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 841,
+        additionalQuizzes: [1366]
     },
     {
         id: 'g3-stat-sumar-todos-dividir-cantidad',
@@ -140,7 +158,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-concepto-calculo-moda', 'g3-stat-calculo-rango-recorrido'],
         description: 'Calcula la media sumando los valores observados y dividiendo entre la cantidad total de datos (promedio de notas y goles).',
         xOffset: 35,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 842,
+        additionalQuizzes: [1367]
     },
 
     // ==========================================
@@ -164,7 +184,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-u4-experimentos-aleatorios'],
         description: 'Encuentra el conjunto completo de posibilidades: al tirar un dado estándar de 6 caras los resultados posibles son {1, 2, 3, 4, 5, 6}.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 843,
+        additionalQuizzes: [1368]
     },
     {
         id: 'g3-stat-registro-frecuencia-lanzamientos',
@@ -174,7 +196,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-u4-experimentos-aleatorios'],
         description: 'Tira una moneda o dado 20 veces, anota en una tabla los resultados y compara las frecuencias observadas con tus expectativas.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 844,
+        additionalQuizzes: [1369]
     },
     {
         id: 'g3-stat-azar-vs-trampa-probabilidad',
@@ -184,7 +208,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-espacio-resultados-posibles', 'g3-stat-registro-frecuencia-lanzamientos'],
         description: 'Determina si las reglas de un juego otorgan las mismas oportunidades a todos o si existe ventaja matemática para alguien.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 845,
+        additionalQuizzes: [1370]
     },
 
     // ==========================================
@@ -208,7 +234,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-u5-conteo-tablas-cruzadas-arboles'],
         description: 'Cruza dos variables: género y deporte preferido, completando totales por fila y por columna de forma ordenada.',
         xOffset: -40,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 846,
+        additionalQuizzes: [1371]
     },
     {
         id: 'g3-stat-diagramas-arbol-etapas',
@@ -218,7 +246,9 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-u5-conteo-tablas-cruzadas-arboles'],
         description: 'Construye árboles sistemáticos con dos niveles de decisión (ejemplo: tipo de helado y tipo de cobertura) sin olvidar opciones.',
         xOffset: 40,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 847,
+        additionalQuizzes: [1372]
     },
     {
         id: 'g3-stat-principio-multiplicativo-intuitivo',
@@ -228,6 +258,8 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         requires: ['g3-stat-tablas-doble-entrada-contingencia', 'g3-stat-diagramas-arbol-etapas'],
         description: 'Calcula el número total de combinaciones posibles multiplicando las opciones de cada etapa: 3 tipos de pan × 4 rellenos = 12 opciones.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 848,
+        additionalQuizzes: [1373]
     }
 ];

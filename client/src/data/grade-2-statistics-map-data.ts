@@ -22,7 +22,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-u1-encuestas-variables'],
         description: 'Identifica características no numéricas observables: deporte favorito, color de ojos, medio de transporte al colegio.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 817,
+        additionalQuizzes: [1342]
     },
     {
         id: 'g2-stat-diseno-encuesta-escolar',
@@ -32,7 +34,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-u1-encuestas-variables'],
         description: 'Formula preguntas con opciones fijas para que los encuestados elijan una sola respuesta clara y sin confusiones.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 818,
+        additionalQuizzes: [1343]
     },
     {
         id: 'g2-stat-organizacion-respuestas-listas',
@@ -42,7 +46,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-variables-cualitativas-entorno', 'g2-stat-diseno-encuesta-escolar'],
         description: 'Agrupa respuestas idénticas y cuenta cuántos estudiantes eligieron cada categoría antes de construir tablas.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 819,
+        additionalQuizzes: [1344]
     },
 
     // ==========================================
@@ -66,7 +72,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-u2-tablas-frecuencia-absoluta'],
         description: 'Comprende que la frecuencia absoluta es simplemente el número exacto de veces que se repite una opción o respuesta.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 820,
+        additionalQuizzes: [1345]
     },
     {
         id: 'g2-stat-total-observaciones-suma',
@@ -76,7 +84,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-u2-tablas-frecuencia-absoluta'],
         description: 'Suma todas las frecuencias absolutas para verificar que el total coincida exactamente con la cantidad de personas evaluadas.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 821,
+        additionalQuizzes: [1346]
     },
     {
         id: 'g2-stat-interpretacion-diferencias-tablas',
@@ -86,7 +96,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-concepto-frecuencia-absoluta', 'g2-stat-total-observaciones-suma'],
         description: 'Responde preguntas de análisis: ¿cuál categoría tuvo mayor frecuencia? ¿cuántos votos le faltaron a otra para empatar?',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 822,
+        additionalQuizzes: [1347]
     },
 
     // ==========================================
@@ -110,7 +122,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-u3-pictogramas-graficos-escalas'],
         description: 'Interpreta la leyenda del gráfico: si cada estrella vale 2 votos, 4 estrellas dibujadas representan 8 votos reales.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 823,
+        additionalQuizzes: [1348]
     },
     {
         id: 'g2-stat-medio-simbolo-fraccion',
@@ -120,7 +134,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-u3-pictogramas-graficos-escalas'],
         description: 'Interpreta partes de símbolos: si un árbol completo vale 2 árboles, medio árbol dibujado representa 1 árbol.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 824,
+        additionalQuizzes: [1349]
     },
     {
         id: 'g2-stat-eje-frecuencias-escala',
@@ -130,7 +146,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-simbolo-con-equivalencia', 'g2-stat-medio-simbolo-fraccion'],
         description: 'Sigue la línea horizontal desde el tope de la barra hasta el eje vertical graduado de 2 en 2 o 5 en 5 para leer el valor exacto.',
         xOffset: -35,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 825,
+        additionalQuizzes: [1350]
     },
     {
         id: 'g2-stat-comparacion-entre-categorias',
@@ -140,7 +158,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-simbolo-con-equivalencia', 'g2-stat-medio-simbolo-fraccion'],
         description: 'Ordena categorías de mayor a menor frecuencia, identifica la moda visual y calcula diferencias exactas entre barras.',
         xOffset: 35,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 826,
+        additionalQuizzes: [1351]
     },
 
     // ==========================================
@@ -164,7 +184,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-u4-probabilidad-intuitiva-juegos'],
         description: 'Si en una bolsa hay 8 bolas verdes y 2 amarillas, explica por qué es más probable sacar verde y menos probable sacar amarilla.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 827,
+        additionalQuizzes: [1352]
     },
     {
         id: 'g2-stat-ruletas-azar-sectores',
@@ -174,7 +196,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-u4-probabilidad-intuitiva-juegos'],
         description: 'Analiza ruletas divididas en regiones de distinto tamaño: el sector de mayor área tiene mayor probabilidad de salir.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 828,
+        additionalQuizzes: [1353]
     },
     {
         id: 'g2-stat-igualmente-probable-justicia',
@@ -184,7 +208,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-comparar-probabilidades-objetos', 'g2-stat-ruletas-azar-sectores'],
         description: 'Identifica cuándo dos jugadores tienen la misma oportunidad matemática de ganar (moneda balanceada o ruleta con partes iguales).',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 829,
+        additionalQuizzes: [1354]
     },
 
     // ==========================================
@@ -208,7 +234,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-u5-conteo-sistematico-arboles'],
         description: 'Escribe combinaciones siguiendo un orden fijo (fijar una opción y cambiar la otra) para garantizar que la lista esté completa.',
         xOffset: -40,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 830,
+        additionalQuizzes: [1355]
     },
     {
         id: 'g2-stat-combinaciones-dos-conjuntos',
@@ -218,7 +246,9 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-u5-conteo-sistematico-arboles'],
         description: 'Resuelve problemas prácticos: si tienes 2 camisetas y 3 pantalones, encuentra las 6 combinaciones posibles.',
         xOffset: 40,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 831,
+        additionalQuizzes: [1356]
     },
     {
         id: 'g2-stat-primeros-arboles-dibujo',
@@ -228,6 +258,8 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         requires: ['g2-stat-listados-sistematicos', 'g2-stat-combinaciones-dos-conjuntos'],
         description: 'Dibuja ramas que conectan la primera elección con cada una de las segundas elecciones para visualizar todo el espacio de opciones.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 832,
+        additionalQuizzes: [1357]
     }
 ];

@@ -2,7 +2,7 @@ export interface ArithmeticNode {
     id: string;
     label: string;
     level: number;
-    type: 'basic' | 'critical' | 'evaluation' | 'applied';
+    type: 'basic' | 'critical' | 'evaluation' | 'applied' | 'advanced' | 'boss';
     requires: string[];
     subcategoryId?: number; // Maps to existing database subcategory ID if available
     additionalSubcategories?: number[]; // Additional subcategories to include content from

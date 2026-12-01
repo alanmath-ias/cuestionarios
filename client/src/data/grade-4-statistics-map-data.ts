@@ -22,7 +22,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-u1-poblacion-muestra-variables'],
         description: 'Distingue cuándo es necesario tomar una muestra: todos los niños del colegio (población) vs. 50 encuestados al azar (muestra).',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 849,
+        additionalQuizzes: [1374]
     },
     {
         id: 'g4-stat-variables-discretas-continuas-intro',
@@ -32,7 +34,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-u1-poblacion-muestra-variables'],
         description: 'Variables discretas (conteo con enteros: número de goles) vs. variables continuas (medición con decimales: estatura en metros, peso en kg).',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 850,
+        additionalQuizzes: [1375]
     },
     {
         id: 'g4-stat-recoleccion-datos-estructurada',
@@ -42,7 +46,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-concepto-poblacion-muestra', 'g4-stat-variables-discretas-continuas-intro'],
         description: 'Elabora formularios y fichas estructuradas para registrar datos ordenados sobre una muestra sin incurrir en sesgos.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 851,
+        additionalQuizzes: [1376]
     },
 
     // ==========================================
@@ -66,7 +72,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-u2-tablas-frecuencia-completa'],
         description: 'Divide la frecuencia absoluta entre el número total de datos para hallar el número decimal hᵢ (la suma siempre da 1).',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 852,
+        additionalQuizzes: [1377]
     },
     {
         id: 'g4-stat-frecuencia-porcentual-calculo',
@@ -76,7 +84,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-u2-tablas-frecuencia-completa'],
         description: 'Convierte el decimal a porcentaje multiplicando por 100. Comprende que la suma de todos los porcentajes debe dar el 100%.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 853,
+        additionalQuizzes: [1378]
     },
     {
         id: 'g4-stat-tabla-completa-interpretacion',
@@ -86,7 +96,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-frecuencia-relativa-decimal', 'g4-stat-frecuencia-porcentual-calculo'],
         description: 'Extrae conclusiones clave: ¿qué porcentaje prefiere una opción? ¿qué proporción representa más de la mitad del grupo?',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 854,
+        additionalQuizzes: [1379]
     },
 
     // ==========================================
@@ -110,7 +122,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-u3-graficos-multiples-circulares'],
         description: 'Compara dos grupos a la vez (ejemplo: niños vs. niñas o ventas de enero vs. febrero) con dos barras de colores por categoría.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 855,
+        additionalQuizzes: [1380]
     },
     {
         id: 'g4-stat-graficos-circulares-lectura',
@@ -120,7 +134,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-u3-graficos-multiples-circulares'],
         description: 'El círculo completo representa el 100%: medio círculo es el 50%, un cuarto es el 25% y sectores menores representan proporciones menores.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 856,
+        additionalQuizzes: [1381]
     },
     {
         id: 'g4-stat-eleccion-grafico-adecuado',
@@ -130,7 +146,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-barras-dobles-comparativas', 'g4-stat-graficos-circulares-lectura'],
         description: 'Decide cuándo conviene usar barras (comparar categorías), líneas (ver evolución en el tiempo) o sectores (ver partes de un todo).',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 857,
+        additionalQuizzes: [1382]
     },
 
     // ==========================================
@@ -154,7 +172,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-u4-tendencia-central-formal'],
         description: 'Aplica la fórmula formal de la media: suma de todos los valores dividida entre la cantidad total de observaciones.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 858,
+        additionalQuizzes: [1383]
     },
     {
         id: 'g4-stat-mediana-moda-posicion',
@@ -164,7 +184,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-u4-tendencia-central-formal'],
         description: 'Ordena los datos y halla el valor central exacto (mediana para cantidad impar) y el dato o datos más repetidos (moda).',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 859,
+        additionalQuizzes: [1384]
     },
     {
         id: 'g4-stat-comparacion-media-mediana-moda',
@@ -174,7 +196,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-media-aritmetica-formula', 'g4-stat-mediana-moda-posicion'],
         description: 'Resuelve problemas prácticos donde los estadísticos difieren y analiza cómo un valor muy alto o bajo altera el promedio.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 860,
+        additionalQuizzes: [1385]
     },
 
     // ==========================================
@@ -198,7 +222,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-u5-probabilidad-regla-laplace-conteo'],
         description: 'Calcula probabilidades exactas en fracciones y decimales en espacios equiprobables: sacar un 5 en un dado de 6 caras es 1/6.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 861,
+        additionalQuizzes: [1386]
     },
     {
         id: 'g4-stat-escala-probabilidad-cero-uno',
@@ -208,7 +234,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-u5-probabilidad-regla-laplace-conteo'],
         description: 'Comprende que P(imposible) = 0, P(seguro) = 1, y todos los sucesos posibles tienen una probabilidad comprendida entre 0 y 1.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 862,
+        additionalQuizzes: [1387]
     },
     {
         id: 'g4-stat-frecuencia-experimental-vs-teorica',
@@ -218,7 +246,9 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-regla-laplace-fraccion', 'g4-stat-escala-probabilidad-cero-uno'],
         description: 'Compara: ¿por qué lanzar una moneda 10 veces puede dar 7 caras, pero la probabilidad teórica sigue siendo 1/2 (0.5)?',
         xOffset: -30,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 863,
+        additionalQuizzes: [1388]
     },
     {
         id: 'g4-stat-principio-aditivo-multiplicativo',
@@ -228,6 +258,8 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         requires: ['g4-stat-regla-laplace-fraccion', 'g4-stat-escala-probabilidad-cero-uno'],
         description: '¿Opciones alternativas excluyentes (sumar) o elecciones consecutivas en etapas (multiplicar)? Resuelve problemas de rutas y menús.',
         xOffset: 30,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 864,
+        additionalQuizzes: [1389]
     }
 ];
