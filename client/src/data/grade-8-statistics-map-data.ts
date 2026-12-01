@@ -22,7 +22,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-u1-dispersion-varianza-desviacion'],
         description: 'Demuestra algebraicamente por qué la suma de las desviaciones simples siempre es cero y por qué se elevan al cuadrado.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 917,
+        additionalQuizzes: [1442]
     },
     {
         id: 'g8-stat-calculo-varianza-muestral-s2',
@@ -32,7 +34,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-u1-dispersion-varianza-desviacion'],
         description: 'Cálculo sistemático de la suma de cuadrados de las diferencias y división por los grados de libertad (n - 1) para corregir el sesgo muestral.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 918,
+        additionalQuizzes: [1443]
     },
     {
         id: 'g8-stat-desviacion-estandar-interpretacion',
@@ -42,7 +46,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-desviaciones-respecto-media-suma-cero', 'g8-stat-calculo-varianza-muestral-s2'],
         description: 'Raíz cuadrada de la varianza: recupera las unidades originales de la variable (metros, kg, puntos) para interpretar el grado de dispersión.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 919,
+        additionalQuizzes: [1444]
     },
 
     // ==========================================
@@ -66,7 +72,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-u2-medidas-posicion-cuartiles'],
         description: 'Determina las posiciones exactas de Q₁ (el dato que deja el 25% por debajo) y Q₃ (el dato que deja el 75% por debajo).',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 920,
+        additionalQuizzes: [1445]
     },
     {
         id: 'g8-stat-rango-intercuartilico-iqr',
@@ -76,7 +84,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-u2-medidas-posicion-cuartiles'],
         description: 'Medida robusta de dispersión que abarca el 50% central de la población, completamente inmune a la influencia de valores atípicos.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 921,
+        additionalQuizzes: [1446]
     },
     {
         id: 'g8-stat-interpretacion-dispersion-iqr-desviacion',
@@ -86,7 +96,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-calculo-primer-tercer-cuartil', 'g8-stat-rango-intercuartilico-iqr'],
         description: 'Evalúa cuándo usar s (distribuciones simétricas sin outliers) y cuándo usar IQR (distribuciones sesgadas o con datos extremos).',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 922,
+        additionalQuizzes: [1447]
     },
 
     // ==========================================
@@ -110,7 +122,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-u3-permutaciones-avanzadas'],
         description: 'Anagramas con letras repetidas (ejemplo: MATEMATICAS o MISSISSIPPI) y caminos sobre una cuadrícula paso a paso.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 923,
+        additionalQuizzes: [1448]
     },
     {
         id: 'g8-stat-permutaciones-circulares-pc',
@@ -120,7 +134,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-u3-permutaciones-avanzadas'],
         description: 'Disposición de personas alrededor de una mesa redonda o cuentas en un collar: fijar una referencia inicial para eliminar rotaciones equivalentes.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 924,
+        additionalQuizzes: [1449]
     },
     {
         id: 'g8-stat-problemas-ordenamientos-complejos',
@@ -130,7 +146,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-permutaciones-con-repeticion-pr', 'g8-stat-permutaciones-circulares-pc'],
         description: 'Arreglos donde ciertos elementos deben permanecer siempre juntos (método del bloque único) o nunca contiguos.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 925,
+        additionalQuizzes: [1450]
     },
 
     // ==========================================
@@ -154,7 +172,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-u4-combinaciones-sin-repeticion'],
         description: 'Deducción: se divide V(n, k) entre k! para eliminar el orden de los elementos seleccionados. Formación de comités de trabajo.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 926,
+        additionalQuizzes: [1451]
     },
     {
         id: 'g8-stat-diferencia-permutacion-variacion-combinacion',
@@ -164,7 +184,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-u4-combinaciones-sin-repeticion'],
         description: 'Aplica rigurosamente las 3 preguntas: 1) ¿Importa el orden? 2) ¿Entran todos los elementos? 3) ¿Se repiten elementos?',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 927,
+        additionalQuizzes: [1452]
     },
     {
         id: 'g8-stat-problemas-seleccion-equipos-comites',
@@ -174,7 +196,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-combinaciones-formula-binomial', 'g8-stat-diferencia-permutacion-variacion-combinacion'],
         description: 'Seleccionar un comité de 5 personas que tenga exactamente 3 mujeres y 2 hombres multiplicando combinaciones C(7, 3) × C(6, 2).',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 928,
+        additionalQuizzes: [1453]
     },
 
     // ==========================================
@@ -198,7 +222,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-u5-probabilidad-experimentos-compuestos'],
         description: 'Con reemplazo el espacio muestral se mantiene constante (independiente). Sin reemplazo el total disminuye en 1 para la siguiente extracción.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 929,
+        additionalQuizzes: [1454]
     },
     {
         id: 'g8-stat-arboles-probabilidad-ponderados',
@@ -208,7 +234,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-u5-probabilidad-experimentos-compuestos'],
         description: 'Asigna probabilidades a cada rama del árbol y multiplica a lo largo de un camino para hallar la probabilidad de una secuencia.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 930,
+        additionalQuizzes: [1455]
     },
     {
         id: 'g8-stat-calculo-probabilidades-con-combinatoria',
@@ -218,7 +246,9 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-extraccion-con-y-sin-reemplazo', 'g8-stat-arboles-probabilidad-ponderados'],
         description: 'Aplica Laplace con combinaciones: probabilidad de sacar 2 ases al repartir 5 cartas de una baraja de 52 cartas.',
         xOffset: -30,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 931,
+        additionalQuizzes: [1456]
     },
     {
         id: 'g8-stat-comparacion-dispersiones-grupos',
@@ -228,6 +258,8 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         requires: ['g8-stat-extraccion-con-y-sin-reemplazo', 'g8-stat-arboles-probabilidad-ponderados'],
         description: 'Determina cuál población es más consistente y predecible mediante el contraste simultáneo de varianzas, desviaciones estándar e IQRs.',
         xOffset: 30,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 932,
+        additionalQuizzes: [1457]
     }
 ];
