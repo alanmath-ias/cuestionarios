@@ -22,7 +22,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-u1-posicion-fina-asimetria'],
         description: 'División en 10 y 100 partes iguales: cálculo formal de percentiles P₁ a P₉₉ en tablas de datos agrupados e interpretación de baremos.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 949,
+        additionalQuizzes: [1474]
     },
     {
         id: 'g10-stat-coeficiente-asimetria-pearson',
@@ -32,7 +34,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-u1-posicion-fina-asimetria'],
         description: 'Mide matemáticamente la desviación de la simetría: As > 0 (sesgo positivo hacia la derecha), As = 0 (simétrica) y As < 0 (sesgo negativo).',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 950,
+        additionalQuizzes: [1475]
     },
     {
         id: 'g10-stat-interpretacion-reportes-estandarizados',
@@ -42,7 +46,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-deciles-percentiles-calculo', 'g10-stat-coeficiente-asimetria-pearson'],
         description: 'Comprende reportes oficiales (Saber 11, PISA, curvas de crecimiento pediátrico): estar en el percentil 85 significa superar al 85% de la población evaluada.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 951,
+        additionalQuizzes: [1476]
     },
 
     // ==========================================
@@ -66,7 +72,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-u2-conteo-avanzado-inclusion-exclusion'],
         description: 'Fórmula general para la cardinalidad de la unión de conjuntos: |A ∪ B ∪ C| sumando tamaños individuales, restando pares y sumando la intersección triple.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 952,
+        additionalQuizzes: [1477]
     },
     {
         id: 'g10-stat-combinatoria-con-restricciones-grupos',
@@ -76,7 +84,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-u2-conteo-avanzado-inclusion-exclusion'],
         description: 'Distribución de objetos distinguibles e indistinguibles en cajas o grupos y ordenamientos con condiciones de vecindad obligatoria.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 953,
+        additionalQuizzes: [1478]
     },
     {
         id: 'g10-stat-aplicaciones-conteo-probabilidad-avanzada',
@@ -86,7 +96,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-principio-inclusion-exclusion', 'g10-stat-combinatoria-con-restricciones-grupos'],
         description: 'Uso de técnicas combinatorias avanzadas para calcular probabilidades de eventos en juegos de azar, loterías y problemas de desórdenes (derangements).',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 954,
+        additionalQuizzes: [1479]
     },
 
     // ==========================================
@@ -110,7 +122,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-u3-probabilidad-total-bayes'],
         description: 'Descompone un suceso B en función de una partición exhaustiva y mutuamente excluyente A₁, A₂, ..., Aₖ mediante árboles de probabilidad ponderados.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 955,
+        additionalQuizzes: [1480]
     },
     {
         id: 'g10-stat-teorema-de-bayes-formula',
@@ -120,7 +134,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-u3-probabilidad-total-bayes'],
         description: 'Inversión de causas: calcula la probabilidad a posteriori de que una causa específica Aᵢ haya provocado el efecto observable B.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 956,
+        additionalQuizzes: [1481]
     },
     {
         id: 'g10-stat-bayes-diagnostico-medico-pruebas',
@@ -130,7 +146,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-particion-espacio-probabilidad-total', 'g10-stat-teorema-de-bayes-formula'],
         description: 'La paradoja de los falsos positivos: analiza sensibilidad, especificidad y prevalencia de una enfermedad para evaluar la confiabilidad de un test positivo.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 957,
+        additionalQuizzes: [1482]
     },
 
     // ==========================================
@@ -154,7 +172,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-u4-variables-aleatorias-discretas'],
         description: 'Función X: S → ℝ que transforma los eventos aleatorios en números reales. Rango o soporte discreto de la variable {x₁, x₂, ..., xₙ}.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 958,
+        additionalQuizzes: [1483]
     },
     {
         id: 'g10-stat-funcion-probabilidad-cuantia',
@@ -164,7 +184,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-u4-variables-aleatorias-discretas'],
         description: 'Condiciones axiomáticas: 0 ≤ P(X = xᵢ) ≤ 1 para todo i, y la suma de todas las probabilidades sobre el soporte es exactamente 1.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 959,
+        additionalQuizzes: [1484]
     },
     {
         id: 'g10-stat-funcion-distribucion-acumulada-f-x',
@@ -174,7 +196,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-definicion-variable-aleatoria-x', 'g10-stat-funcion-probabilidad-cuantia'],
         description: 'Gráfico escalonado de la función acumulativa F(x), propiedades monótonas crecientes y cálculo de probabilidades acumuladas por tramos.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 960,
+        additionalQuizzes: [1485]
     },
 
     // ==========================================
@@ -198,7 +222,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-u5-esperanza-varianza-va'],
         description: 'Promedio ponderado por probabilidades: representa el resultado medio a largo plazo tras un número infinito de repeticiones del experimento.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 961,
+        additionalQuizzes: [1486]
     },
     {
         id: 'g10-stat-varianza-desviacion-va-formula',
@@ -208,7 +234,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-u5-esperanza-varianza-va'],
         description: 'Cálculo abreviado computacional: Var(X) = ∑ xᵢ²·P(X = xᵢ) - μ², y desviación estándar teórica σ = √Var(X).',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 962,
+        additionalQuizzes: [1487]
     },
     {
         id: 'g10-stat-esperanza-juegos-apuestas-seguros',
@@ -218,7 +246,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-valor-esperado-esperanza-formula', 'g10-stat-varianza-desviacion-va-formula'],
         description: 'Un juego es justo si E[ganancia] = 0. Modela primas de pólizas de seguros y riesgo de inversión mediante esperanza matemática.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 963,
+        additionalQuizzes: [1488]
     },
 
     // ==========================================
@@ -242,7 +272,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-u6-modelos-discretos-binomial-poisson'],
         description: 'El modelo de n ensayos de Bernoulli independientes con probabilidad constante p: cálculo de probabilidades exactas y acumuladas.',
         xOffset: -45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 964,
+        additionalQuizzes: [1489]
     },
     {
         id: 'g10-stat-parametros-binomial-aplicaciones',
@@ -252,7 +284,9 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-u6-modelos-discretos-binomial-poisson'],
         description: 'Deducción compacta de sus parámetros teóricos y resolución de problemas de control de calidad, efectividad médica y encuestas.',
         xOffset: 45,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 965,
+        additionalQuizzes: [1490]
     },
     {
         id: 'g10-stat-distribucion-uniforme-poisson-intro',
@@ -262,6 +296,8 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         requires: ['g10-stat-distribucion-binomial-calculo', 'g10-stat-parametros-binomial-aplicaciones'],
         description: 'Distribución Uniforme Discreta (P = 1/k) e introducción al modelo de Poisson para eventos raros por intervalo de tiempo o espacio: P(X=k) = (λᵏ·e⁻ˡ) / k!.',
         xOffset: 0,
-        behavior: 'quiz_list'
+        behavior: 'quiz_list',
+        subcategoryId: 966,
+        additionalQuizzes: [1491]
     }
 ];
