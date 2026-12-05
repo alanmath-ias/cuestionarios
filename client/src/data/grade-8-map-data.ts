@@ -21,7 +21,7 @@ export const grade8MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g8-u1'],
         description: 'Estructura de los números reales, densidad, clasificación y ubicación en la recta.',
-        xOffset: -60,
+        xOffset: -28,
         additionalQuizzes: [301, 1107],
         behavior: 'quiz_list'
     },
@@ -32,7 +32,7 @@ export const grade8MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g8-u1'],
         description: 'Conversión a notación científica, potencias de 10 y cálculo de operaciones y aplicaciones.',
-        xOffset: 60,
+        xOffset: 28,
         additionalQuizzes: [356, 357],
         behavior: 'quiz_list'
     },
@@ -43,7 +43,7 @@ export const grade8MapNodes: ArithmeticNode[] = [
         type: 'critical',
         requires: ['g8-reales-orden-recta', 'g8-notacion-cientifica'],
         description: 'Transposición de términos, eliminación de paréntesis y resolución de ecuaciones lineales de una variable.',
-        xOffset: -50,
+        xOffset: -28,
         additionalQuizzes: [50, 51],
         behavior: 'quiz_list'
     },
@@ -54,7 +54,7 @@ export const grade8MapNodes: ArithmeticNode[] = [
         type: 'critical',
         requires: ['g8-reales-orden-recta'],
         description: 'Desigualdades lineales, intervalos en la recta real y propiedades de inversión con coeficientes negativos.',
-        xOffset: 50,
+        xOffset: 28,
         additionalQuizzes: [480],
         behavior: 'quiz_list'
     },

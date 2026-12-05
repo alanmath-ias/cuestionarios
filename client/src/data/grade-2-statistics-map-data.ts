@@ -21,7 +21,7 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g2-stat-u1-encuestas-variables'],
         description: 'Identifica características no numéricas observables: deporte favorito, color de ojos, medio de transporte al colegio.',
-        xOffset: -45,
+        xOffset: -28,
         behavior: 'quiz_list',
         subcategoryId: 817,
         additionalQuizzes: [1342]
@@ -33,7 +33,7 @@ export const grade2StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g2-stat-u1-encuestas-variables'],
         description: 'Formula preguntas con opciones fijas para que los encuestados elijan una sola respuesta clara y sin confusiones.',
-        xOffset: 45,
+        xOffset: 28,
         behavior: 'quiz_list',
         subcategoryId: 818,
         additionalQuizzes: [1343]

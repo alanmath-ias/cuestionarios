@@ -21,7 +21,7 @@ export const grade2MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g2-u1-conjuntos-999'],
         description: 'Diagramas, elementos, relaciones de pertenencia y agrupaciones.',
-        xOffset: -45,
+        xOffset: -28,
         subcategoryId: 564,
         additionalQuizzes: [1016],
         behavior: 'quiz_list'
@@ -33,7 +33,7 @@ export const grade2MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g2-u1-conjuntos-999'],
         description: 'La centena (100), lectura, escritura y orden de números de tres cifras.',
-        xOffset: 45,
+        xOffset: 28,
         subcategoryId: 565,
         additionalQuizzes: [1017],
         behavior: 'quiz_list'
@@ -45,7 +45,7 @@ export const grade2MapNodes: ArithmeticNode[] = [
         type: 'critical',
         requires: ['g2-conjuntos', 'g2-centena-lectura'],
         description: 'Cálculo de adiciones y sustracciones con números de hasta tres cifras.',
-        xOffset: -45,
+        xOffset: -28,
         subcategoryId: 566,
         additionalQuizzes: [1018],
         behavior: 'quiz_list'
@@ -57,7 +57,7 @@ export const grade2MapNodes: ArithmeticNode[] = [
         type: 'applied',
         requires: ['g2-conjuntos', 'g2-centena-lectura'],
         description: 'Resolución de problemas cotidianos de suma y resta.',
-        xOffset: 45,
+        xOffset: 28,
         subcategoryId: 567,
         additionalQuizzes: [1019],
         behavior: 'quiz_list'

@@ -21,7 +21,7 @@ export const grade3MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g3-u1-conjuntos-romanos'],
         description: 'Elementos, subconjuntos y relaciones de inclusión (pertenece ∈, no pertenece ∉, está contenido ⊂).',
-        xOffset: -45,
+        xOffset: -28,
         subcategoryId: 584,
         additionalQuizzes: [1036],
         behavior: 'quiz_list'
@@ -33,7 +33,7 @@ export const grade3MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g3-u1-conjuntos-romanos'],
         description: 'Operaciones entre conjuntos: unión (U), intersección (∩) y complemento.',
-        xOffset: 45,
+        xOffset: 28,
         subcategoryId: 585,
         additionalQuizzes: [1037],
         behavior: 'quiz_list'
@@ -45,7 +45,7 @@ export const grade3MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g3-pertenencia-contenencia', 'g3-union-interseccion'],
         description: 'Ampliación del sistema numérico decimal, valor posicional y descomposición de números.',
-        xOffset: -45,
+        xOffset: -28,
         subcategoryId: 586,
         additionalQuizzes: [1038],
         behavior: 'quiz_list'
@@ -57,7 +57,7 @@ export const grade3MapNodes: ArithmeticNode[] = [
         type: 'critical',
         requires: ['g3-pertenencia-contenencia', 'g3-union-interseccion'],
         description: 'Propiedad conmutativa, asociativa y algoritmos de suma y resta con reagrupación.',
-        xOffset: 45,
+        xOffset: 28,
         subcategoryId: 587,
         additionalQuizzes: [1039],
         behavior: 'quiz_list'

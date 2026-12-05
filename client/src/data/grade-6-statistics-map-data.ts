@@ -21,7 +21,7 @@ export const grade6StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g6-stat-u1-variables-recoleccion-tablas'],
         description: 'Clasifica variables estadísticas en cualitativas nominales, cualitativas ordinales, cuantitativas discretas y cuantitativas continuas.',
-        xOffset: -45,
+        xOffset: -28,
         behavior: 'quiz_list',
         subcategoryId: 883,
         additionalQuizzes: [1408]
@@ -33,7 +33,7 @@ export const grade6StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g6-stat-u1-variables-recoleccion-tablas'],
         description: 'Diferencia censos de muestreos, parámetros poblacionales de estadísticos muestrales y detecta preguntas sesgadas.',
-        xOffset: 45,
+        xOffset: 28,
         behavior: 'quiz_list',
         subcategoryId: 884,
         additionalQuizzes: [1409]
@@ -45,7 +45,7 @@ export const grade6StatisticsNodes: ArithmeticNode[] = [
         type: 'applied',
         requires: ['g6-stat-taxonomia-variables-estadisticas', 'g6-stat-censo-vs-muestreo-sesgos'],
         description: 'Construye e interpreta diagramas de tallo y hojas simples y espalda con espalda para hallar mediana, rango y comparar grupos.',
-        xOffset: -35,
+        xOffset: -28,
         behavior: 'quiz_list',
         subcategoryId: 885,
         additionalQuizzes: [1410]
@@ -57,7 +57,7 @@ export const grade6StatisticsNodes: ArithmeticNode[] = [
         type: 'applied',
         requires: ['g6-stat-taxonomia-variables-estadisticas', 'g6-stat-censo-vs-muestreo-sesgos'],
         description: 'Analiza tablas cruzadas bivariadas, completa frecuencias marginales faltantes y calcula porcentajes condicionados por fila o columna.',
-        xOffset: 35,
+        xOffset: 28,
         behavior: 'quiz_list',
         subcategoryId: 886,
         additionalQuizzes: [1411]

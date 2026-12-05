@@ -21,7 +21,7 @@ export const grade7MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g7-u1'],
         description: 'Números signados, recta numérica extendida, orden en ℤ, opuestos, comparación y valor absoluto (niveles 1, 2 y 3).',
-        xOffset: -36,
+        xOffset: -28,
         additionalQuizzes: [309, 311, 315, 316, 317],
         behavior: 'quiz_list'
     },
@@ -32,7 +32,7 @@ export const grade7MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g7-u1'],
         description: 'Suma y resta de enteros con signos iguales y distintos, y resolución de problemas aditivos en contextos reales.',
-        xOffset: 36,
+        xOffset: 28,
         additionalQuizzes: [442, 443, 1, 435],
         behavior: 'quiz_list'
     },
@@ -43,7 +43,7 @@ export const grade7MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g7-enteros-relativos-orden', 'g7-enteros-adicion-sustraccion'],
         description: 'Productos, cocientes y operaciones combinadas multiplicativas en ℤ aplicando estrictamente la ley de signos.',
-        xOffset: -50,
+        xOffset: -28,
         additionalQuizzes: [1074, 1075, 312],
         behavior: 'quiz_list'
     },
@@ -54,7 +54,7 @@ export const grade7MapNodes: ArithmeticNode[] = [
         type: 'critical',
         requires: ['g7-enteros-adicion-sustraccion'],
         description: 'Potencias de base entera con exponentes pares e impares, propiedades de las potencias y cálculo de raíces exactas en ℤ.',
-        xOffset: 50,
+        xOffset: 28,
         additionalQuizzes: [43, 327, 1076],
         behavior: 'quiz_list'
     },

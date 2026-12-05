@@ -21,7 +21,7 @@ export const grade1MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g1-u1-conjuntos'],
         description: 'Noción de conjunto, agrupación de objetos y símbolo de pertenencia.',
-        xOffset: -45,
+        xOffset: -28,
         additionalQuizzes: [991], // Quiz 991: Noción de Conjunto, Elementos y Pertenencia
         behavior: 'quiz_list'
     },
@@ -32,7 +32,7 @@ export const grade1MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g1-u1-conjuntos'],
         description: 'Comparación visual y cuantitativa de colecciones de objetos.',
-        xOffset: 45,
+        xOffset: 28,
         subcategoryId: 547,
         additionalQuizzes: [999],
         behavior: 'quiz_list'

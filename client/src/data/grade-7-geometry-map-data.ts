@@ -21,7 +21,7 @@ export const grade7GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g7-geo-u1-construcciones-compas'],
         description: 'Axiomas fundamentales, relaciones de incidencia, transporte exacto de segmentos con compás (sin regla graduada) y construcción de rectas paralelas y perpendiculares.',
-        xOffset: -45,
+        xOffset: -30,
         subcategoryId: 737,
         additionalQuizzes: [1251],
         behavior: 'quiz_list'
@@ -33,7 +33,7 @@ export const grade7GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g7-geo-u1-construcciones-compas'],
         description: 'Construcción de la mediatriz con arcos secantes, caracterización como lugar geométrico de puntos equidistantes y división de segmentos en potencias de 2 partes congruentes.',
-        xOffset: 45,
+        xOffset: 30,
         subcategoryId: 738,
         additionalQuizzes: [1252],
         behavior: 'quiz_list'

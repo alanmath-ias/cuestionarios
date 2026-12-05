@@ -21,7 +21,7 @@ export const integralCalculusMapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['i0-sumatorias'],
         description: 'Definición de notación sigma e índice de sumatoria.',
-        xOffset: -48,
+        xOffset: -40,
         subcategoryId: 501,
         behavior: 'quiz_list'
     },
@@ -43,7 +43,7 @@ export const integralCalculusMapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['i0-sumatorias'],
         description: 'Fórmulas cerradas para enteros, cuadrados y cubos.',
-        xOffset: 48,
+        xOffset: 40,
         subcategoryId: 503,
         behavior: 'quiz_list'
     },

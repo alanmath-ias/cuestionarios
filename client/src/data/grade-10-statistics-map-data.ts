@@ -21,7 +21,7 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g10-stat-u1-posicion-fina-asimetria'],
         description: 'División en 10 y 100 partes iguales: cálculo formal de percentiles P₁ a P₉₉ en tablas de datos agrupados e interpretación de baremos.',
-        xOffset: -45,
+        xOffset: -28,
         behavior: 'quiz_list',
         subcategoryId: 949,
         additionalQuizzes: [1474]
@@ -33,7 +33,7 @@ export const grade10StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g10-stat-u1-posicion-fina-asimetria'],
         description: 'Mide matemáticamente la desviación de la simetría: As > 0 (sesgo positivo hacia la derecha), As = 0 (simétrica) y As < 0 (sesgo negativo).',
-        xOffset: 45,
+        xOffset: 28,
         behavior: 'quiz_list',
         subcategoryId: 950,
         additionalQuizzes: [1475]

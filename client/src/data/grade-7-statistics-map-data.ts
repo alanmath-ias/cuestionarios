@@ -21,7 +21,7 @@ export const grade7StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g7-stat-u1-datos-agrupados-intervalos'],
         description: 'Cálculo del recorrido R = x_máx - x_mín, determinación del número de intervalos k (regla de Sturges o √n) y amplitud c = R / k.',
-        xOffset: -45,
+        xOffset: -28,
         behavior: 'quiz_list',
         subcategoryId: 901,
         additionalQuizzes: [1426]
@@ -33,7 +33,7 @@ export const grade7StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g7-stat-u1-datos-agrupados-intervalos'],
         description: 'Límites inferiores y superiores [Lᵢ, Lₛ), fronteras de clase continuas y el punto medio representativo: marca de clase xᵢ = (Lᵢ + Lₛ) / 2.',
-        xOffset: 45,
+        xOffset: 28,
         behavior: 'quiz_list',
         subcategoryId: 902,
         additionalQuizzes: [1427]

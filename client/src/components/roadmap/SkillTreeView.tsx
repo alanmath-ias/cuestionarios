@@ -28,6 +28,24 @@ import { getCreditConfig } from '@shared/credit-config';
 import { getArithmeticQuizIds, getAlgebraQuizIds, getQuizzesForNode } from '@/lib/mastery-utils';
 import { useTheme } from '@/lib/theme';
 import { getGradeThemeMeta, getGeometryThemeMeta, getStatisticsThemeMeta, isFeminineTheme } from '@/lib/gradeThemeContent';
+import {
+    GeometryParentShapeSvg,
+    HEXAGON_CLIP,
+    OCTAGON_CLIP,
+    PencilRuler,
+    Shapes,
+    StatisticsParentShapeSvg,
+    TrendingUp,
+    getGeometryParentIconOffsetClass,
+    getGeometryParentShape,
+    getGeometryPolygonPalette,
+    getGradeSubjectSpec,
+    getStatisticsNodeStyle,
+    getStatisticsParentShape,
+    getSubjectNodeIcon,
+    type NodeState,
+    type SubjectArea,
+} from './nodeThemeHelper';
 
 interface SkillTreeViewProps {
     nodes: ArithmeticNode[];
@@ -90,6 +108,14 @@ export const SkillTreeView = React.memo(function SkillTreeView({
         return gradeLevel === '9' || nodes.some(n => n.id.startsWith('g9-')) || (Boolean(title) && (title.toLowerCase().includes('9°') || title.toLowerCase().includes('noveno')));
     }, [gradeLevel, nodes, title]);
 
+    const isGrade10 = useMemo(() => {
+        return gradeLevel === '10' || nodes.some(n => n.id.startsWith('g10-')) || (Boolean(title) && (title.toLowerCase().includes('10°') || title.toLowerCase().includes('décimo') || title.toLowerCase().includes('decimo')));
+    }, [gradeLevel, nodes, title]);
+
+    const isGrade11 = useMemo(() => {
+        return gradeLevel === '11' || nodes.some(n => n.id.startsWith('g11-')) || (Boolean(title) && (title.toLowerCase().includes('11°') || title.toLowerCase().includes('undécimo') || title.toLowerCase().includes('undecimo')));
+    }, [gradeLevel, nodes, title]);
+
     const isGeometria = useMemo(() => {
         return Number(categoryId) === 22 || nodes.some(n => n.id.startsWith('geom-') || n.id.startsWith('geo-') || n.id.includes('-geo-')) || (Boolean(title) && title.toLowerCase().includes('geometr'));
     }, [categoryId, nodes, title]);
@@ -98,8 +124,20 @@ export const SkillTreeView = React.memo(function SkillTreeView({
         return Number(categoryId) === 19 || nodes.some(n => n.id.startsWith('s1-') || n.id.startsWith('stat-') || n.id.startsWith('est-') || n.id.includes('-stat-')) || (Boolean(title) && title.toLowerCase().includes('estadíst'));
     }, [categoryId, nodes, title]);
 
-    const currentGradeKey = gradeLevel || (isGrade1 ? '1' : isGrade2 ? '2' : isGrade3 ? '3' : isGrade4 ? '4' : isGrade5 ? '5' : isGrade6 ? '6' : isGrade7 ? '7' : isGrade8 ? '8' : isGrade9 ? '9' : null);
+    const currentGradeKey = gradeLevel || (isGrade1 ? '1' : isGrade2 ? '2' : isGrade3 ? '3' : isGrade4 ? '4' : isGrade5 ? '5' : isGrade6 ? '6' : isGrade7 ? '7' : isGrade8 ? '8' : isGrade9 ? '9' : isGrade10 ? '10' : isGrade11 ? '11' : null);
     const isKidsGrade = Boolean(currentGradeKey);
+    const subjectArea: SubjectArea = isGeometria ? 'geometry' : isEstadistica ? 'statistics' : 'arithmetic';
+    const subjectSpec = useMemo(() => getGradeSubjectSpec(subjectArea, currentGradeKey), [subjectArea, currentGradeKey]);
+    const containerIndexMap = useMemo(() => {
+        const map = new Map<string, number>();
+        let idx = 0;
+        nodes.forEach((n) => {
+            if (n.behavior === 'container') {
+                map.set(n.id, idx++);
+            }
+        });
+        return map;
+    }, [nodes]);
     
     const { theme } = useTheme();
     const isGirlGrade = isKidsGrade && isFeminineTheme(theme);
@@ -1329,37 +1367,86 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                             {!isLegendCollapsed && (
                                 <>
                                     <div className="flex flex-col gap-3 text-[11px] text-slate-300 font-semibold">
+                                        {(() => {
+                                            const GeoReadyIcon = subjectSpec?.missionIcon || Compass;
+                                            const StatReadyIcon = subjectSpec?.missionIcon || BarChart2;
+
+                                            const renderGeoSwatch = (border: string, bg: string, lip: string, isHex: boolean, iconNode: React.ReactNode) => (
+                                                <div
+                                                    className="w-7 h-7 flex items-center justify-center shrink-0"
+                                                    style={{ filter: `drop-shadow(0 2px 0 ${lip})` }}
+                                                >
+                                                    <span
+                                                        className="w-full h-full p-[2px] flex items-center justify-center"
+                                                        style={{ clipPath: isHex ? HEXAGON_CLIP : OCTAGON_CLIP, background: border }}
+                                                    >
+                                                        <span
+                                                            className="w-full h-full flex items-center justify-center"
+                                                            style={{ clipPath: isHex ? HEXAGON_CLIP : OCTAGON_CLIP, background: bg }}
+                                                        >
+                                                            {iconNode}
+                                                        </span>
+                                                    </span>
+                                                </div>
+                                            );
+
+                                            return (
+                                                <>
                                         {/* Castle / Unit / Space Base / Marine Base / Temple / Quantum Core / Bastion / Dominio */}
                                         <div className="flex items-center gap-3">
-                                            <div className={cn(
-                                                "w-7 h-7 rounded-xl border-2 flex items-center justify-center shrink-0",
-                                                isGeometria
-                                                    ? "border-teal-300 bg-gradient-to-b from-teal-500 to-emerald-800 shadow-[0_3px_0_#064e3b]"
-                                                    : isEstadistica
-                                                    ? "border-amber-300 bg-gradient-to-b from-amber-500 to-yellow-800 shadow-[0_3px_0_#78350f]"
-                                                    : isGirlGrade
-                                                    ? "border-fuchsia-300 bg-gradient-to-b from-fuchsia-500 to-purple-800 shadow-[0_3px_0_#581c87]"
-                                                    : isGrade9
-                                                    ? "border-indigo-300 bg-gradient-to-b from-indigo-500 to-purple-800 shadow-[0_3px_0_#312e81]"
-                                                    : isGrade8
-                                                    ? "border-cyan-300 bg-gradient-to-b from-cyan-500 to-sky-800 shadow-[0_3px_0_#155e75]"
-                                                    : isGrade7
-                                                    ? "border-amber-300 bg-gradient-to-b from-amber-500 to-orange-800 shadow-[0_3px_0_#7c2d12]"
-                                                    : isGrade6
-                                                    ? "border-violet-300 bg-gradient-to-b from-violet-500 to-indigo-800 shadow-[0_3px_0_#3b0764]"
-                                                    : isGrade4
-                                                    ? "border-emerald-300 bg-gradient-to-b from-emerald-500 to-teal-700 shadow-[0_3px_0_#064e3b]"
-                                                    : isGrade3
-                                                    ? "border-cyan-300 bg-gradient-to-b from-cyan-500 to-blue-700 shadow-[0_3px_0_#0e7490]"
-                                                    : isGrade2
-                                                    ? "border-indigo-300 bg-gradient-to-b from-indigo-500 to-purple-700 shadow-[0_3px_0_#312e81]"
-                                                    : "border-amber-300 bg-gradient-to-b from-amber-400 to-orange-500 shadow-[0_3px_0_#7c2d12]"
-                                            )}>
-                                                {isGeometria ? <Compass className="w-3.5 h-3.5 text-white" /> : isEstadistica ? <BarChart2 className="w-3.5 h-3.5 text-white" /> : isGirlGrade ? <Flower2 className="w-3.5 h-3.5 text-pink-200" /> : isGrade9 ? <Sparkles className="w-3.5 h-3.5 text-white" /> : isGrade8 ? <Layers className="w-3.5 h-3.5 text-white" /> : isGrade7 ? <Shield className="w-3.5 h-3.5 text-white" /> : isGrade6 ? <Zap className="w-3.5 h-3.5 text-white" /> : isGrade4 ? <Landmark className="w-3.5 h-3.5 text-white" /> : isGrade3 || isGrade2 ? <Compass className="w-3.5 h-3.5 text-white" /> : <BookOpen className="w-3.5 h-3.5 text-white" />}
-                                            </div>
+                                            {isGeometria ? (
+                                                <div
+                                                    className="w-7 h-7 flex items-center justify-center shrink-0"
+                                                    style={{ filter: `drop-shadow(0 2px 0 ${isGirlGrade ? '#831843' : '#7c2d12'})` }}
+                                                >
+                                                    <GeometryParentShapeSvg
+                                                        shape="triangle"
+                                                        state="available"
+                                                        isGirlGrade={isGirlGrade}
+                                                        strokeWidth={7}
+                                                        className="w-7 h-7"
+                                                    />
+                                                </div>
+                                            ) : isEstadistica ? (
+                                                <div
+                                                    className="w-7 h-7 flex items-center justify-center shrink-0"
+                                                    style={{ filter: 'drop-shadow(0 2px 0 #312e81)' }}
+                                                >
+                                                    <StatisticsParentShapeSvg
+                                                        shape="histogram"
+                                                        state="available"
+                                                        isGirlGrade={isGirlGrade}
+                                                        strokeWidth={6}
+                                                        className="w-7 h-6"
+                                                    />
+                                                </div>
+                                            ) : (
+                                                <div className={cn(
+                                                    "w-7 h-7 rounded-xl border-2 flex items-center justify-center shrink-0",
+                                                    isGirlGrade
+                                                        ? "border-fuchsia-300 bg-gradient-to-b from-fuchsia-500 to-purple-800 shadow-[0_3px_0_#581c87]"
+                                                        : isGrade9
+                                                        ? "border-indigo-300 bg-gradient-to-b from-indigo-500 to-purple-800 shadow-[0_3px_0_#312e81]"
+                                                        : isGrade8
+                                                        ? "border-cyan-300 bg-gradient-to-b from-cyan-500 to-sky-800 shadow-[0_3px_0_#155e75]"
+                                                        : isGrade7
+                                                        ? "border-amber-300 bg-gradient-to-b from-amber-500 to-orange-800 shadow-[0_3px_0_#7c2d12]"
+                                                        : isGrade6
+                                                        ? "border-violet-300 bg-gradient-to-b from-violet-500 to-indigo-800 shadow-[0_3px_0_#3b0764]"
+                                                        : isGrade4
+                                                        ? "border-emerald-300 bg-gradient-to-b from-emerald-500 to-teal-700 shadow-[0_3px_0_#064e3b]"
+                                                        : isGrade3
+                                                        ? "border-cyan-300 bg-gradient-to-b from-cyan-500 to-blue-700 shadow-[0_3px_0_#0e7490]"
+                                                        : isGrade2
+                                                        ? "border-indigo-300 bg-gradient-to-b from-indigo-500 to-purple-700 shadow-[0_3px_0_#312e81]"
+                                                        : "border-amber-300 bg-gradient-to-b from-amber-400 to-orange-500 shadow-[0_3px_0_#7c2d12]"
+                                                )}>
+                                                    {isGirlGrade ? <Flower2 className="w-3.5 h-3.5 text-pink-200" /> : isGrade9 ? <Sparkles className="w-3.5 h-3.5 text-white" /> : isGrade8 ? <Layers className="w-3.5 h-3.5 text-white" /> : isGrade7 ? <Shield className="w-3.5 h-3.5 text-white" /> : isGrade6 ? <Zap className="w-3.5 h-3.5 text-white" /> : isGrade4 ? <Landmark className="w-3.5 h-3.5 text-white" /> : isGrade3 || isGrade2 ? <Compass className="w-3.5 h-3.5 text-white" /> : <BookOpen className="w-3.5 h-3.5 text-white" />}
+                                                </div>
+                                            )}
                                             <span className={cn(
                                                 "leading-snug break-words",
-                                                isGeometria ? "text-teal-300 font-extrabold" : isEstadistica ? "text-amber-300 font-extrabold" : isGirlGrade ? "text-pink-300 font-extrabold" : isGrade9 ? "text-indigo-300 font-extrabold" : isGrade8 ? "text-cyan-300 font-extrabold" : isGrade7 ? "text-amber-300 font-extrabold" : isGrade6 ? "text-violet-300 font-extrabold" : isGrade4 ? "text-emerald-300 font-extrabold" : isGrade3 ? "text-cyan-300 font-extrabold" : isGrade2 ? "text-indigo-300 font-extrabold" : "text-amber-300 font-extrabold"
+                                                isGeometria ? (isGirlGrade ? "text-pink-300 font-extrabold" : "text-orange-300 font-extrabold") : isEstadistica ? "text-violet-300 font-extrabold" : isGirlGrade ? "text-pink-300 font-extrabold" : isGrade9 ? "text-indigo-300 font-extrabold" : isGrade8 ? "text-cyan-300 font-extrabold" : isGrade7 ? "text-amber-300 font-extrabold" : isGrade6 ? "text-violet-300 font-extrabold" : isGrade4 ? "text-emerald-300 font-extrabold" : isGrade3 ? "text-cyan-300 font-extrabold" : isGrade2 ? "text-indigo-300 font-extrabold" : "text-amber-300 font-extrabold"
                                             )}>
                                                 {gradeThemeMeta ? gradeThemeMeta.legend.unit : (isGrade9 || isGrade8 ? "🌀 Dominio / Bloque Algebraico" : isGrade7 ? "🛡️ Bastión / Fortaleza Titánica" : isGrade6 ? "⚡ Núcleo / Bastión Cuántico" : isGrade4 ? "🏛️ Templo / Santuario" : isGrade3 ? "🫧 Arrecife / Base Marina" : isGrade2 ? "🪐 Base Espacial / Sector" : "🏰 Unidad Temática")}
                                             </span>
@@ -1367,30 +1454,45 @@ export const SkillTreeView = React.memo(function SkillTreeView({
 
                                         {/* Rocket / Explorer / Terminal / Flame / Sparkles - Ready to play */}
                                         <div className="flex items-center gap-3">
-                                            <div className={cn(
-                                                "w-7 h-7 rounded-xl border-2 flex items-center justify-center shrink-0",
-                                                isGeometria
-                                                    ? "border-teal-300 bg-gradient-to-b from-teal-400 to-emerald-600 shadow-[0_3px_0_#064e3b]"
-                                                    : isEstadistica
-                                                    ? "border-amber-300 bg-gradient-to-b from-amber-400 to-yellow-600 shadow-[0_3px_0_#78350f]"
-                                                    : isGirlGrade
-                                                    ? "border-pink-300 bg-gradient-to-b from-pink-400 to-rose-600 shadow-[0_3px_0_#9f1239]"
-                                                    : isGrade9
-                                                    ? "border-indigo-300 bg-gradient-to-b from-indigo-400 to-purple-600 shadow-[0_3px_0_#4338ca]"
-                                                    : isGrade8
-                                                    ? "border-cyan-300 bg-gradient-to-b from-cyan-400 to-sky-600 shadow-[0_3px_0_#0284c7]"
-                                                    : isGrade7
-                                                    ? "border-amber-300 bg-gradient-to-b from-amber-400 to-orange-600 shadow-[0_3px_0_#9a3412]"
-                                                    : isGrade6
-                                                    ? "border-violet-300 bg-gradient-to-b from-violet-400 to-indigo-600 shadow-[0_3px_0_#312e81]"
-                                                    : isGrade4
-                                                    ? "border-emerald-300 bg-gradient-to-b from-emerald-400 to-green-600 shadow-[0_3px_0_#14532d]"
-                                                    : isGrade3
-                                                    ? "border-cyan-300 bg-gradient-to-b from-cyan-400 to-teal-600 shadow-[0_3px_0_#0f766e]"
-                                                    : "border-sky-300 bg-gradient-to-b from-sky-400 to-blue-600 shadow-[0_3px_0_#1e3a8a]"
-                                            )}>
-                                                {isGeometria ? <Compass className="w-3.5 h-3.5 text-white" /> : isEstadistica ? <BarChart2 className="w-3.5 h-3.5 text-white" /> : isGirlGrade ? <Flower2 className="w-3.5 h-3.5 text-white" /> : isGrade9 ? <Sparkles className="w-3.5 h-3.5 text-white" /> : isGrade8 ? <Sparkles className="w-3.5 h-3.5 text-white" /> : isGrade7 ? <Flame className="w-3.5 h-3.5 text-white" /> : isGrade6 ? <Terminal className="w-3.5 h-3.5 text-white" /> : isGrade4 ? <Compass className="w-3.5 h-3.5 text-white" /> : <Rocket className="w-3.5 h-3.5 text-white" />}
-                                            </div>
+                                            {isGeometria ? (
+                                                renderGeoSwatch(
+                                                    isGirlGrade ? '#99f6e4' : '#67e8f9',
+                                                    isGirlGrade ? 'linear-gradient(180deg, #2dd4bf, #9d174d)' : 'linear-gradient(180deg, #2dd4bf, #0e7490)',
+                                                    isGirlGrade ? '#831843' : '#155e75',
+                                                    false,
+                                                    <GeoReadyIcon className="w-3.5 h-3.5 text-white" />
+                                                )
+                                            ) : isEstadistica ? (
+                                                <div className={cn(
+                                                    "w-7 h-7 rounded-full border-2 ring-1 ring-inset ring-white/25 flex items-center justify-center shrink-0",
+                                                    isGirlGrade
+                                                        ? "border-amber-200 bg-gradient-to-b from-amber-400 to-pink-600 shadow-[0_3px_0_#701a75]"
+                                                        : "border-amber-200 bg-gradient-to-b from-amber-400 to-amber-600 shadow-[0_3px_0_#78350f]"
+                                                )}>
+                                                    <StatReadyIcon className="w-3.5 h-3.5 text-white" />
+                                                </div>
+                                            ) : (
+                                                <div className={cn(
+                                                    "w-7 h-7 rounded-xl border-2 flex items-center justify-center shrink-0",
+                                                    isGirlGrade
+                                                        ? "border-pink-300 bg-gradient-to-b from-pink-400 to-rose-600 shadow-[0_3px_0_#9f1239]"
+                                                        : isGrade9
+                                                        ? "border-indigo-300 bg-gradient-to-b from-indigo-400 to-purple-600 shadow-[0_3px_0_#4338ca]"
+                                                        : isGrade8
+                                                        ? "border-cyan-300 bg-gradient-to-b from-cyan-400 to-sky-600 shadow-[0_3px_0_#0284c7]"
+                                                        : isGrade7
+                                                        ? "border-amber-300 bg-gradient-to-b from-amber-400 to-orange-600 shadow-[0_3px_0_#9a3412]"
+                                                        : isGrade6
+                                                        ? "border-violet-300 bg-gradient-to-b from-violet-400 to-indigo-600 shadow-[0_3px_0_#312e81]"
+                                                        : isGrade4
+                                                        ? "border-emerald-300 bg-gradient-to-b from-emerald-400 to-green-600 shadow-[0_3px_0_#14532d]"
+                                                        : isGrade3
+                                                        ? "border-cyan-300 bg-gradient-to-b from-cyan-400 to-teal-600 shadow-[0_3px_0_#0f766e]"
+                                                        : "border-sky-300 bg-gradient-to-b from-sky-400 to-blue-600 shadow-[0_3px_0_#1e3a8a]"
+                                                )}>
+                                                    {isGirlGrade ? <Flower2 className="w-3.5 h-3.5 text-white" /> : isGrade9 ? <Sparkles className="w-3.5 h-3.5 text-white" /> : isGrade8 ? <Sparkles className="w-3.5 h-3.5 text-white" /> : isGrade7 ? <Flame className="w-3.5 h-3.5 text-white" /> : isGrade6 ? <Terminal className="w-3.5 h-3.5 text-white" /> : isGrade4 ? <Compass className="w-3.5 h-3.5 text-white" /> : <Rocket className="w-3.5 h-3.5 text-white" />}
+                                                </div>
+                                            )}
                                             <span className={cn(
                                                 "leading-snug break-words",
                                                 isGeometria ? "text-teal-300 font-bold" : isEstadistica ? "text-amber-300 font-bold" : isGirlGrade ? "text-pink-300 font-bold" : isGrade9 ? "text-indigo-300 font-bold" : isGrade8 ? "text-cyan-300 font-bold" : isGrade7 ? "text-amber-300 font-bold" : isGrade6 ? "text-violet-300 font-bold" : isGrade4 ? "text-emerald-300 font-bold" : "text-sky-300 font-bold"
@@ -1399,35 +1501,87 @@ export const SkillTreeView = React.memo(function SkillTreeView({
 
                                         {/* Target - In progress */}
                                         <div className="flex items-center gap-3">
-                                            <div className={cn(
-                                                "w-7 h-7 rounded-xl border-2 flex items-center justify-center shrink-0",
-                                                isGirlGrade
-                                                    ? "border-purple-200 bg-gradient-to-b from-purple-400 to-fuchsia-600 shadow-[0_3px_0_#581c87]"
-                                                    : "border-teal-200 bg-gradient-to-b from-teal-300 to-emerald-600 shadow-[0_3px_0_#064e3b]"
-                                            )}>
-                                                {isGirlGrade ? <Wand2 className="w-3.5 h-3.5 text-white" /> : <Target className="w-3.5 h-3.5 text-white" />}
-                                            </div>
-                                            <span className={cn("leading-snug break-words", isGirlGrade ? "text-purple-300 font-bold" : "text-teal-300 font-bold")}>{gradeThemeMeta ? gradeThemeMeta.legend.inProgress : (isGrade9 || isGrade8 ? "🔮 En Resolución" : isGrade7 ? "🌋 En Fundición" : isGrade6 ? "⚙️ En Decodificación" : isGrade4 ? "🏺 En Exploración" : isGrade3 ? "🌊 En Inmersión" : isGrade2 ? "🛸 En Órbita" : "🎯 En Progreso")}</span>
+                                            {isGeometria ? (
+                                                renderGeoSwatch(
+                                                    isGirlGrade ? '#e9d5ff' : '#c4b5fd',
+                                                    isGirlGrade ? 'linear-gradient(180deg, #d946ef, #9333ea)' : 'linear-gradient(180deg, #a78bfa, #6d28d9)',
+                                                    '#4c1d95',
+                                                    false,
+                                                    <PencilRuler className="w-3.5 h-3.5 text-white" />
+                                                )
+                                            ) : isEstadistica ? (
+                                                <div className={cn(
+                                                    "w-7 h-7 rounded-full border-2 ring-1 ring-inset ring-white/25 flex items-center justify-center shrink-0",
+                                                    isGirlGrade
+                                                        ? "border-purple-200 bg-gradient-to-b from-purple-400 to-fuchsia-600 shadow-[0_3px_0_#581c87]"
+                                                        : "border-teal-200 bg-gradient-to-b from-teal-300 to-emerald-600 shadow-[0_3px_0_#064e3b]"
+                                                )}>
+                                                    <TrendingUp className="w-3.5 h-3.5 text-white" />
+                                                </div>
+                                            ) : (
+                                                <div className={cn(
+                                                    "w-7 h-7 rounded-xl border-2 flex items-center justify-center shrink-0",
+                                                    isGirlGrade
+                                                        ? "border-purple-200 bg-gradient-to-b from-purple-400 to-fuchsia-600 shadow-[0_3px_0_#581c87]"
+                                                        : "border-teal-200 bg-gradient-to-b from-teal-300 to-emerald-600 shadow-[0_3px_0_#064e3b]"
+                                                )}>
+                                                    {isGirlGrade ? <Wand2 className="w-3.5 h-3.5 text-white" /> : <Target className="w-3.5 h-3.5 text-white" />}
+                                                </div>
+                                            )}
+                                            <span className={cn("leading-snug break-words", isGeometria ? "text-violet-300 font-bold" : isGirlGrade ? "text-purple-300 font-bold" : "text-teal-300 font-bold")}>{gradeThemeMeta ? gradeThemeMeta.legend.inProgress : (isGrade9 || isGrade8 ? "🔮 En Resolución" : isGrade7 ? "🌋 En Fundición" : isGrade6 ? "⚙️ En Decodificación" : isGrade4 ? "🏺 En Exploración" : isGrade3 ? "🌊 En Inmersión" : isGrade2 ? "🛸 En Órbita" : "🎯 En Progreso")}</span>
                                         </div>
 
                                         {/* Star - Completed */}
                                         <div className="flex items-center gap-3">
-                                            <div className={cn(
-                                                "w-7 h-7 rounded-xl border-2 flex items-center justify-center shrink-0",
-                                                isGirlGrade
-                                                    ? "border-pink-200 bg-gradient-to-b from-pink-400 to-rose-600 shadow-[0_3px_0_#9f1239]"
-                                                    : "border-emerald-200 bg-gradient-to-b from-emerald-400 to-green-600 shadow-[0_3px_0_#14532d]"
-                                            )}>
-                                                {isGirlGrade ? <Flower2 className="w-4 h-4 text-pink-100 fill-pink-200" /> : <Star className="w-4 h-4 text-yellow-300 fill-yellow-400" />}
-                                            </div>
+                                            {isGeometria ? (
+                                                renderGeoSwatch(
+                                                    isGirlGrade ? '#fbcfe8' : '#a7f3d0',
+                                                    isGirlGrade ? 'linear-gradient(180deg, #fb7185, #e11d48)' : 'linear-gradient(180deg, #34d399, #059669)',
+                                                    isGirlGrade ? '#9f1239' : '#14532d',
+                                                    false,
+                                                    isGirlGrade ? <Flower2 className="w-4 h-4 text-pink-100 fill-pink-200" /> : <Star className="w-4 h-4 text-yellow-300 fill-yellow-400" />
+                                                )
+                                            ) : isEstadistica ? (
+                                                <div className={cn(
+                                                    "w-7 h-7 rounded-full border-2 ring-1 ring-inset ring-white/25 flex items-center justify-center shrink-0",
+                                                    isGirlGrade
+                                                        ? "border-pink-200 bg-gradient-to-b from-pink-400 to-rose-600 shadow-[0_3px_0_#9f1239]"
+                                                        : "border-emerald-200 bg-gradient-to-b from-emerald-400 to-green-600 shadow-[0_3px_0_#14532d]"
+                                                )}>
+                                                    {isGirlGrade ? <Flower2 className="w-4 h-4 text-pink-100 fill-pink-200" /> : <Star className="w-4 h-4 text-yellow-300 fill-yellow-400" />}
+                                                </div>
+                                            ) : (
+                                                <div className={cn(
+                                                    "w-7 h-7 rounded-xl border-2 flex items-center justify-center shrink-0",
+                                                    isGirlGrade
+                                                        ? "border-pink-200 bg-gradient-to-b from-pink-400 to-rose-600 shadow-[0_3px_0_#9f1239]"
+                                                        : "border-emerald-200 bg-gradient-to-b from-emerald-400 to-green-600 shadow-[0_3px_0_#14532d]"
+                                                )}>
+                                                    {isGirlGrade ? <Flower2 className="w-4 h-4 text-pink-100 fill-pink-200" /> : <Star className="w-4 h-4 text-yellow-300 fill-yellow-400" />}
+                                                </div>
+                                            )}
                                             <span className={cn("leading-snug break-words", isGirlGrade ? "text-pink-300 font-bold" : "text-emerald-300 font-bold")}>{gradeThemeMeta ? gradeThemeMeta.legend.completed : (isGrade9 || isGrade8 ? "🏆 Desafío Conquistado" : isGrade7 ? "🏆 Reliquia Conquistada" : isGrade6 ? "💎 Algoritmo Conquistado" : isGrade4 ? "🏆 Reliquia Conquistada" : isGrade3 ? "💎 Perla Conquistada" : isGrade2 ? "🌟 Estrella Conquistada" : "⭐ ¡Misión Cumplida!")}</span>
                                         </div>
 
                                         {/* Lock - Locked */}
                                         <div className="flex items-center gap-3">
-                                            <div className="w-7 h-7 rounded-xl border-2 border-slate-600 bg-gradient-to-b from-slate-700 to-slate-800 flex items-center justify-center shadow-[0_3px_0_#0f172a] shrink-0">
-                                                <Lock className="w-3.5 h-3.5 text-amber-400" />
-                                            </div>
+                                            {isGeometria ? (
+                                                renderGeoSwatch(
+                                                    '#64748b',
+                                                    'linear-gradient(180deg, #475569, #1e293b)',
+                                                    '#0f172a',
+                                                    false,
+                                                    <Lock className="w-3.5 h-3.5 text-amber-400" />
+                                                )
+                                            ) : isEstadistica ? (
+                                                <div className="w-7 h-7 rounded-full border-2 border-slate-600 bg-gradient-to-b from-slate-700 to-slate-800 flex items-center justify-center shadow-[0_3px_0_#0f172a] shrink-0">
+                                                    <Lock className="w-3.5 h-3.5 text-amber-400" />
+                                                </div>
+                                            ) : (
+                                                <div className="w-7 h-7 rounded-xl border-2 border-slate-600 bg-gradient-to-b from-slate-700 to-slate-800 flex items-center justify-center shadow-[0_3px_0_#0f172a] shrink-0">
+                                                    <Lock className="w-3.5 h-3.5 text-amber-400" />
+                                                </div>
+                                            )}
                                             <span className="leading-snug break-words text-slate-400">{gradeThemeMeta ? gradeThemeMeta.legend.locked : (isGrade9 || isGrade8 ? "🔒 Dominio Bloqueado" : isGrade7 ? "🔒 Sello Rúnico Bloqueado" : isGrade6 ? "🔒 Cortafuegos Bloqueado" : isGrade4 ? "🔒 Cámara Bloqueada" : isGrade3 ? "🔒 Gruta Cerrada" : isGrade2 ? "🔒 Sector Bloqueado" : "🔒 Nivel Bloqueado")}</span>
                                         </div>
 
@@ -1438,6 +1592,9 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                             </div>
                                             <span className="leading-snug break-words text-yellow-300 font-extrabold">{gradeThemeMeta ? gradeThemeMeta.legend.mastery : (isGrade9 ? "👑 Gran Vórtice del Álgebra Superior de 9°" : isGrade8 ? "👑 Gran Vórtice de Maestría de 8°" : isGrade7 ? "👑 Gran Emblema Titánico de 7°" : isGrade6 ? "👑 Gran Orbe Cuántico de 6°" : isGrade1 ? "👑 Maestría de 1°" : isGrade2 ? "👑 Gran Trofeo Cósmico de 2°" : isGrade3 ? "🔱 Gran Tridente de 3°" : isGrade4 ? "👑 Gran Cetro de Maestría de 4°" : "👑 Maestría de 5°")}</span>
                                         </div>
+                                                </>
+                                            );
+                                        })()}
                                     </div>
 
                                     {/* Total Counter */}
@@ -1453,17 +1610,21 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                             )}
                         </div>
                     ) : (
-                        <div className="pointer-events-auto relative z-20 mx-auto md:mx-0 w-fit md:w-full bg-slate-900/90 backdrop-blur border border-slate-700 p-3.5 rounded-xl shadow-xl min-w-[200px] transition-all duration-200">
+                        <div className={cn(
+                            "pointer-events-auto relative z-20 mx-auto md:mx-0 w-fit md:w-full bg-slate-900/90 backdrop-blur border p-3.5 rounded-xl shadow-xl min-w-[200px] transition-all duration-200",
+                            isGeometria ? "border-teal-500/40" : isEstadistica ? "border-amber-500/40" : "border-slate-700"
+                        )}>
                             <button
                                 type="button"
                                 onClick={() => setIsLegendCollapsed(!isLegendCollapsed)}
                                 className={cn(
-                                    "w-full flex items-center justify-between text-slate-300 font-bold text-xs uppercase tracking-wider select-none hover:text-white transition-colors",
+                                    "w-full flex items-center justify-between font-bold text-xs uppercase tracking-wider select-none hover:text-white transition-colors",
+                                    isGeometria ? "text-teal-300" : isEstadistica ? "text-amber-300" : "text-slate-300",
                                     !isLegendCollapsed && "border-b border-slate-700 pb-2 mb-3"
                                 )}
                                 title={isLegendCollapsed ? "Expandir leyenda" : "Minimizar leyenda"}
                             >
-                                <span>Leyenda</span>
+                                <span>{isGeometria ? "Códice de Geometría" : isEstadistica ? "Códice de Estadística" : "Leyenda"}</span>
                                 <div className="text-slate-400 hover:text-white p-0.5 shrink-0">
                                     {isLegendCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
                                 </div>
@@ -1473,33 +1634,99 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                 <div className="flex flex-col gap-3 text-[11px] text-slate-400 font-medium">
                                     {/* Parent Nodes */}
                                     <div className="flex items-center gap-3">
-                                        <div className="w-7 h-7 rounded-2xl rotate-45 border-2 border-orange-500 bg-gradient-to-br from-orange-800 to-orange-500 flex items-center justify-center shadow-[0_0_10px_rgba(251,146,60,0.4)] shrink-0">
-                                            <BookOpen className="w-3.5 h-3.5 -rotate-45 text-white" />
-                                        </div>
-                                        <span className="text-orange-300 font-bold">Unidades / Temas Principales</span>
+                                        {isGeometria ? (
+                                            <div className="w-7 h-7 flex items-center justify-center shrink-0" style={{ filter: 'drop-shadow(0 2px 0 #7c2d12)' }}>
+                                                <GeometryParentShapeSvg
+                                                    shape="star"
+                                                    state="available"
+                                                    isGirlGrade={false}
+                                                    strokeWidth={7}
+                                                    className="w-7 h-7"
+                                                />
+                                            </div>
+                                        ) : isEstadistica ? (
+                                            <div className="w-7 h-7 flex items-center justify-center shrink-0" style={{ filter: 'drop-shadow(0 2px 0 #312e81)' }}>
+                                                <StatisticsParentShapeSvg
+                                                    shape="gauss"
+                                                    state="available"
+                                                    isGirlGrade={false}
+                                                    strokeWidth={6}
+                                                    className="w-7 h-6"
+                                                />
+                                            </div>
+                                        ) : (
+                                            <div className="w-7 h-7 rounded-2xl rotate-45 border-2 border-orange-500 bg-gradient-to-br from-orange-800 to-orange-500 flex items-center justify-center shadow-[0_0_10px_rgba(251,146,60,0.4)] shrink-0">
+                                                <BookOpen className="w-3.5 h-3.5 -rotate-45 text-white" />
+                                            </div>
+                                        )}
+                                        <span className={cn("font-bold", isGeometria ? "text-orange-300" : isEstadistica ? "text-violet-300" : "text-orange-300")}>
+                                            {isGeometria ? "Macro-Dominios Geométricos" : isEstadistica ? "Macro-Dominios Estadísticos" : "Unidades / Temas Principales"}
+                                        </span>
                                     </div>
 
-                                    {/* Blue Play - Not Started */}
+                                    {/* Available - Not Started */}
                                     <div className="flex items-center gap-3">
-                                        <div className="w-7 h-7 rounded-full bg-slate-900 border-2 border-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.3)] flex items-center justify-center shrink-0">
-                                            <Play className="w-3.5 h-3.5 text-white fill-white ml-0.5" />
-                                        </div>
+                                        {isGeometria ? (
+                                            <div className="w-7 h-7 flex items-center justify-center shrink-0" style={{ filter: 'drop-shadow(0 2px 0 #155e75)' }}>
+                                                <span className="w-full h-full p-[2px] flex items-center justify-center" style={{ clipPath: OCTAGON_CLIP, background: '#67e8f9' }}>
+                                                    <span className="w-full h-full flex items-center justify-center" style={{ clipPath: OCTAGON_CLIP, background: 'linear-gradient(180deg, #2dd4bf, #0e7490)' }}>
+                                                        <Shapes className="w-3.5 h-3.5 text-white" />
+                                                    </span>
+                                                </span>
+                                            </div>
+                                        ) : isEstadistica ? (
+                                            <div className="w-7 h-7 rounded-lg border-2 border-amber-200 ring-1 ring-inset ring-white/25 flex items-center justify-center shadow-[0_2px_0_#78350f] shrink-0" style={{ background: 'linear-gradient(180deg, #fbbf24, #d97706)' }}>
+                                                <BarChart2 className="w-3.5 h-3.5 text-white" />
+                                            </div>
+                                        ) : (
+                                            <div className="w-7 h-7 rounded-full bg-slate-900 border-2 border-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.3)] flex items-center justify-center shrink-0">
+                                                <Play className="w-3.5 h-3.5 text-white fill-white ml-0.5" />
+                                            </div>
+                                        )}
                                         <span>Disponible sin iniciar</span>
                                     </div>
 
-                                    {/* Soft Green Play - In Progress */}
+                                    {/* In Progress */}
                                     <div className="flex items-center gap-3">
-                                        <div className="w-7 h-7 rounded-full bg-slate-900 border-2 border-[#5eead4] shadow-[0_0_10px_rgba(45,212,191,0.3)] flex items-center justify-center shrink-0">
-                                            <Play className="w-3.5 h-3.5 text-[#2dd4bf] fill-[#2dd4bf] ml-0.5" />
-                                        </div>
+                                        {isGeometria ? (
+                                            <div className="w-7 h-7 flex items-center justify-center shrink-0" style={{ filter: 'drop-shadow(0 2px 0 #4c1d95)' }}>
+                                                <span className="w-full h-full p-[2px] flex items-center justify-center" style={{ clipPath: OCTAGON_CLIP, background: '#c4b5fd' }}>
+                                                    <span className="w-full h-full flex items-center justify-center" style={{ clipPath: OCTAGON_CLIP, background: 'linear-gradient(180deg, #a78bfa, #6d28d9)' }}>
+                                                        <PencilRuler className="w-3.5 h-3.5 text-white" />
+                                                    </span>
+                                                </span>
+                                            </div>
+                                        ) : isEstadistica ? (
+                                            <div className="w-7 h-7 rounded-lg border-2 border-teal-200 ring-1 ring-inset ring-white/25 flex items-center justify-center shadow-[0_2px_0_#064e3b] shrink-0" style={{ background: 'linear-gradient(180deg, #2dd4bf, #0d9488)' }}>
+                                                <TrendingUp className="w-3.5 h-3.5 text-white" />
+                                            </div>
+                                        ) : (
+                                            <div className="w-7 h-7 rounded-full bg-slate-900 border-2 border-[#5eead4] shadow-[0_0_10px_rgba(45,212,191,0.3)] flex items-center justify-center shrink-0">
+                                                <Play className="w-3.5 h-3.5 text-[#2dd4bf] fill-[#2dd4bf] ml-0.5" />
+                                            </div>
+                                        )}
                                         <span>Disponible iniciado</span>
                                     </div>
 
-                                    {/* Green Check - Completed */}
+                                    {/* Completed */}
                                     <div className="flex items-center gap-3">
-                                        <div className="w-7 h-7 rounded-full bg-slate-900 border-2 border-green-500 shadow-[0_0_10px_rgba(34,197,94,0.3)] flex items-center justify-center shrink-0">
-                                            <CheckCircle className="w-4 h-4 text-green-500" />
-                                        </div>
+                                        {isGeometria ? (
+                                            <div className="w-7 h-7 flex items-center justify-center shrink-0" style={{ filter: 'drop-shadow(0 2px 0 #14532d)' }}>
+                                                <span className="w-full h-full p-[2px] flex items-center justify-center" style={{ clipPath: OCTAGON_CLIP, background: '#a7f3d0' }}>
+                                                    <span className="w-full h-full flex items-center justify-center" style={{ clipPath: OCTAGON_CLIP, background: 'linear-gradient(180deg, #34d399, #059669)' }}>
+                                                        <Star className="w-3.5 h-3.5 text-yellow-300 fill-yellow-400" />
+                                                    </span>
+                                                </span>
+                                            </div>
+                                        ) : isEstadistica ? (
+                                            <div className="w-7 h-7 rounded-lg border-2 border-emerald-200 ring-1 ring-inset ring-white/25 flex items-center justify-center shadow-[0_2px_0_#14532d] shrink-0" style={{ background: 'linear-gradient(180deg, #34d399, #059669)' }}>
+                                                <Star className="w-3.5 h-3.5 text-yellow-300 fill-yellow-400" />
+                                            </div>
+                                        ) : (
+                                            <div className="w-7 h-7 rounded-full bg-slate-900 border-2 border-green-500 shadow-[0_0_10px_rgba(34,197,94,0.3)] flex items-center justify-center shrink-0">
+                                                <CheckCircle className="w-4 h-4 text-green-500" />
+                                            </div>
+                                        )}
                                         <span>Completado</span>
                                     </div>
 
@@ -1521,9 +1748,23 @@ export const SkillTreeView = React.memo(function SkillTreeView({
 
                                     {/* Locked - Under Construction */}
                                     <div className="flex items-center gap-3">
-                                        <div className="w-7 h-7 rounded-full bg-slate-900 border-2 border-amber-500 shadow-[0_0_10px_rgba(245,158,11,0.3)] flex items-center justify-center shrink-0">
-                                            <Construction className="w-3.5 h-3.5 text-amber-500" />
-                                        </div>
+                                        {isGeometria ? (
+                                            <div className="w-7 h-7 flex items-center justify-center shrink-0" style={{ filter: 'drop-shadow(0 2px 0 #0f172a)' }}>
+                                                <span className="w-full h-full p-[2px] flex items-center justify-center" style={{ clipPath: OCTAGON_CLIP, background: '#f59e0b' }}>
+                                                    <span className="w-full h-full flex items-center justify-center" style={{ clipPath: OCTAGON_CLIP, background: 'linear-gradient(180deg, #475569, #1e293b)' }}>
+                                                        <Lock className="w-3.5 h-3.5 text-amber-400" />
+                                                    </span>
+                                                </span>
+                                            </div>
+                                        ) : isEstadistica ? (
+                                            <div className="w-7 h-7 rounded-lg border-2 border-slate-600 bg-gradient-to-b from-slate-700 to-slate-800 flex items-center justify-center shrink-0">
+                                                <Lock className="w-3.5 h-3.5 text-amber-400" />
+                                            </div>
+                                        ) : (
+                                            <div className="w-7 h-7 rounded-full bg-slate-900 border-2 border-amber-500 shadow-[0_0_10px_rgba(245,158,11,0.3)] flex items-center justify-center shrink-0">
+                                                <Construction className="w-3.5 h-3.5 text-amber-500" />
+                                            </div>
+                                        )}
                                         <span>Próximamente</span>
                                     </div>
 
@@ -1796,9 +2037,11 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                             fill="none"
                                                             stroke={
                                                                 isHighlighted ? "#fbbf24" :
-                                                                isKidsGrade
-                                                                    ? (isUnlocked ? (isGirlGrade ? "#ec4899" : isGrade9 ? "#6366f1" : isGrade8 ? "#06b6d4" : isGrade7 ? "#f59e0b" : isGrade6 ? "#8b5cf6" : isGrade4 ? "#10b981" : isGrade3 ? "#06b6d4" : isGrade2 ? "#818cf8" : "#38bdf8") : (isGirlGrade ? "rgba(244, 114, 182, 0.3)" : "rgba(100, 116, 139, 0.4)"))
-                                                                    : (isUnlocked ? "var(--node-line-unlocked, #3b82f6)" : "rgba(71, 85, 105, 0.5)")
+                                                                (isGeometria || isEstadistica)
+                                                                    ? (isUnlocked ? (isGirlGrade ? "#ec4899" : (subjectSpec?.unlockedLineColor || (isGeometria ? "#2dd4bf" : "#f59e0b"))) : (isGirlGrade ? "rgba(244, 114, 182, 0.3)" : "rgba(100, 116, 139, 0.45)"))
+                                                                    : isKidsGrade
+                                                                        ? (isUnlocked ? (isGirlGrade ? "#ec4899" : isGrade9 ? "#6366f1" : isGrade8 ? "#06b6d4" : isGrade7 ? "#f59e0b" : isGrade6 ? "#8b5cf6" : isGrade4 ? "#10b981" : isGrade3 ? "#06b6d4" : isGrade2 ? "#818cf8" : "#38bdf8") : (isGirlGrade ? "rgba(244, 114, 182, 0.3)" : "rgba(100, 116, 139, 0.4)"))
+                                                                        : (isUnlocked ? "var(--node-line-unlocked, #3b82f6)" : "rgba(71, 85, 105, 0.5)")
                                                             }
                                                             strokeWidth={isHighlighted ? "5" : isKidsGrade ? "4" : "3"}
                                                             strokeLinecap="round"
@@ -1873,6 +2116,209 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                             {(() => {
                                                                 const mapping = nodeMappings?.find(m => m.nodeId === node.id);
                                                                 const isSpecial = mapping ? mapping.isSpecial : (node.type === 'critical');
+                                                                const isMasteryNode = node.id.endsWith('mastery');
+                                                                const isContainerNode = node.behavior === 'container';
+                                                                const nodeState: NodeState = isCompleted ? 'completed' : isInProgress ? 'inProgress' : isAvailable ? 'available' : 'locked';
+
+                                                                const renderSubjectIcon = (areaKind: 'geometry' | 'statistics') => {
+                                                                    if (isCompleted) {
+                                                                        return (
+                                                                            <motion.div animate={{ rotate: [0, 8, -8, 0] }} transition={{ repeat: Infinity, duration: 3.5 }}>
+                                                                                {isGirlGrade ? (
+                                                                                    <Flower2 className="w-10 h-10 text-pink-100 fill-pink-200 drop-shadow-[0_0_12px_rgba(244,114,182,0.95)]" />
+                                                                                ) : (
+                                                                                    <Star className="w-10 h-10 text-yellow-300 fill-yellow-400 drop-shadow-[0_0_10px_rgba(253,224,71,0.9)]" />
+                                                                                )}
+                                                                            </motion.div>
+                                                                        );
+                                                                    }
+                                                                    if (isLocked) {
+                                                                        return (
+                                                                            <Lock className={cn("w-8 h-8", isGirlGrade ? "text-pink-300/90 drop-shadow-[0_0_6px_rgba(244,114,182,0.5)]" : "text-amber-300/90 drop-shadow-[0_0_6px_rgba(245,158,11,0.5)]")} />
+                                                                        );
+                                                                    }
+                                                                    const SubjectIcon = getSubjectNodeIcon(areaKind, currentGradeKey, {
+                                                                        isContainer: isContainerNode,
+                                                                        isInProgress,
+                                                                        isSpecial,
+                                                                        isKidsGrade,
+                                                                        isGirlGrade,
+                                                                    });
+                                                                    return <SubjectIcon className="w-9 h-9 text-white drop-shadow-md" />;
+                                                                };
+
+                                                                if (isGeometria && !isMasteryNode) {
+                                                                    if (isContainerNode) {
+                                                                        const cIdx = containerIndexMap.get(node.id) ?? 0;
+                                                                        const parentShape = getGeometryParentShape(cIdx);
+                                                                        const iconOffset = getGeometryParentIconOffsetClass(parentShape);
+                                                                        const ContainerIcon = getSubjectNodeIcon('geometry', currentGradeKey, {
+                                                                            isContainer: true,
+                                                                            isInProgress,
+                                                                            isSpecial,
+                                                                            isKidsGrade,
+                                                                            isGirlGrade,
+                                                                        });
+                                                                        const lip = isGirlGrade ? '#831843' : '#7c2d12';
+                                                                        const glow = isHighlighted
+                                                                            ? 'rgba(251, 191, 36, 0.7)'
+                                                                            : isGirlGrade
+                                                                            ? 'rgba(244, 114, 182, 0.5)'
+                                                                            : 'rgba(249, 115, 22, 0.55)';
+                                                                        return (
+                                                                            <motion.button
+                                                                                layoutId={`node-${node.id}`}
+                                                                                whileHover={{ scale: 1.1 }}
+                                                                                whileTap={{ scale: 0.95 }}
+                                                                                onClick={(e) => handleNodeInteraction(e, node, isLocked)}
+                                                                                className={cn(
+                                                                                    "relative w-[96px] h-[96px] flex items-center justify-center transition-all duration-300 hover:brightness-115 active:translate-y-1 cursor-pointer",
+                                                                                    isHighlighted && "scale-110"
+                                                                                )}
+                                                                                style={{
+                                                                                    filter: `drop-shadow(0 5px 0 ${lip}) drop-shadow(0 10px 18px ${glow})`,
+                                                                                }}
+                                                                            >
+                                                                                <GeometryParentShapeSvg
+                                                                                    shape={parentShape}
+                                                                                    state={nodeState}
+                                                                                    isGirlGrade={isGirlGrade}
+                                                                                    isHighlighted={isHighlighted}
+                                                                                />
+                                                                                <div className={cn("absolute inset-0 flex items-center justify-center pointer-events-none", iconOffset)}>
+                                                                                    {isCompleted ? (
+                                                                                        <motion.div animate={{ rotate: [0, 8, -8, 0] }} transition={{ repeat: Infinity, duration: 3.5 }}>
+                                                                                            <Star className="w-7 h-7 text-yellow-300 fill-yellow-400 drop-shadow-[0_0_8px_rgba(253,224,71,0.9)]" />
+                                                                                        </motion.div>
+                                                                                    ) : (
+                                                                                        <ContainerIcon className="w-7 h-7 text-white drop-shadow-md" />
+                                                                                    )}
+                                                                                </div>
+                                                                            </motion.button>
+                                                                        );
+                                                                    }
+
+                                                                    const poly = getGeometryPolygonPalette({
+                                                                        area: 'geometry',
+                                                                        gradeKey: currentGradeKey,
+                                                                        isKidsGrade,
+                                                                        isGirlGrade,
+                                                                        isContainer: false,
+                                                                        isMastery: false,
+                                                                        isSpecial,
+                                                                        isHighlighted,
+                                                                        state: nodeState,
+                                                                    });
+                                                                    return (
+                                                                        <motion.button
+                                                                            layoutId={`node-${node.id}`}
+                                                                            whileHover={isAvailable || isInProgress || isCompleted ? { scale: 1.12 } : {}}
+                                                                            whileTap={isAvailable || isInProgress || isCompleted ? { scale: 0.95 } : {}}
+                                                                            onClick={(e) => handleNodeInteraction(e, node, isLocked)}
+                                                                            disabled={isLocked && !isAdmin}
+                                                                            className={cn(
+                                                                                "relative flex items-center justify-center transition-all duration-300 hover:brightness-125 active:translate-y-1",
+                                                                                poly.sizeClass,
+                                                                                isLocked ? "opacity-85 cursor-not-allowed" : "cursor-pointer",
+                                                                                isHighlighted && "scale-110"
+                                                                            )}
+                                                                            style={{
+                                                                                filter: `drop-shadow(0 5px 0 ${poly.lipColor}) drop-shadow(0 10px 18px ${poly.glowColor})`,
+                                                                            }}
+                                                                        >
+                                                                            <span
+                                                                                className="w-full h-full p-[3.5px] flex items-center justify-center"
+                                                                                style={{ clipPath: poly.clipPath, background: poly.borderColor }}
+                                                                            >
+                                                                                <span
+                                                                                    className="w-full h-full flex items-center justify-center"
+                                                                                    style={{ clipPath: poly.clipPath, background: poly.faceGradient }}
+                                                                                >
+                                                                                    {renderSubjectIcon('geometry')}
+                                                                                </span>
+                                                                            </span>
+                                                                        </motion.button>
+                                                                    );
+                                                                }
+
+                                                                if (isEstadistica && !isMasteryNode) {
+                                                                    if (isContainerNode) {
+                                                                        const cIdx = containerIndexMap.get(node.id) ?? 0;
+                                                                        const statShape = getStatisticsParentShape(cIdx, node.id, node.label);
+                                                                        const ContainerIcon = getSubjectNodeIcon('statistics', currentGradeKey, {
+                                                                            isContainer: true,
+                                                                            isInProgress,
+                                                                            isSpecial,
+                                                                            isKidsGrade,
+                                                                            isGirlGrade,
+                                                                        });
+                                                                        const lip = isGirlGrade ? '#581c87' : '#312e81';
+                                                                        const glow = isHighlighted
+                                                                            ? 'rgba(251, 191, 36, 0.7)'
+                                                                            : 'rgba(139, 92, 246, 0.55)';
+                                                                        return (
+                                                                            <motion.button
+                                                                                layoutId={`node-${node.id}`}
+                                                                                whileHover={{ scale: 1.1 }}
+                                                                                whileTap={{ scale: 0.95 }}
+                                                                                onClick={(e) => handleNodeInteraction(e, node, isLocked)}
+                                                                                className={cn(
+                                                                                    "relative w-[108px] h-[90px] flex items-center justify-center transition-all duration-300 hover:brightness-115 active:translate-y-1 cursor-pointer",
+                                                                                    isHighlighted && "scale-110"
+                                                                                )}
+                                                                                style={{
+                                                                                    filter: `drop-shadow(0 5px 0 ${lip}) drop-shadow(0 10px 18px ${glow})`,
+                                                                                }}
+                                                                            >
+                                                                                <StatisticsParentShapeSvg
+                                                                                    shape={statShape}
+                                                                                    state={nodeState}
+                                                                                    isGirlGrade={isGirlGrade}
+                                                                                    isHighlighted={isHighlighted}
+                                                                                />
+                                                                                <div className="absolute inset-0 flex items-center justify-center pointer-events-none pt-5">
+                                                                                    {isCompleted ? (
+                                                                                        <motion.div animate={{ rotate: [0, 8, -8, 0] }} transition={{ repeat: Infinity, duration: 3.5 }}>
+                                                                                            <Star className="w-7 h-7 text-yellow-300 fill-yellow-400 drop-shadow-[0_0_8px_rgba(253,224,71,0.9)]" />
+                                                                                        </motion.div>
+                                                                                    ) : (
+                                                                                        <ContainerIcon className="w-7 h-7 text-white drop-shadow-md" />
+                                                                                    )}
+                                                                                </div>
+                                                                            </motion.button>
+                                                                        );
+                                                                    }
+
+                                                                    const statStyle = getStatisticsNodeStyle({
+                                                                        area: 'statistics',
+                                                                        gradeKey: currentGradeKey,
+                                                                        isKidsGrade,
+                                                                        isGirlGrade,
+                                                                        isContainer: false,
+                                                                        isMastery: false,
+                                                                        isSpecial,
+                                                                        isHighlighted,
+                                                                        state: nodeState,
+                                                                    });
+                                                                    return (
+                                                                        <motion.button
+                                                                            layoutId={`node-${node.id}`}
+                                                                            whileHover={isAvailable || isInProgress || isCompleted ? { scale: 1.12 } : {}}
+                                                                            whileTap={isAvailable || isInProgress || isCompleted ? { scale: 0.95 } : {}}
+                                                                            onClick={(e) => handleNodeInteraction(e, node, isLocked)}
+                                                                            disabled={isLocked && !isAdmin}
+                                                                            className={cn(
+                                                                                "relative flex items-center justify-center shadow-lg transition-all duration-300 hover:brightness-125 active:translate-y-1",
+                                                                                statStyle.shapeClass,
+                                                                                !isLocked && "cursor-pointer",
+                                                                                isHighlighted && "ring-4 ring-yellow-400 ring-offset-4 ring-offset-slate-950 scale-110"
+                                                                            )}
+                                                                            style={{ background: statStyle.background }}
+                                                                        >
+                                                                            {renderSubjectIcon('statistics')}
+                                                                        </motion.button>
+                                                                    );
+                                                                }
 
                                                                 return (
                                                                     <motion.button
@@ -2246,7 +2692,11 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                 "inline-flex flex-col items-center px-3 py-1 rounded-xl border backdrop-blur-md shadow-sm transition-colors duration-300 leading-tight",
                                                                 isKidsGrade ? (
                                                                     node.behavior === 'container'
-                                                                        ? (isGrade9
+                                                                        ? (isGeometria
+                                                                            ? (isGirlGrade ? "bg-gradient-to-b from-purple-950/95 to-slate-900/95 border-2 border-pink-400/80 text-pink-200 shadow-[0_4px_14px_rgba(244,114,182,0.35)] rounded-2xl py-1.5" : "bg-gradient-to-b from-orange-950/95 to-slate-900/95 border-2 border-orange-400/85 text-orange-100 shadow-[0_4px_14px_rgba(249,115,22,0.35)] rounded-2xl py-1.5")
+                                                                            : isEstadistica
+                                                                            ? (isGirlGrade ? "bg-gradient-to-b from-purple-950/95 to-slate-900/95 border-2 border-fuchsia-400/80 text-fuchsia-200 shadow-[0_4px_14px_rgba(217,70,239,0.35)] rounded-2xl py-1.5" : "bg-gradient-to-b from-violet-950/95 to-slate-900/95 border-2 border-violet-400/85 text-violet-100 shadow-[0_4px_14px_rgba(139,92,246,0.35)] rounded-2xl py-1.5")
+                                                                            : isGrade9
                                                                             ? "bg-gradient-to-b from-indigo-950/95 to-slate-900/95 border-2 border-indigo-400/80 text-indigo-200 shadow-[0_4px_14px_rgba(99,102,241,0.35)] rounded-2xl py-1.5"
                                                                             : isGrade8
                                                                             ? "bg-gradient-to-b from-cyan-950/95 to-slate-900/95 border-2 border-cyan-400/80 text-cyan-200 shadow-[0_4px_14px_rgba(6,182,212,0.35)] rounded-2xl py-1.5"
@@ -2264,15 +2714,23 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                         : isCompleted
                                                                             ? (isGirlGrade ? "bg-slate-900/95 border-2 border-pink-400/80 text-pink-200 shadow-[0_4px_14px_rgba(244,114,182,0.35)] rounded-2xl py-1.5" : "bg-slate-900/95 border-2 border-emerald-400/80 text-emerald-200 shadow-[0_4px_14px_rgba(34,197,94,0.3)] rounded-2xl py-1.5")
                                                                             : isAvailable
-                                                                                ? (isGirlGrade ? "bg-slate-900/95 border-2 border-rose-400/80 text-rose-100 shadow-[0_4px_14px_rgba(244,63,94,0.35)] rounded-2xl py-1.5" : "bg-slate-900/95 border-2 border-sky-400/80 text-sky-100 shadow-[0_4px_14px_rgba(56,189,248,0.3)] rounded-2xl py-1.5")
+                                                                                ? (isGeometria
+                                                                                    ? (isGirlGrade ? "bg-slate-900/95 border-2 border-teal-400/80 text-teal-100 shadow-[0_4px_14px_rgba(45,212,191,0.3)] rounded-2xl py-1.5" : "bg-slate-900/95 border-2 border-cyan-400/80 text-cyan-50 shadow-[0_4px_14px_rgba(34,211,238,0.3)] rounded-2xl py-1.5")
+                                                                                    : isEstadistica
+                                                                                    ? "bg-slate-900/95 border-2 border-amber-400/80 text-amber-50 shadow-[0_4px_14px_rgba(245,158,11,0.3)] rounded-2xl py-1.5"
+                                                                                    : isGirlGrade ? "bg-slate-900/95 border-2 border-rose-400/80 text-rose-100 shadow-[0_4px_14px_rgba(244,63,94,0.35)] rounded-2xl py-1.5" : "bg-slate-900/95 border-2 border-sky-400/80 text-sky-100 shadow-[0_4px_14px_rgba(56,189,248,0.3)] rounded-2xl py-1.5")
                                                                                 : isInProgress
-                                                                                    ? (isGirlGrade ? "bg-slate-900/95 border-2 border-purple-400/80 text-purple-100 shadow-[0_4px_14px_rgba(168,85,247,0.35)] rounded-2xl py-1.5" : "bg-slate-900/95 border-2 border-teal-400/80 text-teal-100 shadow-[0_4px_14px_rgba(45,212,191,0.3)] rounded-2xl py-1.5")
+                                                                                    ? (isGeometria
+                                                                                        ? "bg-slate-900/95 border-2 border-violet-400/80 text-violet-100 shadow-[0_4px_14px_rgba(139,92,246,0.3)] rounded-2xl py-1.5"
+                                                                                        : isGirlGrade ? "bg-slate-900/95 border-2 border-purple-400/80 text-purple-100 shadow-[0_4px_14px_rgba(168,85,247,0.35)] rounded-2xl py-1.5" : "bg-slate-900/95 border-2 border-teal-400/80 text-teal-100 shadow-[0_4px_14px_rgba(45,212,191,0.3)] rounded-2xl py-1.5")
                                                                                     : "bg-slate-900/80 border-2 border-slate-700/60 text-slate-400 rounded-2xl py-1.5"
                                                                 ) : (
                                                                     node.behavior === 'container'
                                                                         ? cn(
                                                                             "text-[11px] md:text-[13px] font-extrabold uppercase tracking-wide",
                                                                             isHighlighted ? "bg-yellow-950/60 border-yellow-500/60 text-yellow-200" :
+                                                                            isGeometria ? "bg-orange-950/80 border-orange-400/75 text-orange-100" :
+                                                                            isEstadistica ? "bg-violet-950/80 border-violet-400/75 text-violet-100" :
                                                                             isCompleted ? "bg-orange-950/60 border-orange-500/60 text-orange-200" :
                                                                             isAvailable || isInProgress ? "bg-orange-950/70 border-orange-500/70 text-orange-300" :
                                                                             "bg-amber-950/50 border-amber-600/50 text-amber-400"
@@ -2281,7 +2739,15 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                             "text-[10px] md:text-xs font-bold",
                                                                             isHighlighted ? "bg-yellow-950/50 border-yellow-500/50 text-yellow-200" :
                                                                             isCompleted ? "bg-green-950/50 border-green-500/50 text-green-300" :
-                                                                            isAvailable ? "bg-blue-950/50 border-blue-500/50 text-blue-200" :
+                                                                            isAvailable ? (
+                                                                                isGeometria ? "bg-teal-950/60 border-teal-400/60 text-teal-200" :
+                                                                                isEstadistica ? "bg-amber-950/60 border-amber-400/60 text-amber-200" :
+                                                                                "bg-blue-950/50 border-blue-500/50 text-blue-200"
+                                                                            ) :
+                                                                            isInProgress ? (
+                                                                                isGeometria ? "bg-violet-950/60 border-violet-400/60 text-violet-200" :
+                                                                                "bg-teal-950/60 border-teal-400/60 text-teal-200"
+                                                                            ) :
                                                                             isLocked ? "bg-amber-950/50 border-amber-600/50 text-amber-400" :
                                                                             "bg-slate-900/50 border-slate-700 text-slate-500"
                                                                         )
@@ -2291,18 +2757,33 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                     node.behavior === 'container' ? (
                                                                         <span className={cn(
                                                                             "text-[8.5px] font-black uppercase tracking-wider mb-0.5 flex items-center gap-1",
-                                                                            isGirlGrade ? "text-fuchsia-300" :
-                                                                            isGrade9 ? "text-indigo-300" : isGrade8 ? "text-cyan-300" : isGrade7 ? "text-amber-300" : isGrade6 ? "text-violet-300" : isGrade4 ? "text-emerald-300" : isGrade3 ? "text-cyan-300" : isGrade2 ? "text-indigo-300" : "text-amber-300"
+                                                                            (isGeometria || isEstadistica) && subjectSpec
+                                                                                ? (isGirlGrade ? "text-fuchsia-300" : subjectSpec.containerTagClass)
+                                                                                : isGirlGrade ? "text-fuchsia-300" :
+                                                                                  isGrade9 ? "text-indigo-300" : isGrade8 ? "text-cyan-300" : isGrade7 ? "text-amber-300" : isGrade6 ? "text-violet-300" : isGrade4 ? "text-emerald-300" : isGrade3 ? "text-cyan-300" : isGrade2 ? "text-indigo-300" : "text-amber-300"
                                                                         )}>
-                                                                            {isGirlGrade ? "🌸 UNIDAD" : (isGrade9 || isGrade8 ? "🌀 DOMINIO" : isGrade7 ? "🛡️ BASTIÓN" : isGrade6 ? "⚡ NÚCLEO" : isGrade4 ? "🏛️ TEMPLO" : isGrade3 ? "🫧 ARRECIFE" : isGrade2 ? "🪐 SECTOR" : "🏰 UNIDAD")}
+                                                                            {(isGeometria || isEstadistica) && subjectSpec
+                                                                                ? (isGirlGrade ? `🌸 ${subjectSpec.containerPrefix.replace(/^[^\w\sÁÉÍÓÚáéíóúÑñ]+\s*/, '')}` : subjectSpec.containerPrefix)
+                                                                                : (isGirlGrade ? "🌸 UNIDAD" : (isGrade9 || isGrade8 ? "🌀 DOMINIO" : isGrade7 ? "🛡️ BASTIÓN" : isGrade6 ? "⚡ NÚCLEO" : isGrade4 ? "🏛️ TEMPLO" : isGrade3 ? "🫧 ARRECIFE" : isGrade2 ? "🪐 SECTOR" : "🏰 UNIDAD"))}
                                                                         </span>
                                                                     ) : isCompleted ? (
                                                                         <span className={cn("text-[8px] font-black uppercase tracking-wider mb-0.5 flex items-center gap-1", isGirlGrade ? "text-pink-300" : "text-emerald-400")}>
                                                                             {isGirlGrade ? "🌸 ¡SUPERADA!" : "⭐ ¡SUPERADO!"}
                                                                         </span>
+                                                                    ) : isInProgress ? (
+                                                                        <span className={cn("text-[8px] font-black uppercase tracking-wider mb-0.5 flex items-center gap-1", isGeometria ? "text-violet-300" : isGirlGrade ? "text-purple-300" : "text-teal-300")}>
+                                                                            {isGeometria ? "✏️ EN TRAZO" : isEstadistica ? "🔍 EN ANÁLISIS" : "🎯 EN PROGRESO"}
+                                                                        </span>
                                                                     ) : isAvailable ? (
-                                                                        <span className={cn("text-[8px] font-black uppercase tracking-wider mb-0.5 flex items-center gap-1", isGirlGrade ? "text-pink-300" : "text-sky-400")}>
-                                                                            {isGirlGrade ? "✨ ¡A JUGAR!" : (isGrade9 || isGrade8 ? "⚔️ ¡A CONQUISTAR!" : "🚀 ¡A JUGAR!")}
+                                                                        <span className={cn(
+                                                                            "text-[8px] font-black uppercase tracking-wider mb-0.5 flex items-center gap-1",
+                                                                            isGeometria ? "text-teal-300" : isEstadistica ? "text-amber-300" : isGirlGrade ? "text-pink-300" : "text-sky-400"
+                                                                        )}>
+                                                                            {isGeometria
+                                                                                ? (isGrade8 || isGrade9 ? "📐 ¡A DEMOSTRAR!" : "📐 ¡A EXPLORAR!")
+                                                                                : isEstadistica
+                                                                                ? (isGrade10 || isGrade11 ? "📈 ¡A INFERIR!" : "📊 ¡A ANALIZAR!")
+                                                                                : isGirlGrade ? "✨ ¡A JUGAR!" : (isGrade9 || isGrade8 ? "⚔️ ¡A CONQUISTAR!" : "🚀 ¡A JUGAR!")}
                                                                         </span>
                                                                     ) : isLocked ? (
                                                                         <span className="text-[8px] font-black uppercase tracking-wider text-slate-500 mb-0.5 flex items-center gap-1">
@@ -2311,8 +2792,11 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                     ) : null
                                                                 ) : (
                                                                     node.behavior === 'container' && (
-                                                                        <span className="text-[8px] font-black uppercase tracking-widest text-orange-400/80 mb-0.5 block">
-                                                                            📚 Unidad
+                                                                        <span className={cn(
+                                                                            "text-[8px] font-black uppercase tracking-widest mb-0.5 block",
+                                                                            isGeometria ? "text-orange-300" : isEstadistica ? "text-violet-300" : "text-orange-400/80"
+                                                                        )}>
+                                                                            {isGeometria ? "📐 Dominio Geométrico" : isEstadistica ? "📊 Dominio Estadístico" : "📚 Unidad"}
                                                                         </span>
                                                                     )
                                                                 )}

@@ -21,7 +21,7 @@ export const grade2GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g2-geo-u1-lineas'],
         description: 'Reconoce el punto como marca en el espacio, y distingue líneas rectas, curvas y poligonales.',
-        xOffset: -45,
+        xOffset: -30,
         subcategoryId: 647,
         additionalQuizzes: [1161],
         behavior: 'quiz_list'
@@ -33,7 +33,7 @@ export const grade2GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g2-geo-u1-lineas'],
         description: 'Identifica la orientación de las rectas: acostadas (horizontales), de pie (verticales) e inclinadas.',
-        xOffset: 45,
+        xOffset: 30,
         subcategoryId: 648,
         additionalQuizzes: [1162],
         behavior: 'quiz_list'

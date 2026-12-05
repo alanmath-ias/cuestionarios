@@ -21,7 +21,7 @@ export const grade5MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g5-conjuntos'],
         description: 'Extensión, comprensión, conjunto universal, vacío, unitario, finitos e infinitos.',
-        xOffset: -50,
+        xOffset: -28,
         additionalQuizzes: [992, 993], // Quiz 992: Extensión y Comprensión | Quiz 993: Clases y Cardinalidad
         behavior: 'quiz_list'
     },
@@ -32,7 +32,7 @@ export const grade5MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g5-conjuntos'],
         description: 'Unión, intersección, diferencia simétrica, complemento y diagramas de Venn.',
-        xOffset: 50,
+        xOffset: 28,
         additionalQuizzes: [994, 995, 996], // Quiz 994: Unión e Intersección | Quiz 995: Diferencia y Complemento | Quiz 996: Problemas Venn
         behavior: 'quiz_list'
     },

@@ -21,7 +21,7 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g4-stat-u1-poblacion-muestra-variables'],
         description: 'Distingue cuándo es necesario tomar una muestra: todos los niños del colegio (población) vs. 50 encuestados al azar (muestra).',
-        xOffset: -45,
+        xOffset: -28,
         behavior: 'quiz_list',
         subcategoryId: 849,
         additionalQuizzes: [1374]
@@ -33,7 +33,7 @@ export const grade4StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g4-stat-u1-poblacion-muestra-variables'],
         description: 'Variables discretas (conteo con enteros: número de goles) vs. variables continuas (medición con decimales: estatura en metros, peso en kg).',
-        xOffset: 45,
+        xOffset: 28,
         behavior: 'quiz_list',
         subcategoryId: 850,
         additionalQuizzes: [1375]

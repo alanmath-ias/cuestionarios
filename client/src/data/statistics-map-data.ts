@@ -21,7 +21,7 @@ export const statisticsMapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['stat-d1'],
         description: 'Concepto de dato vs. información, variables cualitativas (nominales/ordinales) y cuantitativas (discretas/continuas).',
-        xOffset: -50,
+        xOffset: -30,
         subcategoryId: 350,
         additionalSubcategories: [351],
         behavior: 'quiz_list'
@@ -33,7 +33,7 @@ export const statisticsMapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['stat-d1'],
         description: 'Observación directa, diseño de preguntas sin sesgo en cuestionarios y recolección estructurada de datos.',
-        xOffset: 50,
+        xOffset: 30,
         subcategoryId: 369,
         additionalSubcategories: [371],
         behavior: 'quiz_list'

@@ -21,7 +21,7 @@ export const grade4GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g4-geo-u1-angulos-rectas'],
         description: 'Aprende a ubicar el centro y la línea de base del transportador para medir ángulos exactos de 0° a 180°.',
-        xOffset: -45,
+        xOffset: -30,
         subcategoryId: 683,
         additionalQuizzes: [1197],
         behavior: 'quiz_list'
@@ -33,7 +33,7 @@ export const grade4GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g4-geo-u1-angulos-rectas'],
         description: 'Clasifica y traza ángulos agudos, rectos, obtusos y llanos, y reconoce ángulos complementarios y suplementarios.',
-        xOffset: 45,
+        xOffset: 30,
         subcategoryId: 684,
         additionalQuizzes: [1198],
         behavior: 'quiz_list'

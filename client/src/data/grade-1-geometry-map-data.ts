@@ -21,7 +21,7 @@ export const grade1GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g1-geo-u1-espacio'],
         description: 'Reconoce posiciones espaciales arriba/abajo y encima/debajo con objetos cotidianos.',
-        xOffset: -45,
+        xOffset: -30,
         subcategoryId: 629,
         additionalQuizzes: [1143],
         behavior: 'quiz_list'
@@ -33,7 +33,7 @@ export const grade1GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g1-geo-u1-espacio'],
         description: 'Identifica si un objeto o juguete está en el interior, exterior o en el borde.',
-        xOffset: 45,
+        xOffset: 30,
         subcategoryId: 630,
         additionalQuizzes: [1144],
         behavior: 'quiz_list'

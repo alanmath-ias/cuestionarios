@@ -37,7 +37,7 @@ export const arithmeticMapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['c0-conjuntos-container'],
         description: 'Extensión, comprensión, pertenencia y clases de conjuntos.',
-        xOffset: -50,
+        xOffset: -30,
         subcategoryId: 544,
         behavior: 'quiz_list'
     },
@@ -48,7 +48,7 @@ export const arithmeticMapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['c0-conjuntos-container'],
         description: 'Unión, intersección, diferencia y diagramas de Venn.',
-        xOffset: 50,
+        xOffset: 30,
         subcategoryId: 545,
         behavior: 'quiz_list'
     },

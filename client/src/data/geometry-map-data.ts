@@ -21,7 +21,7 @@ export const geometryMapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['geom-d1'],
         description: 'Relaciones espaciales (arriba/abajo, delante/detrás, dentro/fuera) y trazo de líneas rectas, curvas, horizontales y verticales.',
-        xOffset: -50,
+        xOffset: -30,
         subcategoryId: 609,
         behavior: 'quiz_list'
     },
@@ -32,7 +32,7 @@ export const geometryMapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['geom-d1'],
         description: 'Reconocimiento visual de círculo, triángulo, cuadrado, rectángulo y sólidos cotidianos (cubo, esfera, cilindro, cono).',
-        xOffset: 50,
+        xOffset: 30,
         subcategoryId: 610,
         behavior: 'quiz_list'
     },

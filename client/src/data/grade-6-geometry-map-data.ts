@@ -21,7 +21,7 @@ export const grade6GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g6-geo-u1-paralelismo-angulos'],
         description: 'Define punto, recta, plano, rayo y segmento. Emplea notación simbólica formal y clasifica rectas secantes, paralelas, perpendiculares y coincidentes.',
-        xOffset: -45,
+        xOffset: -30,
         subcategoryId: 719,
         additionalQuizzes: [1233],
         behavior: 'quiz_list'
@@ -33,7 +33,7 @@ export const grade6GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g6-geo-u1-paralelismo-angulos'],
         description: 'Analiza ángulos adyacentes, complementarios (90°), suplementarios (180°) y opuestos por el vértice resolviendo ecuaciones de primer grado sencillas.',
-        xOffset: 45,
+        xOffset: 30,
         subcategoryId: 720,
         additionalQuizzes: [1234],
         behavior: 'quiz_list'

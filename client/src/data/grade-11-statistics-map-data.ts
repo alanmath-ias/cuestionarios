@@ -21,7 +21,7 @@ export const grade11StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g11-stat-u1-distribucion-normal-z'],
         description: 'Simetría perfecta alrededor de μ: el 68% de los datos cae en [μ±σ], el 95% en [μ±2σ] y el 99.7% en [μ±3σ]. Puntos de inflexión en μ±σ.',
-        xOffset: -45,
+        xOffset: -28,
         behavior: 'quiz_list',
         subcategoryId: 967,
         additionalQuizzes: [1492]
@@ -33,7 +33,7 @@ export const grade11StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g11-stat-u1-distribucion-normal-z'],
         description: 'Transformación a la normal estándar N(0, 1): Z indica a cuántas desviaciones estándar por encima o por debajo de la media se ubica un dato para comparar escalas distintas.',
-        xOffset: 45,
+        xOffset: 28,
         behavior: 'quiz_list',
         subcategoryId: 968,
         additionalQuizzes: [1493]
@@ -45,7 +45,7 @@ export const grade11StatisticsNodes: ArithmeticNode[] = [
         type: 'applied',
         requires: ['g11-stat-campana-gauss-regla-empirica', 'g11-stat-tipificacion-puntuaciones-z'],
         description: 'Calcula probabilidades acumuladas P(X < a), colas derechas P(X > b) y áreas centrales P(a ≤ X ≤ b) usando simetría y tabla estándar N(0, 1).',
-        xOffset: -45,
+        xOffset: -28,
         behavior: 'quiz_list',
         subcategoryId: 969,
         additionalQuizzes: [1494]
@@ -57,7 +57,7 @@ export const grade11StatisticsNodes: ArithmeticNode[] = [
         type: 'applied',
         requires: ['g11-stat-campana-gauss-regla-empirica', 'g11-stat-tipificacion-puntuaciones-z'],
         description: 'Dada una probabilidad objetivo o umbral de admisión (ej. top 10% o percentil 90), identifica z* en la tabla y despeja el valor real X = μ + z*·σ.',
-        xOffset: 45,
+        xOffset: 28,
         behavior: 'quiz_list',
         subcategoryId: 970,
         additionalQuizzes: [1495]

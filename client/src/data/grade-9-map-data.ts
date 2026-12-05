@@ -43,7 +43,7 @@ export const grade9MapNodes: ArithmeticNode[] = [
         type: 'critical',
         requires: ['g9-reales-valor-absoluto', 'g9-potencias-exponentes'],
         description: 'Simplificación de radicales cuadrados y cúbicos, operaciones, raíz de raíz y reducción de índices.',
-        xOffset: -55,
+        xOffset: -28,
         additionalQuizzes: [968, 969, 970, 971, 972],
         behavior: 'quiz_list'
     },
@@ -54,7 +54,7 @@ export const grade9MapNodes: ArithmeticNode[] = [
         type: 'applied',
         requires: ['g9-radicales-operaciones'],
         description: 'Racionalización de denominadores monomios y binomios conjugados con raíces cuadradas y superiores.',
-        xOffset: 55,
+        xOffset: 28,
         additionalQuizzes: [973, 974, 975, 976, 977],
         behavior: 'quiz_list'
     },

@@ -21,7 +21,7 @@ export const grade6MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g6-u1-logica-naturales'],
         description: 'Proposiciones simples y compuestas, valores de verdad (V/F), negación (¬), conjunción (∧), disyunción (∨), tablas de verdad y razonamiento lógico formal.',
-        xOffset: -50,
+        xOffset: -28,
         additionalQuizzes: [1071, 72], // Quiz 1071: Proposiciones Lógicas, Conectores y Tablas de Verdad | Quiz 72: Razonamiento Lógico y Acertijos Formales
         behavior: 'quiz_list'
     },
@@ -32,7 +32,7 @@ export const grade6MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g6-u1-logica-naturales'],
         description: 'Determinación por extensión y comprensión, pertenencia, contenencia, unión (∪), intersección (∩), diferencia, complemento y diagramas de Venn.',
-        xOffset: 50,
+        xOffset: 28,
         additionalQuizzes: [994, 995, 996], // Quiz 994: Unión e Intersección | Quiz 995: Diferencia y Complemento | Quiz 996: Problemas de Conjuntos con Diagramas de Venn
         behavior: 'quiz_list'
     },
@@ -43,7 +43,7 @@ export const grade6MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g6-logica-proposiciones', 'g6-conjuntos-operaciones'],
         description: 'Sistemas no posicionales (numeración romana, reglas aditivas/sustractivas y vinculum) y posicionales (sistema binario en base 2 y conversión decimal).',
-        xOffset: -50,
+        xOffset: -28,
         additionalQuizzes: [853, 854, 1072], // Quiz 853: Fundamentos Romanos | Quiz 854: Grandes Cifras y Vinculum | Quiz 1072: Sistema Binario y Conversión de Bases
         behavior: 'quiz_list'
     },
@@ -54,7 +54,7 @@ export const grade6MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g6-logica-proposiciones', 'g6-conjuntos-operaciones'],
         description: 'Estructura posicional hasta millones, valor relativo, relaciones de orden (<, >, =), aproximación a millares y propiedades de las cuatro operaciones.',
-        xOffset: 50,
+        xOffset: 28,
         additionalQuizzes: [419, 420, 313], // Quiz 419: Valor Posicional | Quiz 420: Descomposición Posicional y Comparación | Quiz 313: Propiedades de las Operaciones
         behavior: 'quiz_list'
     },

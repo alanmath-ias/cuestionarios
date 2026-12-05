@@ -21,7 +21,7 @@ export const grade9GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g9-geo-u1-semejanza-homotecia-proporcionalidad'],
         description: 'Construcción y reglas analíticas de homotecias directas e inversas con centro fuera del origen P(x₀, y₀), factor de escala k y preservación de paralelismo.',
-        xOffset: -45,
+        xOffset: -30,
         subcategoryId: 773,
         additionalQuizzes: [1287],
         behavior: 'quiz_list'
@@ -33,7 +33,7 @@ export const grade9GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g9-geo-u1-semejanza-homotecia-proporcionalidad'],
         description: 'Relación entre factores de escala lineales k, razones de áreas k² y razones de volúmenes k³, modelos a escala, maquetas e impacto en el peso y capacidad.',
-        xOffset: 45,
+        xOffset: 30,
         subcategoryId: 774,
         additionalQuizzes: [1288],
         behavior: 'quiz_list'

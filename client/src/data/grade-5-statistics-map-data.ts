@@ -21,7 +21,7 @@ export const grade5StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g5-stat-u1-muestreo-acumuladas-intervalos'],
         description: 'Comprende la representatividad de la muestra y evita sesgos de selección en encuestas escolares.',
-        xOffset: -45,
+        xOffset: -28,
         behavior: 'quiz_list',
         subcategoryId: 865,
         additionalQuizzes: [1390]
@@ -33,7 +33,7 @@ export const grade5StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g5-stat-u1-muestreo-acumuladas-intervalos'],
         description: 'Calcula e interpreta la acumulación sucesiva de datos para responder cuántos valores son menores o iguales.',
-        xOffset: 45,
+        xOffset: 28,
         behavior: 'quiz_list',
         subcategoryId: 866,
         additionalQuizzes: [1391]
@@ -45,7 +45,7 @@ export const grade5StatisticsNodes: ArithmeticNode[] = [
         type: 'applied',
         requires: ['g5-stat-muestreo-aleatorio-sesgos', 'g5-stat-frecuencia-absoluta-acumulada'],
         description: 'Construye proporciones acumuladas hasta alcanzar el total de 1.00 o el 100% en tablas estadísticas.',
-        xOffset: -35,
+        xOffset: -28,
         behavior: 'quiz_list',
         subcategoryId: 867,
         additionalQuizzes: [1392]
@@ -57,7 +57,7 @@ export const grade5StatisticsNodes: ArithmeticNode[] = [
         type: 'applied',
         requires: ['g5-stat-muestreo-aleatorio-sesgos', 'g5-stat-frecuencia-absoluta-acumulada'],
         description: 'Organiza datos continuos en clases de igual amplitud y calcula su punto medio o marca de clase.',
-        xOffset: 35,
+        xOffset: 28,
         behavior: 'quiz_list',
         subcategoryId: 868,
         additionalQuizzes: [1393]

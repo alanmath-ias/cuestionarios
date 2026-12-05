@@ -21,7 +21,7 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g8-stat-u1-dispersion-varianza-desviacion'],
         description: 'Demuestra algebraicamente por qué la suma de las desviaciones simples siempre es cero y por qué se elevan al cuadrado.',
-        xOffset: -45,
+        xOffset: -28,
         behavior: 'quiz_list',
         subcategoryId: 917,
         additionalQuizzes: [1442]
@@ -33,7 +33,7 @@ export const grade8StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g8-stat-u1-dispersion-varianza-desviacion'],
         description: 'Cálculo sistemático de la suma de cuadrados de las diferencias y división por los grados de libertad (n - 1) para corregir el sesgo muestral.',
-        xOffset: 45,
+        xOffset: 28,
         behavior: 'quiz_list',
         subcategoryId: 918,
         additionalQuizzes: [1443]

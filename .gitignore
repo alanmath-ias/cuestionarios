@@ -34,6 +34,7 @@ project-*.json
 /logica_matematica_imagenes/
 /test_nivelacion_imagenes/
 /scratch/
+/scripts/visual_studio/
 /formato cuestionarios/
 /*.ts.local
 

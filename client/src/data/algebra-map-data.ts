@@ -23,7 +23,7 @@ export const algebraMapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['a0-transicion'],
         description: 'Incógnitas y variables como números generalizados.',
-        xOffset: -40,
+        xOffset: -30,
         subcategoryId: 374,
         behavior: 'quiz_list'
     },
@@ -34,7 +34,7 @@ export const algebraMapNodes: ArithmeticNode[] = [
         type: 'critical',
         requires: ['a0-transicion'],
         description: 'Principio fundamental de la balanza.',
-        xOffset: 40,
+        xOffset: 30,
         subcategoryId: 375,
         behavior: 'quiz_list'
     },

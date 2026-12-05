@@ -21,7 +21,7 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g1-stat-u1-clasificacion-recoleccion'],
         description: 'Junta juguetes rojos con rojos, círculos con círculos y separa elementos grandes de pequeños en grupos ordenados.',
-        xOffset: -45,
+        xOffset: -28,
         subcategoryId: 803,
         additionalQuizzes: [1328],
         behavior: 'quiz_list'
@@ -33,7 +33,7 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g1-stat-u1-clasificacion-recoleccion'],
         description: 'Descubre qué elemento no pertenece a la colección y explica qué característica comparten todos los demás.',
-        xOffset: 45,
+        xOffset: 28,
         subcategoryId: 804,
         additionalQuizzes: [1329],
         behavior: 'quiz_list'
@@ -45,7 +45,7 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         type: 'applied',
         requires: ['g1-stat-clasificar-color-forma', 'g1-stat-criterio-pertenencia'],
         description: 'Pregunta a tus compañeros sobre sus preferencias (fruta favorita, mascota) y aprende a reunir respuestas ordenadas.',
-        xOffset: -30,
+        xOffset: -28,
         subcategoryId: 805,
         additionalQuizzes: [1330],
         behavior: 'quiz_list'
@@ -57,7 +57,7 @@ export const grade1StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g1-stat-clasificar-color-forma', 'g1-stat-criterio-pertenencia'],
         description: 'Cuenta cada elemento sin omitir ninguno y utiliza marcas o palitos en grupos de 5 para llevar el registro rápido.',
-        xOffset: 30,
+        xOffset: 28,
         subcategoryId: 806,
         additionalQuizzes: [1331],
         behavior: 'quiz_list'

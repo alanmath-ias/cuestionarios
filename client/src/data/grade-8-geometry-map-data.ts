@@ -21,7 +21,7 @@ export const grade8GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g8-geo-u1-razonamiento-paralelas-angulos'],
         description: 'Punto, recta y plano como términos indefinidos, postulados de incidencia y orden, y estructura de una demostración deductiva formal (Hipótesis implica Tesis).',
-        xOffset: -45,
+        xOffset: -30,
         subcategoryId: 755,
         additionalQuizzes: [1269],
         behavior: 'quiz_list'
@@ -33,7 +33,7 @@ export const grade8GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g8-geo-u1-razonamiento-paralelas-angulos'],
         description: 'Pares angulares entre paralelas y secante: alternos internos, alternos externos, correspondientes congruentes y conjugados suplementarios (suma 180°).',
-        xOffset: 45,
+        xOffset: 30,
         subcategoryId: 756,
         additionalQuizzes: [1270],
         behavior: 'quiz_list'

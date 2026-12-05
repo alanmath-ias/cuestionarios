@@ -21,7 +21,7 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g3-stat-u1-variables-discretas'],
         description: 'Clasifica variables cotidianas: ¿el color favorito es cualitativo? ¿el número de hermanos es cuantitativo discreto?',
-        xOffset: -45,
+        xOffset: -28,
         behavior: 'quiz_list',
         subcategoryId: 833,
         additionalQuizzes: [1358]
@@ -33,7 +33,7 @@ export const grade3StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g3-stat-u1-variables-discretas'],
         description: 'Ordena colecciones numéricas de menor a mayor, identificando claramente el dato menor (mínimo) y el dato mayor (máximo).',
-        xOffset: 45,
+        xOffset: 28,
         behavior: 'quiz_list',
         subcategoryId: 834,
         additionalQuizzes: [1359]

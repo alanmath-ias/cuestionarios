@@ -21,7 +21,7 @@ export const grade9StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g9-stat-u1-diagramas-caja-outliers'],
         description: 'Dibuja la caja que contiene el 50% central de los datos delimitada por Q₁ y Q₃, con la línea de la mediana (Q₂) en su interior.',
-        xOffset: -45,
+        xOffset: -28,
         behavior: 'quiz_list',
         subcategoryId: 933,
         additionalQuizzes: [1458]
@@ -33,7 +33,7 @@ export const grade9StatisticsNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g9-stat-u1-diagramas-caja-outliers'],
         description: 'Fórmula de barreras: límite inferior Q₁ - 1.5×IQR y límite superior Q₃ + 1.5×IQR. Todo dato fuera de estos límites se marca como atípico.',
-        xOffset: 45,
+        xOffset: 28,
         behavior: 'quiz_list',
         subcategoryId: 934,
         additionalQuizzes: [1459]

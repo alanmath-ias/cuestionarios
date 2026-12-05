@@ -21,7 +21,7 @@ export const grade3GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g3-geo-u1-angulos'],
         description: 'Identifica la abertura entre dos semirrectas unidas en un vértice y encuentra ángulos en objetos cotidianos.',
-        xOffset: -45,
+        xOffset: -30,
         subcategoryId: 665,
         additionalQuizzes: [1179],
         behavior: 'quiz_list'
@@ -33,7 +33,7 @@ export const grade3GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g3-geo-u1-angulos'],
         description: 'Aprende la esquina recta perfecta de 90 grados, el uso de la escuadra y su presencia en marcos y ventanas.',
-        xOffset: 45,
+        xOffset: 30,
         subcategoryId: 666,
         additionalQuizzes: [1180],
         behavior: 'quiz_list'

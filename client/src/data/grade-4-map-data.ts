@@ -21,7 +21,7 @@ export const grade4MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g4-u1-conjuntos-operaciones-sistemas'],
         description: 'Determinación por extensión y comprensión. Relaciones de pertenencia (∈, ∉) y contenencia (⊂, ⊄).',
-        xOffset: -45,
+        xOffset: -28,
         additionalQuizzes: [991, 992, 993], // Quiz 991: Pertenencia | Quiz 992: Extensión/Comprensión | Quiz 993: Clases y Cardinalidad
         behavior: 'quiz_list'
     },
@@ -32,7 +32,7 @@ export const grade4MapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g4-u1-conjuntos-operaciones-sistemas'],
         description: 'Unión (∪), intersección (∩), diferencia (A - B) y diagramas de Venn.',
-        xOffset: 45,
+        xOffset: 28,
         additionalQuizzes: [994, 995, 996], // Quiz 994: Unión/Intersección | Quiz 995: Diferencia/Complemento | Quiz 996: Problemas Venn
         behavior: 'quiz_list'
     },
@@ -43,7 +43,7 @@ export const grade4MapNodes: ArithmeticNode[] = [
         type: 'critical',
         requires: ['g4-teoria-conjuntos', 'g4-operaciones-conjuntos'],
         description: 'Operaciones con grandes números naturales y propiedades conmutativa, asociativa y elemento neutro.',
-        xOffset: -45,
+        xOffset: -28,
         additionalQuizzes: [305, 1054, 1055], // Quiz 305: Suma y Resta Avanzado | Quiz 1054: Cifras hasta Centenas de Mil | Quiz 1055: Propiedades y Estimaciones
         behavior: 'quiz_list'
     },
@@ -54,7 +54,7 @@ export const grade4MapNodes: ArithmeticNode[] = [
         type: 'critical',
         requires: ['g4-teoria-conjuntos', 'g4-operaciones-conjuntos'],
         description: 'Propiedad distributiva, productos de múltiples factores y divisiones entre una y dos cifras.',
-        xOffset: 45,
+        xOffset: 28,
         additionalQuizzes: [1056, 1057, 644], // Quiz 1056: Multiplicación 2 y 3 cifras | Quiz 1057: Propiedades y Cálculo Abreviado | Quiz 644: Problemas Cotidianos
         behavior: 'quiz_list'
     },

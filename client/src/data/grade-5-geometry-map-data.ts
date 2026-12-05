@@ -21,7 +21,7 @@ export const grade5GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g5-geo-u1-relaciones-angulares'],
         description: 'Reconoce ángulos consecutivos, adyacentes y demuestra la congruencia entre ángulos opuestos por el vértice al cruzarse dos rectas.',
-        xOffset: -45,
+        xOffset: -30,
         subcategoryId: 701,
         additionalQuizzes: [1215],
         behavior: 'quiz_list'
@@ -33,7 +33,7 @@ export const grade5GeometryNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['g5-geo-u1-relaciones-angulares'],
         description: 'Plantea y resuelve incógnitas angulares donde la suma sea 90° (complementarios) o 180° (suplementarios).',
-        xOffset: 45,
+        xOffset: 30,
         subcategoryId: 702,
         additionalQuizzes: [1216],
         behavior: 'quiz_list'
