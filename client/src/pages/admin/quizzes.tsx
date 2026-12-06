@@ -100,33 +100,43 @@ const getMapData = (catId: any, catName?: string, selectedGrade?: string | null)
     return { nodes, title: meta.title };
   }
 
-  // Grados de Aritmética y Álgebra
-  if (selectedGrade === '1') {
-    return { nodes: grade1MapNodes, title: "Mundo de Exploradores • 1° de Primaria" };
-  }
-  if (selectedGrade === '2') {
-    return { nodes: grade2MapNodes, title: "Misión Cósmica • 2° de Primaria" };
-  }
-  if (selectedGrade === '3') {
-    return { nodes: grade3MapNodes, title: "Expedición Submarina • 3° de Primaria" };
-  }
-  if (selectedGrade === '4') {
-    return { nodes: grade4MapNodes, title: "Templo de los Exploradores • 4° de Primaria" };
-  }
-  if (selectedGrade === '5') {
-    return { nodes: grade5MapNodes, title: "Mapa Curricular: 5° de Primaria" };
-  }
-  if (selectedGrade === '6') {
-    return { nodes: grade6MapNodes, title: "La Ciudadela Cuántica • 6° Grado" };
-  }
-  if (selectedGrade === '7') {
-    return { nodes: grade7MapNodes, title: "La Forja de los Titanes • 7° Grado" };
-  }
-  if (selectedGrade === '8') {
-    return { nodes: grade8MapNodes, title: "La Odisea del Álgebra • 8° Grado" };
-  }
-  if (selectedGrade === '9') {
-    return { nodes: grade9MapNodes, title: "El Vórtice del Álgebra Superior • 9° Grado" };
+  // Grados de Aritmética y Álgebra (solo aplican cuando el mapa es Aritmética o Álgebra)
+  const isArithOrAlgebra =
+    id === 1 ||
+    id === 2 ||
+    name.includes("aritmética") ||
+    name.includes("aritmetica") ||
+    name.includes("álgebra") ||
+    name.includes("algebra");
+
+  if (isArithOrAlgebra) {
+    if (selectedGrade === '1') {
+      return { nodes: grade1MapNodes, title: "Mundo de Exploradores • 1° de Primaria" };
+    }
+    if (selectedGrade === '2') {
+      return { nodes: grade2MapNodes, title: "Misión Cósmica • 2° de Primaria" };
+    }
+    if (selectedGrade === '3') {
+      return { nodes: grade3MapNodes, title: "Expedición Submarina • 3° de Primaria" };
+    }
+    if (selectedGrade === '4') {
+      return { nodes: grade4MapNodes, title: "Templo de los Exploradores • 4° de Primaria" };
+    }
+    if (selectedGrade === '5') {
+      return { nodes: grade5MapNodes, title: "Mapa Curricular: 5° de Primaria" };
+    }
+    if (selectedGrade === '6') {
+      return { nodes: grade6MapNodes, title: "La Ciudadela Cuántica • 6° Grado" };
+    }
+    if (selectedGrade === '7') {
+      return { nodes: grade7MapNodes, title: "La Forja de los Titanes • 7° Grado" };
+    }
+    if (selectedGrade === '8') {
+      return { nodes: grade8MapNodes, title: "La Odisea del Álgebra • 8° Grado" };
+    }
+    if (selectedGrade === '9') {
+      return { nodes: grade9MapNodes, title: "El Vórtice del Álgebra Superior • 9° Grado" };
+    }
   }
 
   if (id === 1 || name.includes("aritmética")) return { nodes: arithmeticMapNodes, title: "Mapa de Aritmética" };
@@ -148,15 +158,25 @@ const getMapDescription = (catId: any, catName?: string, selectedGrade?: string 
     return getStatisticsThemeMeta(selectedGrade)?.description || "El universo de los datos, frecuencias, medidas estadísticas, muestreo y probabilidad.";
   }
 
-  if (selectedGrade === '1') return "Ruta lúdica para 1° de primaria: Conjuntos, Números hasta 999, Suma, Resta y Medidas.";
-  if (selectedGrade === '2') return "Misión cósmica de 2° de primaria: Números hasta 99.999, Suma/Resta llevando, Tablas de Multiplicar y Medidas.";
-  if (selectedGrade === '3') return "Expedición submarina de 3° de primaria: Conjuntos, Números Romanos, Multiplicación, División, Primos y Fracciones.";
-  if (selectedGrade === '4') return "Templo de los exploradores de 4° de primaria: Conjuntos, Primos, MCM/MCD, Fracciones y Operaciones con Decimales.";
-  if (selectedGrade === '5') return "Ruta estructurada para 5° de primaria: Conjuntos, Números Naturales, Divisibilidad y Fracciones.";
-  if (selectedGrade === '6') return "Ciudadela cuántica de 6° de secundaria: Lógica, Polinomios, Ecuaciones, Divisibilidad, Fracciones, Decimales, Enteros y Finanzas.";
-  if (selectedGrade === '7') return "La Forja Titánica de 7° grado: Números Enteros (ℤ), Racionales (ℚ), Proporcionalidad, Regla de Tres, Magnitudes y Despertar del Álgebra.";
-  if (selectedGrade === '8') return "La Odisea del Álgebra de 8° grado: Números Reales, Notación Científica, Polinomios, Productos Notables, Factorización, Fracciones Algebraicas y Funciones.";
-  if (selectedGrade === '9') return "El Vórtice del Álgebra Superior de 9° grado: Desafío culminante de secundaria! Domina radicales, sistemas 2x2, la recta analítica, ecuaciones cuadráticas, exponenciales, logaritmos, sucesiones y finanzas.";
+  const isArithOrAlgebra =
+    id === 1 ||
+    id === 2 ||
+    name.includes("aritmética") ||
+    name.includes("aritmetica") ||
+    name.includes("álgebra") ||
+    name.includes("algebra");
+
+  if (isArithOrAlgebra) {
+    if (selectedGrade === '1') return "Ruta lúdica para 1° de primaria: Conjuntos, Números hasta 999, Suma, Resta y Medidas.";
+    if (selectedGrade === '2') return "Misión cósmica de 2° de primaria: Números hasta 99.999, Suma/Resta llevando, Tablas de Multiplicar y Medidas.";
+    if (selectedGrade === '3') return "Expedición submarina de 3° de primaria: Conjuntos, Números Romanos, Multiplicación, División, Primos y Fracciones.";
+    if (selectedGrade === '4') return "Templo de los exploradores de 4° de primaria: Conjuntos, Primos, MCM/MCD, Fracciones y Operaciones con Decimales.";
+    if (selectedGrade === '5') return "Ruta estructurada para 5° de primaria: Conjuntos, Números Naturales, Divisibilidad y Fracciones.";
+    if (selectedGrade === '6') return "Ciudadela cuántica de 6° de secundaria: Lógica, Polinomios, Ecuaciones, Divisibilidad, Fracciones, Decimales, Enteros y Finanzas.";
+    if (selectedGrade === '7') return "La Forja Titánica de 7° grado: Números Enteros (ℤ), Racionales (ℚ), Proporcionalidad, Regla de Tres, Magnitudes y Despertar del Álgebra.";
+    if (selectedGrade === '8') return "La Odisea del Álgebra de 8° grado: Números Reales, Notación Científica, Polinomios, Productos Notables, Factorización, Fracciones Algebraicas y Funciones.";
+    if (selectedGrade === '9') return "El Vórtice del Álgebra Superior de 9° grado: Desafío culminante de secundaria! Domina radicales, sistemas 2x2, la recta analítica, ecuaciones cuadráticas, exponenciales, logaritmos, sucesiones y finanzas.";
+  }
 
   if (id === 1 || name.includes("aritmética")) return "Visualización del árbol de habilidades y cobertura de contenido de Aritmética.";
   if (id === 2 || name.includes("álgebra")) return "Visualización del árbol de habilidades y cobertura de contenido de Álgebra.";
@@ -618,6 +638,18 @@ export default function QuizzesAdmin() {
     }
     const newRelativePathQuery = window.location.pathname + (params.toString() ? `?${params.toString()}` : '');
     window.history.pushState(null, '', newRelativePathQuery);
+  };
+
+  const handleCloseMapDialog = () => {
+    setActiveMapCategory(null);
+    setAdminSelectedGrade(null);
+    setSelectedNode(null);
+  };
+
+  const handleOpenCategoryMap = (catId: number) => {
+    setAdminSelectedGrade(null);
+    setSelectedNode(null);
+    setActiveMapCategory(catId);
   };
   const [selectedSubcategory, setSelectedSubcategory] = useState<any | null>(null);
   const [selectedNode, setSelectedNode] = useState<ArithmeticNode | null>(null);
@@ -1680,7 +1712,7 @@ export default function QuizzesAdmin() {
                         <DraggableCategoryItem
                           key={category.id}
                           category={category}
-                          setActiveMapCategory={setActiveMapCategory}
+                          setActiveMapCategory={handleOpenCategoryMap}
                           updateSubcategoriesCache={updateSubcategoriesCache}
                           updateQuizzesCache={updateQuizzesCache}
                           handleEdit={handleEdit}
@@ -1802,53 +1834,56 @@ export default function QuizzesAdmin() {
       </div>
 
       {/* Map Viewer Dialog */}
-      <Dialog open={!!activeMapCategory} onOpenChange={(open) => !open && setActiveMapCategory(null)}>
+      <Dialog open={!!activeMapCategory} onOpenChange={(open) => !open && handleCloseMapDialog()}>
         <DialogContent className="max-w-6xl max-h-[90vh] flex flex-col p-0 bg-slate-950 border-slate-800 overflow-hidden" onOpenAutoFocus={(e) => e.preventDefault()}>
-          <DialogHeader className="p-6 pb-2 shrink-0 bg-slate-900 border-b border-white/10">
-            <div className="flex items-center justify-between flex-wrap gap-4 pr-6">
-              <div className="flex-1 min-w-[280px] max-w-xl">
-                <DialogTitle className="flex items-center gap-2 text-slate-100 text-lg md:text-xl font-bold">
-                  <MapIcon className="h-5 w-5 text-blue-400 shrink-0" />
-                  <span>
-                    {categories?.find(c => c.id === activeMapCategory)?.name || "Mapa de Habilidades"}
-                    {adminSelectedGrade ? ` • ${['8', '9'].includes(adminSelectedGrade) ? (adminSelectedGrade === '8' ? '8° Octavo' : '9° Noveno') : `${adminSelectedGrade}° Grado`}` : ''}
-                  </span>
-                </DialogTitle>
-                <DialogDescription className="text-slate-400 text-xs sm:text-sm font-medium">
-                  Visualización del árbol de habilidades y cobertura de contenido.
-                </DialogDescription>
-              </div>
+          {(() => {
+            const activeCategoryObj = categories?.find(c => c.id === activeMapCategory);
+            const activeArea = detectMapArea(activeMapCategory, activeCategoryObj?.name);
+            const effectiveAdminGrade = activeArea ? adminSelectedGrade : null;
+            const mapData = activeMapCategory
+              ? getMapData(activeMapCategory, activeCategoryObj?.name, effectiveAdminGrade)
+              : null;
 
-              {/* Controles de Grados y Conexión de Áreas */}
-              <div className="flex items-center gap-2.5 flex-wrap ml-auto justify-end">
-                {(() => {
-                  const activeArea = detectMapArea(
-                    activeMapCategory,
-                    categories?.find(c => c.id === activeMapCategory)?.name
-                  );
-                  if (!activeArea) return null;
-                  return (
-                    <MapGradeAreaToolbar
-                      area={activeArea}
-                      selectedGrade={adminSelectedGrade}
-                      onSelectGrade={handleAdminSelectGrade}
-                      onSelectArea={(cat) => setActiveMapCategory(Number(cat))}
-                      menuZIndexClass="z-[100]"
-                    />
-                  );
-                })()}
-              </div>
-            </div>
-          </DialogHeader>
+            return (
+              <>
+                <DialogHeader className="p-6 pb-2 shrink-0 bg-slate-900 border-b border-white/10">
+                  <div className="flex items-center justify-between flex-wrap gap-4 pr-6">
+                    <div className="flex-1 min-w-[280px] max-w-xl">
+                      <DialogTitle className="flex items-center gap-2 text-slate-100 text-lg md:text-xl font-bold">
+                        <MapIcon className="h-5 w-5 text-blue-400 shrink-0" />
+                        <span>
+                          {activeCategoryObj?.name || "Mapa de Habilidades"}
+                          {effectiveAdminGrade ? ` • ${['8', '9'].includes(effectiveAdminGrade) ? (effectiveAdminGrade === '8' ? '8° Octavo' : '9° Noveno') : `${effectiveAdminGrade}° Grado`}` : ''}
+                        </span>
+                      </DialogTitle>
+                      <DialogDescription className="text-slate-400 text-xs sm:text-sm font-medium">
+                        Visualización del árbol de habilidades y cobertura de contenido.
+                      </DialogDescription>
+                    </div>
 
-          <div className="flex-1 overflow-y-auto bg-slate-950 relative">
-            {activeMapCategory && getMapData(activeMapCategory, categories?.find(c => c.id === activeMapCategory)?.name, adminSelectedGrade) && (
-              <SkillTreeView
-                key={`${activeMapCategory}-${adminSelectedGrade || 'mother'}`}
-                nodes={getMapData(activeMapCategory, categories?.find(c => c.id === activeMapCategory)?.name, adminSelectedGrade)!.nodes}
-                description=""
-                progressMap={(() => {
-                  const nodes = getMapData(activeMapCategory, categories?.find(c => c.id === activeMapCategory)?.name, adminSelectedGrade)!.nodes;
+                    {/* Controles de Grados y Conexión de Áreas */}
+                    <div className="flex items-center gap-2.5 flex-wrap ml-auto justify-end">
+                      {activeArea && (
+                        <MapGradeAreaToolbar
+                          area={activeArea}
+                          selectedGrade={effectiveAdminGrade}
+                          onSelectGrade={handleAdminSelectGrade}
+                          onSelectArea={(cat) => setActiveMapCategory(Number(cat))}
+                          menuZIndexClass="z-[100]"
+                        />
+                      )}
+                    </div>
+                  </div>
+                </DialogHeader>
+
+                <div className="flex-1 overflow-y-auto bg-slate-950 relative">
+                  {activeMapCategory && mapData && (
+                    <SkillTreeView
+                      key={`${activeMapCategory}-${effectiveAdminGrade || 'mother'}`}
+                      nodes={mapData.nodes}
+                      description=""
+                      progressMap={(() => {
+                        const nodes = mapData.nodes;
                   const map: Record<string, 'locked' | 'available' | 'completed' | 'in_progress'> = {};
 
                   // Use the full quizzes list for the admin progress map to include guests
@@ -1906,14 +1941,17 @@ export default function QuizzesAdmin() {
                   }
                 }}
                 isAdmin={true}
-                categoryId={activeMapCategory}
-                title={activeMapCategory ? getMapData(activeMapCategory, categories?.find(c => c.id === activeMapCategory)?.name, adminSelectedGrade)?.title || "" : ""}
-                subcategories={subcategoriesResponse || []}
-                nodeMappings={nodeMappings}
-                gradeLevel={adminSelectedGrade}
-              />
-            )}
-          </div>
+                      categoryId={activeMapCategory}
+                      title={mapData.title || ""}
+                      subcategories={subcategoriesResponse || []}
+                      nodeMappings={nodeMappings}
+                      gradeLevel={effectiveAdminGrade}
+                    />
+                  )}
+                </div>
+              </>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 

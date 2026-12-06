@@ -66,6 +66,7 @@ export const grade9MapNodes: ArithmeticNode[] = [
         requires: ['g9-radicales-operaciones', 'g9-racionalizacion-radicales'],
         description: 'Unidad imaginaria i, potencias cíclicas de i, números complejos (a + bi), plano de Argand, operaciones fundamentales y raíces de ecuaciones cuadráticas.',
         xOffset: 0,
+        subcategoryId: 990,
         additionalQuizzes: [1117, 1118],
         behavior: 'quiz_list'
     },
@@ -135,6 +136,7 @@ export const grade9MapNodes: ArithmeticNode[] = [
         requires: ['g9-sistemas-lineales-2x2', 'g9-recta-pendiente-ecuaciones'],
         description: 'Sistemas de 3 ecuaciones lineales con 3 incógnitas: eliminación Gaussiana, determinantes 3x3, regla de Sarrus y regla de Cramer.',
         xOffset: 45,
+        subcategoryId: 991,
         additionalQuizzes: [1119, 1120],
         behavior: 'quiz_list'
     },
@@ -215,6 +217,7 @@ export const grade9MapNodes: ArithmeticNode[] = [
         requires: ['g9-funcion-cuadratica-parabola', 'g9-inecuaciones-cuadraticas-aplicaciones'],
         description: 'Optimización cuadrática en contextos reales: ingresos máximos, áreas óptimas, trayectorias de proyectiles y costos mínimos.',
         xOffset: 0,
+        subcategoryId: 992,
         additionalQuizzes: [1121],
         behavior: 'quiz_list'
     },
@@ -262,7 +265,7 @@ export const grade9MapNodes: ArithmeticNode[] = [
         requires: ['g9-dominio-4'],
         description: 'Término general aₙ, razón, sumas parciales Sₙ, progresiones aritméticas, geométricas y series.',
         xOffset: 68,
-        additionalQuizzes: [985, 986, 987, 988, 989, 990, 384, 385, 386, 387, 388, 389],
+        additionalQuizzes: [384, 385, 386, 387, 388, 389],
         behavior: 'quiz_list'
     },
     {
@@ -295,6 +298,7 @@ export const grade9MapNodes: ArithmeticNode[] = [
         requires: ['g9-logaritmos-propiedades-ecuaciones', 'g9-educacion-financiera-avanzada'],
         description: 'Análisis gráfico: comportamiento asintótico (asíntota horizontal y vertical), interceptos, traslaciones y simetría inversa.',
         xOffset: 0,
+        subcategoryId: 993,
         additionalQuizzes: [1122],
         behavior: 'quiz_list'
     },
