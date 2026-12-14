@@ -1,5 +1,6 @@
 import { arithmeticMapNodes } from '../data/arithmetic-map-data';
 import { algebraMapNodes } from '../data/algebra-map-data';
+import { trigonometryMapNodes } from '../data/trigonometry-map-data';
 import { calculusMapNodes } from '../data/calculus-map-data';
 import { integralCalculusMapNodes } from '../data/integral-calculus-map-data';
 import { statisticsMapNodes } from '../data/statistics-map-data';
@@ -39,6 +40,7 @@ import { Category, Quiz, UserQuiz } from '@/types/types';
 export const MAP_DATA: Record<number, any[]> = {
     1: arithmeticMapNodes,
     2: algebraMapNodes,
+    3: trigonometryMapNodes,
     4: calculusMapNodes,
     5: integralCalculusMapNodes,
     9: statisticsMapNodes,

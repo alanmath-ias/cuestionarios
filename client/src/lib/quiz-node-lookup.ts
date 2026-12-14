@@ -9,6 +9,7 @@
 
 import { arithmeticMapNodes } from '@/data/arithmetic-map-data';
 import { algebraMapNodes } from '@/data/algebra-map-data';
+import { trigonometryMapNodes } from '@/data/trigonometry-map-data';
 import { calculusMapNodes } from '@/data/calculus-map-data';
 import { integralCalculusMapNodes } from '@/data/integral-calculus-map-data';
 import { statisticsMapNodes } from '@/data/statistics-map-data';
@@ -66,6 +67,7 @@ function buildLookup(nodes: ArithmeticNode[], subject: string): Map<number, Node
 const allLookups = [
     buildLookup(arithmeticMapNodes, 'Aritmética'),
     buildLookup(algebraMapNodes, 'Álgebra'),
+    buildLookup(trigonometryMapNodes, 'Trigonometría'),
     buildLookup(calculusMapNodes, 'Cálculo Diferencial'),
     buildLookup(integralCalculusMapNodes, 'Cálculo Integral'),
     buildLookup(statisticsMapNodes, 'Estadística'),

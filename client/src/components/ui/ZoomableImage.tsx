@@ -24,7 +24,7 @@ export function ZoomableImage({ src, alt, className }: ZoomableImageProps) {
                     <img
                         src={src}
                         alt={alt}
-                        className={className || "max-h-60 object-contain rounded w-full"}
+                        className={className || "max-h-80 sm:max-h-[400px] object-contain rounded w-full"}
                     />
                     <div className="absolute inset-0 bg-blue-600/0 group-hover:bg-blue-600/10 transition-colors flex flex-col items-center justify-center pointer-events-none z-10">
                         <div className="bg-slate-900/95 p-3 rounded-full border border-white/20 backdrop-blur-md shadow-2xl opacity-0 group-hover:opacity-100 scale-95 group-hover:scale-100 transition-all duration-300 flex flex-col items-center gap-1">

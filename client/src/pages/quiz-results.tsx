@@ -20,6 +20,7 @@ import { AIMarkdown } from "@/components/ui/ai-markdown";
 import { cn } from "@/lib/utils";
 import { arithmeticMapNodes } from "@/data/arithmetic-map-data";
 import { algebraMapNodes } from "@/data/algebra-map-data";
+import { trigonometryMapNodes } from "@/data/trigonometry-map-data";
 import { calculusMapNodes } from "@/data/calculus-map-data";
 import { integralCalculusMapNodes } from "@/data/integral-calculus-map-data";
 import { statisticsMapNodes } from "@/data/statistics-map-data";
@@ -333,6 +334,7 @@ function QuizResults() {
     } else {
       if (returnCategoryId === 1) nodes = arithmeticMapNodes;
       else if (returnCategoryId === 2) nodes = algebraMapNodes;
+      else if (returnCategoryId === 3) nodes = trigonometryMapNodes;
       else if (returnCategoryId === 4) nodes = calculusMapNodes;
       else if (returnCategoryId === 5) nodes = integralCalculusMapNodes;
       else if (returnCategoryId === 19 || returnCategoryId === 9) nodes = statisticsMapNodes;
@@ -426,6 +428,7 @@ function QuizResults() {
             if (mapNodes.length === 0) {
               if (returnCategoryId === 1) mapNodes = arithmeticMapNodes;
               else if (returnCategoryId === 2) mapNodes = algebraMapNodes;
+              else if (returnCategoryId === 3) mapNodes = trigonometryMapNodes;
               else if (returnCategoryId === 4) mapNodes = calculusMapNodes;
               else if (returnCategoryId === 5) mapNodes = integralCalculusMapNodes;
               else if (returnCategoryId === 19 || returnCategoryId === 9) mapNodes = statisticsMapNodes;

@@ -32,6 +32,7 @@ import { grade7MapNodes } from '@/data/grade-7-map-data';
 import { grade8MapNodes } from '@/data/grade-8-map-data';
 import { grade9MapNodes } from '@/data/grade-9-map-data';
 import { algebraMapNodes } from '@/data/algebra-map-data';
+import { trigonometryMapNodes } from '@/data/trigonometry-map-data';
 import { calculusMapNodes } from '@/data/calculus-map-data';
 import { integralCalculusMapNodes } from '@/data/integral-calculus-map-data';
 import { statisticsMapNodes } from '@/data/statistics-map-data';
@@ -307,9 +308,10 @@ function QuizList() {
     selectedGrade === '8' ? grade8MapNodes :
     selectedGrade === '9' ? grade9MapNodes :
     categoryId === '2' ? algebraMapNodes :
-      categoryId === '4' ? calculusMapNodes :
-        categoryId === '5' ? integralCalculusMapNodes :
-          arithmeticMapNodes;
+      categoryId === '3' ? trigonometryMapNodes :
+        categoryId === '4' ? calculusMapNodes :
+          categoryId === '5' ? integralCalculusMapNodes :
+            arithmeticMapNodes;
   const initialViewMode = searchParams.get('view') as 'roadmap' | 'grid' | null;
   const { toast } = useToast();
   const { session } = useSession();
@@ -644,6 +646,7 @@ function QuizList() {
     }
     if (isGeometry) return "Super Mapa de Geometría";
     if (isStatistics) return "Super Mapa de Estadística";
+    if (categoryId === '3') return "Super Mapa de Trigonometría";
     return `Mapa de Habilidades: ${category?.name}`;
   }, [selectedGrade, category, theme, isGeometry, isStatistics]);
 
@@ -660,6 +663,7 @@ function QuizList() {
     }
     if (categoryId === '1') return "Un árbol de conocimiento diseñado para dominar la aritmética paso a paso.";
     if (categoryId === '2') return "Explora el álgebra desde sus fundamentos hasta el dominio de funciones.";
+    if (categoryId === '3') return "Domina la trigonometría de cero a nivel universitario: ángulos, triángulos, círculo unitario, gráficas, identidades, ecuaciones, vectores, polares y complejos.";
     if (categoryId === '4') return "Domina el cálculo diferencial: límites, derivadas y sus aplicaciones.";
     if (categoryId === '5') return "Explora la integración: desde el área bajo la curva hasta las integrales impropias.";
     if (categoryId === '19' || isStatistics) return "El universo de los datos, frecuencias, medidas estadísticas, muestreo y probabilidad.";
@@ -1126,7 +1130,7 @@ function QuizList() {
           )}
 
           {viewMode === 'roadmap' ? (
-            ['1', '2', '4', '5', '19', '22'].includes(categoryId) ? (
+            ['1', '2', '3', '4', '5', '19', '22'].includes(categoryId) ? (
               <SkillTreeView
                 key={selectedGrade ? `grade-${selectedGrade}` : `category-${categoryId}`}
                 nodes={currentMapNodes}

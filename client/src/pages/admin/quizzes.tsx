@@ -56,6 +56,7 @@ import { grade7MapNodes } from "@/data/grade-7-map-data";
 import { grade8MapNodes } from "@/data/grade-8-map-data";
 import { grade9MapNodes } from "@/data/grade-9-map-data";
 import { algebraMapNodes } from "@/data/algebra-map-data";
+import { trigonometryMapNodes } from "@/data/trigonometry-map-data";
 import { calculusMapNodes } from "@/data/calculus-map-data";
 import { integralCalculusMapNodes } from "@/data/integral-calculus-map-data";
 import { statisticsMapNodes } from "@/data/statistics-map-data";
@@ -141,6 +142,7 @@ const getMapData = (catId: any, catName?: string, selectedGrade?: string | null)
 
   if (id === 1 || name.includes("aritmética")) return { nodes: arithmeticMapNodes, title: "Mapa de Aritmética" };
   if (id === 2 || name.includes("álgebra")) return { nodes: algebraMapNodes, title: "Mapa de Álgebra" };
+  if (id === 3 || name.includes("trigonometría") || name.includes("trigonometria")) return { nodes: trigonometryMapNodes, title: "Super Mapa de Trigonometría" };
   if (id === 4 || name.includes("diferencial")) return { nodes: calculusMapNodes, title: "Mapa de Cálculo Diferencial" };
   if (id === 5 || name.includes("integral")) return { nodes: integralCalculusMapNodes, title: "Mapa de Cálculo Integral" };
   return null;
@@ -180,6 +182,7 @@ const getMapDescription = (catId: any, catName?: string, selectedGrade?: string 
 
   if (id === 1 || name.includes("aritmética")) return "Visualización del árbol de habilidades y cobertura de contenido de Aritmética.";
   if (id === 2 || name.includes("álgebra")) return "Visualización del árbol de habilidades y cobertura de contenido de Álgebra.";
+  if (id === 3 || name.includes("trigonometría") || name.includes("trigonometria")) return "Super Mapa Universal de Trigonometría: 9 dominios y 28 temas desde grado 10° hasta nivel universitario.";
   return "Visualización del árbol de habilidades y cobertura de contenido.";
 };
 
