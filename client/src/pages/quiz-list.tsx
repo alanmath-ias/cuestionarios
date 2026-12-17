@@ -35,6 +35,7 @@ import { algebraMapNodes } from '@/data/algebra-map-data';
 import { trigonometryMapNodes } from '@/data/trigonometry-map-data';
 import { calculusMapNodes } from '@/data/calculus-map-data';
 import { integralCalculusMapNodes } from '@/data/integral-calculus-map-data';
+import { differentialEquationsMapNodes } from '@/data/differential-equations-map-data';
 import { statisticsMapNodes } from '@/data/statistics-map-data';
 import { geometryMapNodes } from '@/data/geometry-map-data';
 import { grade1GeometryNodes } from '@/data/grade-1-geometry-map-data';
@@ -311,7 +312,8 @@ function QuizList() {
       categoryId === '3' ? trigonometryMapNodes :
         categoryId === '4' ? calculusMapNodes :
           categoryId === '5' ? integralCalculusMapNodes :
-            arithmeticMapNodes;
+            categoryId === '6' ? differentialEquationsMapNodes :
+              arithmeticMapNodes;
   const initialViewMode = searchParams.get('view') as 'roadmap' | 'grid' | null;
   const { toast } = useToast();
   const { session } = useSession();
@@ -647,6 +649,7 @@ function QuizList() {
     if (isGeometry) return "Super Mapa de Geometría";
     if (isStatistics) return "Super Mapa de Estadística";
     if (categoryId === '3') return "Super Mapa de Trigonometría";
+    if (categoryId === '6') return "Super Mapa de Ecuaciones Diferenciales";
     return `Mapa de Habilidades: ${category?.name}`;
   }, [selectedGrade, category, theme, isGeometry, isStatistics]);
 
@@ -666,6 +669,7 @@ function QuizList() {
     if (categoryId === '3') return "Domina la trigonometría de cero a nivel universitario: ángulos, triángulos, círculo unitario, gráficas, identidades, ecuaciones, vectores, polares y complejos.";
     if (categoryId === '4') return "Domina el cálculo diferencial: límites, derivadas y sus aplicaciones.";
     if (categoryId === '5') return "Explora la integración: desde el área bajo la curva hasta las integrales impropias.";
+    if (categoryId === '6') return "Domina las Ecuaciones Diferenciales Ordinarias a nivel universitario: fundamentos, primer y segundo orden, osciladores, Laplace, series de Frobenius, sistemas matriciales, estabilidad no lineal y métodos numéricos.";
     if (categoryId === '19' || isStatistics) return "El universo de los datos, frecuencias, medidas estadísticas, muestreo y probabilidad.";
     if (categoryId === '22' || isGeometry) return "El universo de las formas, el espacio, las dimensiones, construcciones y teoremas geométricos.";
     return "";
@@ -1130,7 +1134,7 @@ function QuizList() {
           )}
 
           {viewMode === 'roadmap' ? (
-            ['1', '2', '3', '4', '5', '19', '22'].includes(categoryId) ? (
+            ['1', '2', '3', '4', '5', '6', '19', '22'].includes(categoryId) ? (
               <SkillTreeView
                 key={selectedGrade ? `grade-${selectedGrade}` : `category-${categoryId}`}
                 nodes={currentMapNodes}

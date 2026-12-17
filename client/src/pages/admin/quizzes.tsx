@@ -59,6 +59,7 @@ import { algebraMapNodes } from "@/data/algebra-map-data";
 import { trigonometryMapNodes } from "@/data/trigonometry-map-data";
 import { calculusMapNodes } from "@/data/calculus-map-data";
 import { integralCalculusMapNodes } from "@/data/integral-calculus-map-data";
+import { differentialEquationsMapNodes } from "@/data/differential-equations-map-data";
 import { statisticsMapNodes } from "@/data/statistics-map-data";
 import { geometryMapNodes } from "@/data/geometry-map-data";
 import { grade1GeometryNodes } from "@/data/grade-1-geometry-map-data";
@@ -87,28 +88,22 @@ const getMapData = (catId: any, catName?: string, selectedGrade?: string | null)
   const id = Number(catId);
   const name = catName?.toLowerCase() || "";
 
-  // Geometría General (Cat 22)
-  if (id === 22 || name.includes("geometría") || name.includes("geometria")) {
+  // Geometría General (Cat 22 — evitar colisión con Geometría Analítica Cat 16)
+  if (id === 22 || (!id && (name.includes("geometría general") || name.includes("geometria general")))) {
     const meta = getGeometryThemeMeta(selectedGrade);
     const nodes = getGradeNodes(selectedGrade, 22) || geometryMapNodes;
     return { nodes, title: meta.title };
   }
 
   // Estadística (Cat 19)
-  if (id === 19 || name.includes("estadística") || name.includes("estadistica")) {
+  if (id === 19 || (!id && (name.includes("estadística") || name.includes("estadistica")))) {
     const meta = getStatisticsThemeMeta(selectedGrade);
     const nodes = getGradeNodes(selectedGrade, 19) || statisticsMapNodes;
     return { nodes, title: meta.title };
   }
 
-  // Grados de Aritmética y Álgebra (solo aplican cuando el mapa es Aritmética o Álgebra)
-  const isArithOrAlgebra =
-    id === 1 ||
-    id === 2 ||
-    name.includes("aritmética") ||
-    name.includes("aritmetica") ||
-    name.includes("álgebra") ||
-    name.includes("algebra");
+  // Grados de Aritmética y Álgebra (solo aplican para Cat 1 y Cat 2 — evitar colisión con Álgebra Lineal Cat 17)
+  const isArithOrAlgebra = id === 1 || id === 2;
 
   if (isArithOrAlgebra) {
     if (selectedGrade === '1') {
@@ -140,33 +135,27 @@ const getMapData = (catId: any, catName?: string, selectedGrade?: string | null)
     }
   }
 
-  if (id === 1 || name.includes("aritmética")) return { nodes: arithmeticMapNodes, title: "Mapa de Aritmética" };
-  if (id === 2 || name.includes("álgebra")) return { nodes: algebraMapNodes, title: "Mapa de Álgebra" };
-  if (id === 3 || name.includes("trigonometría") || name.includes("trigonometria")) return { nodes: trigonometryMapNodes, title: "Super Mapa de Trigonometría" };
-  if (id === 4 || name.includes("diferencial")) return { nodes: calculusMapNodes, title: "Mapa de Cálculo Diferencial" };
-  if (id === 5 || name.includes("integral")) return { nodes: integralCalculusMapNodes, title: "Mapa de Cálculo Integral" };
+  if (id === 1) return { nodes: arithmeticMapNodes, title: "Mapa de Aritmética" };
+  if (id === 2) return { nodes: algebraMapNodes, title: "Mapa de Álgebra" };
+  if (id === 3) return { nodes: trigonometryMapNodes, title: "Super Mapa de Trigonometría" };
+  if (id === 4) return { nodes: calculusMapNodes, title: "Mapa de Cálculo Diferencial" };
+  if (id === 5) return { nodes: integralCalculusMapNodes, title: "Mapa de Cálculo Integral" };
+  if (id === 6) return { nodes: differentialEquationsMapNodes, title: "Super Mapa de Ecuaciones Diferenciales" };
   return null;
 };
 
 const getMapDescription = (catId: any, catName?: string, selectedGrade?: string | null) => {
   const id = Number(catId);
-  const name = catName?.toLowerCase() || "";
 
-  if (id === 22 || name.includes("geometría") || name.includes("geometria")) {
+  if (id === 22) {
     return getGeometryThemeMeta(selectedGrade)?.description || "El universo de las formas, el espacio, las dimensiones, construcciones y teoremas geométricos.";
   }
 
-  if (id === 19 || name.includes("estadística") || name.includes("estadistica")) {
+  if (id === 19) {
     return getStatisticsThemeMeta(selectedGrade)?.description || "El universo de los datos, frecuencias, medidas estadísticas, muestreo y probabilidad.";
   }
 
-  const isArithOrAlgebra =
-    id === 1 ||
-    id === 2 ||
-    name.includes("aritmética") ||
-    name.includes("aritmetica") ||
-    name.includes("álgebra") ||
-    name.includes("algebra");
+  const isArithOrAlgebra = id === 1 || id === 2;
 
   if (isArithOrAlgebra) {
     if (selectedGrade === '1') return "Ruta lúdica para 1° de primaria: Conjuntos, Números hasta 999, Suma, Resta y Medidas.";
@@ -180,9 +169,10 @@ const getMapDescription = (catId: any, catName?: string, selectedGrade?: string 
     if (selectedGrade === '9') return "El Vórtice del Álgebra Superior de 9° grado: Desafío culminante de secundaria! Domina radicales, sistemas 2x2, la recta analítica, ecuaciones cuadráticas, exponenciales, logaritmos, sucesiones y finanzas.";
   }
 
-  if (id === 1 || name.includes("aritmética")) return "Visualización del árbol de habilidades y cobertura de contenido de Aritmética.";
-  if (id === 2 || name.includes("álgebra")) return "Visualización del árbol de habilidades y cobertura de contenido de Álgebra.";
-  if (id === 3 || name.includes("trigonometría") || name.includes("trigonometria")) return "Super Mapa Universal de Trigonometría: 9 dominios y 28 temas desde grado 10° hasta nivel universitario.";
+  if (id === 1) return "Visualización del árbol de habilidades y cobertura de contenido de Aritmética.";
+  if (id === 2) return "Visualización del árbol de habilidades y cobertura de contenido de Álgebra.";
+  if (id === 3) return "Super Mapa Universal de Trigonometría: 9 dominios y 28 temas desde grado 10° hasta nivel universitario.";
+  if (id === 6) return "Super Mapa Universitario de Ecuaciones Diferenciales Ordinarias: 9 dominios y 35 temas desde fundamentos y primer orden hasta Laplace, Frobenius, sistemas matriciales, estabilidad no lineal y métodos numéricos.";
   return "Visualización del árbol de habilidades y cobertura de contenido.";
 };
 

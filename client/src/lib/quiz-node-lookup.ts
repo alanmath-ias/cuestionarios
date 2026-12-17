@@ -12,6 +12,7 @@ import { algebraMapNodes } from '@/data/algebra-map-data';
 import { trigonometryMapNodes } from '@/data/trigonometry-map-data';
 import { calculusMapNodes } from '@/data/calculus-map-data';
 import { integralCalculusMapNodes } from '@/data/integral-calculus-map-data';
+import { differentialEquationsMapNodes } from '@/data/differential-equations-map-data';
 import { statisticsMapNodes } from '@/data/statistics-map-data';
 import type { ArithmeticNode } from '@/data/arithmetic-map-data';
 
@@ -70,6 +71,7 @@ const allLookups = [
     buildLookup(trigonometryMapNodes, 'Trigonometría'),
     buildLookup(calculusMapNodes, 'Cálculo Diferencial'),
     buildLookup(integralCalculusMapNodes, 'Cálculo Integral'),
+    buildLookup(differentialEquationsMapNodes, 'Ec. Diferenciales'),
     buildLookup(statisticsMapNodes, 'Estadística'),
 ];
 

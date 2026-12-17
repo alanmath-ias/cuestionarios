@@ -3,6 +3,7 @@ import { algebraMapNodes } from '../data/algebra-map-data';
 import { trigonometryMapNodes } from '../data/trigonometry-map-data';
 import { calculusMapNodes } from '../data/calculus-map-data';
 import { integralCalculusMapNodes } from '../data/integral-calculus-map-data';
+import { differentialEquationsMapNodes } from '../data/differential-equations-map-data';
 import { statisticsMapNodes } from '../data/statistics-map-data';
 import { geometryMapNodes } from '../data/geometry-map-data';
 import { grade1MapNodes } from '../data/grade-1-map-data';
@@ -43,6 +44,7 @@ export const MAP_DATA: Record<number, any[]> = {
     3: trigonometryMapNodes,
     4: calculusMapNodes,
     5: integralCalculusMapNodes,
+    6: differentialEquationsMapNodes,
     9: statisticsMapNodes,
     19: statisticsMapNodes,
     22: geometryMapNodes

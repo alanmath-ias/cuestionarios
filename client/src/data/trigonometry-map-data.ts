@@ -21,7 +21,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['trig-d1'],
         description: 'Teorema de Pitágoras, racionalización de radicales y proporciones exactas en triángulos 30°-60°-90° y 45°-45°-90°.',
-        xOffset: -55,
+        xOffset: -30,
         subcategoryId: 1008,
         behavior: 'quiz_list'
     },
@@ -32,7 +32,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
         type: 'basic',
         requires: ['trig-d1'],
         description: 'Posición estándar, rotación positiva/negativa, grados-minutos-segundos (DMS), conversión grados ↔ radianes y ángulos coterminales.',
-        xOffset: 55,
+        xOffset: 30,
         subcategoryId: 149,
         behavior: 'quiz_list'
     },
@@ -54,7 +54,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-d2',
         label: 'Dominio II: Trigonometría del Triángulo Rectángulo',
-        level: 3,
+        level: 3.6,
         type: 'basic',
         requires: ['trig-arcos-sectores-velocidad'],
         description: 'Las seis razones trigonométricas en el triángulo rectángulo, valores exactos y resolución de problemas reales de medición.',
@@ -64,7 +64,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-razones-rectangulo',
         label: 'Las Seis Razones Trigonométricas y Valores Exactos',
-        level: 4,
+        level: 4.6,
         type: 'critical',
         requires: ['trig-d2'],
         description: 'Seno, coseno, tangente y sus recíprocas (csc, sec, cot), cofunciones y valores exactos para ángulos notables (0°, 30°, 45°, 60°, 90°).',
@@ -75,7 +75,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-aplicaciones-rectangulo',
         label: 'Resolución de Triángulos Rectángulos: Elevación, Depresión y Rumbos',
-        level: 4,
+        level: 4.6,
         type: 'applied',
         requires: ['trig-d2'],
         description: 'Resolución completa de triángulos rectángulos y aplicaciones contextualizadas: ángulos de elevación, depresión, rumbos y navegación.',
@@ -90,7 +90,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-d3',
         label: 'Dominio III: El Círculo Unitario y Funciones Circulares',
-        level: 5,
+        level: 5.8,
         type: 'basic',
         requires: ['trig-razones-rectangulo', 'trig-aplicaciones-rectangulo'],
         description: 'Extensión de las razones trigonométricas a cualquier ángulo real mediante la circunferencia unitaria y el plano cartesiano.',
@@ -100,7 +100,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-circulo-unitario',
         label: 'El Círculo Unitario: Seno, Coseno, Cuadrantales y Paridad',
-        level: 6,
+        level: 6.8,
         type: 'critical',
         requires: ['trig-d3'],
         description: 'Coordenadas (x, y) = (cos t, sen t), ángulos cuadrantales, identidad pitagórica fundamental, periodicidad y paridad par/impar.',
@@ -111,7 +111,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-cualquier-angulo',
         label: 'Ángulos en Cualquier Cuadrante, Signos (ASTC) y Ángulo de Referencia',
-        level: 6,
+        level: 6.8,
         type: 'critical',
         requires: ['trig-d3'],
         description: 'Evaluación trigonométrica para cualquier ángulo en ℝ², regla de signos por cuadrante (ASTC) y reducción al primer cuadrante.',
@@ -122,7 +122,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-funciones-secundarias',
         label: 'Funciones Secundarias (tan, cot, sec, csc) y Relaciones Básicas',
-        level: 7,
+        level: 7.8,
         type: 'basic',
         requires: ['trig-circulo-unitario', 'trig-cualquier-angulo'],
         description: 'Definición circular, dominios de validez, identidades recíprocas, de cociente y formas pitagóricas derivadas.',
@@ -137,7 +137,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-d4',
         label: 'Dominio IV: Gráficas y Modelación de Fenómenos Periódicos',
-        level: 8,
+        level: 9.4,
         type: 'basic',
         requires: ['trig-funciones-secundarias'],
         description: 'Representación gráfica de las seis funciones trigonométricas, transformaciones paramétricas y modelación de fenómenos cíclicos.',
@@ -147,7 +147,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-graficas-sen-cos',
         label: 'Gráficas de Seno y Coseno: Amplitud, Periodo y Desfase',
-        level: 9,
+        level: 10.4,
         type: 'critical',
         requires: ['trig-d4'],
         description: 'Análisis y bosquejo de ondas sinusoidales y = A sen(B(x - C)) + D: amplitud, periodo, desfase, reflexiones y línea media.',
@@ -158,7 +158,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-graficas-tan-cot-sec-csc',
         label: 'Gráficas y Transformaciones de tan, cot, sec y csc',
-        level: 9,
+        level: 10.4,
         type: 'applied',
         requires: ['trig-d4'],
         description: 'Asíntotas verticales, periodos, rangos y transformaciones avanzadas de tangente, cotangente, secante y cosecante.',
@@ -169,7 +169,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-modelacion-armonica',
         label: 'Modelación Sinusoidal y Movimiento Armónico Simple',
-        level: 10,
+        level: 11.4,
         type: 'applied',
         requires: ['trig-graficas-sen-cos', 'trig-graficas-tan-cot-sec-csc'],
         description: 'Ajuste de modelos sinusoidales a partir de datos reales: movimiento armónico simple (MAS), mareas, ondas, péndulos y ciclos.',
@@ -184,7 +184,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-d5',
         label: 'Dominio V: Resolución de Triángulos Oblicuos y Triangulación',
-        level: 11,
+        level: 13,
         type: 'basic',
         requires: ['trig-modelacion-armonica'],
         description: 'Generalización de la resolución de triángulos a figuras no rectángulas, cálculo de áreas y problemas de triangulación.',
@@ -194,7 +194,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-ley-senos',
         label: 'Ley de los Senos y el Caso Ambiguo (LLA)',
-        level: 12,
+        level: 14,
         type: 'critical',
         requires: ['trig-d5'],
         description: 'Aplicación de la Ley de los Senos en casos ALA y AAL, y análisis riguroso del caso ambiguo LLA (0, 1 o 2 triángulos).',
@@ -205,7 +205,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-ley-cosenos',
         label: 'Ley de los Cosenos: Casos LAL y LLL',
-        level: 12,
+        level: 14,
         type: 'critical',
         requires: ['trig-d5'],
         description: 'Generalización del Teorema de Pitágoras para hallar lados y ángulos en triángulos oblicuos (casos LAL y LLL).',
@@ -216,7 +216,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-oblicuos-areas-heron',
         label: 'Triángulos Oblicuos Integrados, Áreas, Herón y Triangulación',
-        level: 13,
+        level: 15,
         type: 'applied',
         requires: ['trig-ley-senos', 'trig-ley-cosenos'],
         description: 'Selección estratégica entre Ley del Seno y Coseno, área trigonométrica (½ab sen C), Fórmula de Herón y triangulación en topografía y navegación.',
@@ -231,7 +231,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-d6',
         label: 'Dominio VI: Trigonometría Analítica e Identidades',
-        level: 14,
+        level: 16.6,
         type: 'basic',
         requires: ['trig-oblicuos-areas-heron'],
         description: 'Álgebra trigonométrica rigurosa: verificación formal de identidades, fórmulas de ángulos compuestos, reducción de potencias y forma auxiliar.',
@@ -241,7 +241,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-identidades-verificacion',
         label: 'Identidades Fundamentales y Verificación Formal',
-        level: 15,
+        level: 17.6,
         type: 'critical',
         requires: ['trig-d6'],
         description: 'Estrategias de simplificación y demostración paso a paso: paso a senos/cosenos, factorización, conjugado y sustituciones pitagóricas.',
@@ -252,7 +252,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-suma-diferencia',
         label: 'Fórmulas de Suma y Diferencia de Ángulos',
-        level: 15,
+        level: 17.6,
         type: 'basic',
         requires: ['trig-d6'],
         description: 'Identidades de sen(α ± β), cos(α ± β) y tan(α ± β), valores exactos (15°, 75°, 105°) y demostración de cofunciones.',
@@ -263,7 +263,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-angulo-doble-mitad',
         label: 'Ángulo Doble, Ángulo Mitad y Reducción de Potencias',
-        level: 16,
+        level: 18.6,
         type: 'critical',
         requires: ['trig-identidades-verificacion', 'trig-suma-diferencia'],
         description: 'Identidades para 2θ y θ/2, fórmulas de reducción de potencias (esenciales para cálculo integral) y simplificación avanzada.',
@@ -274,7 +274,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-producto-suma-auxiliar',
         label: 'Producto a Suma, Suma a Producto y Forma Auxiliar',
-        level: 16,
+        level: 18.6,
         type: 'applied',
         requires: ['trig-identidades-verificacion', 'trig-suma-diferencia'],
         description: 'Identidades de Prostaféresis (producto ↔ suma) y síntesis armónica a·sen(x) + b·cos(x) = R·sen(x + φ) para física y ondas.',
@@ -289,7 +289,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-d7',
         label: 'Dominio VII: Funciones Inversas y Ecuaciones Trigonométricas',
-        level: 17,
+        level: 19.8,
         type: 'basic',
         requires: ['trig-angulo-doble-mitad', 'trig-producto-suma-auxiliar'],
         description: 'Inversión de funciones trigonométricas con dominios restringidos y resolución sistemática de ecuaciones e inecuaciones trigonométricas.',
@@ -299,7 +299,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-inversas',
         label: 'Funciones Trigonométricas Inversas y Composiciones Exactas',
-        level: 18,
+        level: 20.8,
         type: 'critical',
         requires: ['trig-d7'],
         description: 'Restricciones de dominio y rango para arcsen, arccos y arctan, evaluación exacta y composiciones cruzadas con triángulo auxiliar.',
@@ -310,7 +310,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-ecuaciones-basicas',
         label: 'Ecuaciones Trigonométricas Lineales, Cuadráticas y Solución General',
-        level: 18,
+        level: 20.8,
         type: 'critical',
         requires: ['trig-d7'],
         description: 'Resolución en [0, 2π) y soluciones generales (+2kπ, +kπ) aplicando factorización, fórmula cuadrática y simetrías del círculo unitario.',
@@ -321,7 +321,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-ecuaciones-avanzadas',
         label: 'Ecuaciones con Identidades, Ángulos Múltiples e Inecuaciones',
-        level: 19,
+        level: 21.8,
         type: 'evaluation',
         requires: ['trig-inversas', 'trig-ecuaciones-basicas'],
         description: 'Ecuaciones con ángulos múltiples (sen(nx) = c), sustitución de identidades, descarte de soluciones extrañas e inecuaciones trigonométricas.',
@@ -336,7 +336,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-d8',
         label: 'Dominio VIII: Vectores 2D, Coordenadas Polares y Paramétricas',
-        level: 20,
+        level: 23.4,
         type: 'basic',
         requires: ['trig-ecuaciones-avanzadas'],
         description: 'Aplicaciones geométricas y físicas avanzadas: descomposición vectorial, plano polar, curvas clásicas y trayectorias paramétricas.',
@@ -346,7 +346,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-vectores-2d',
         label: 'Vectores en el Plano, Descomposición y Producto Punto',
-        level: 21,
+        level: 24.4,
         type: 'applied',
         requires: ['trig-d8'],
         description: 'Magnitud, dirección, componentes rectangulares (|v|cos θ, |v|sen θ), suma de fuerzas, producto escalar, ángulo entre vectores, proyección y trabajo.',
@@ -357,7 +357,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-polares-fundamentos',
         label: 'Sistema de Coordenadas Polares y Conversiones',
-        level: 21,
+        level: 24.4,
         type: 'basic',
         requires: ['trig-d8'],
         description: 'Ubicación de puntos (r, θ), representaciones equivalentes, conversión Polar ↔ Cartesiana y transformación de ecuaciones.',
@@ -368,7 +368,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-polares-graficas',
         label: 'Curvas Polares Clásicas, Simetría y Cónicas Polares',
-        level: 22,
+        level: 25.4,
         type: 'applied',
         requires: ['trig-polares-fundamentos'],
         description: 'Pruebas de simetría, trazado de rosas, cardioides, caracoles (limaçons), lemniscatas, espirales y secciones cónicas en coordenadas polares.',
@@ -379,7 +379,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-parametricas',
         label: 'Ecuaciones Paramétricas y Cinemática en el Plano',
-        level: 22,
+        level: 25.4,
         type: 'applied',
         requires: ['trig-vectores-2d', 'trig-polares-fundamentos'],
         description: 'Parametrización trigonométrica de curvas (circunferencias, elipses, cicloide), eliminación del parámetro y movimiento de proyectiles.',
@@ -394,7 +394,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-d9',
         label: 'Dominio IX: Complejos, Fórmula de Euler y Puente Universitario',
-        level: 23,
+        level: 26.6,
         type: 'basic',
         requires: ['trig-polares-graficas', 'trig-parametricas'],
         description: 'Trigonometría en el plano complejo, potencias y raíces con De Moivre, conexión exponencial de Euler y puente hacia cálculo e ingeniería.',
@@ -404,7 +404,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-complejos-polar',
         label: 'Forma Polar (Trigonométrica) de Números Complejos',
-        level: 24,
+        level: 27.6,
         type: 'basic',
         requires: ['trig-d9'],
         description: 'Plano complejo de Argand, módulo y argumento, forma trigonométrica z = r(cos θ + i·sen θ), producto y cociente en forma polar.',
@@ -415,7 +415,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-demoivre-euler',
         label: 'Teorema de De Moivre, Raíces n-ésimas y Fórmula de Euler',
-        level: 24,
+        level: 27.6,
         type: 'critical',
         requires: ['trig-d9'],
         description: 'Potencias de complejos con De Moivre, raíces n-ésimas como polígonos regulares, fórmula de Euler e^(iθ) = cos θ + i·sen θ e identidades exponenciales.',
@@ -426,7 +426,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-hiperbolicas-puente',
         label: 'Funciones Hiperbólicas y Puente al Cálculo / Fourier',
-        level: 25,
+        level: 28.6,
         type: 'evaluation',
         requires: ['trig-complejos-polar', 'trig-demoivre-euler'],
         description: 'Definición e identidades de senh, cosh y tanh, analogía circunferencia vs. hipérbola unitaria, sustitución trigonométrica conceptual y superposición armónica.',
@@ -441,7 +441,7 @@ export const trigonometryMapNodes: ArithmeticNode[] = [
     {
         id: 'trig-mastery',
         label: 'Pantocrátor de la Trigonometría Universal',
-        level: 26,
+        level: 30.2,
         type: 'evaluation',
         requires: [],
         description: 'Máximo galardón del pensamiento trigonométrico y periódico. Domina desde la medición angular y resolución de triángulos hasta identidades, ecuaciones, vectores, coordenadas polares, complejos y puente universitario.',
