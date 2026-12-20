@@ -44,7 +44,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SkillTreeView } from "@/components/roadmap/SkillTreeView";
-import { MapGradeAreaToolbar, detectMapArea } from "@/components/roadmap/MapGradeAreaToolbar";
+import {
+  MapGradeAreaToolbar,
+  detectMapArea,
+  type MapNavigationTarget,
+} from "@/components/roadmap/MapGradeAreaToolbar";
 import { arithmeticMapNodes, ArithmeticNode } from "@/data/arithmetic-map-data";
 import { grade1MapNodes } from "@/data/grade-1-map-data";
 import { grade2MapNodes } from "@/data/grade-2-map-data";
@@ -60,6 +64,7 @@ import { trigonometryMapNodes } from "@/data/trigonometry-map-data";
 import { calculusMapNodes } from "@/data/calculus-map-data";
 import { integralCalculusMapNodes } from "@/data/integral-calculus-map-data";
 import { differentialEquationsMapNodes } from "@/data/differential-equations-map-data";
+import { linearAlgebraMapNodes } from "@/data/linear-algebra-map-data";
 import { statisticsMapNodes } from "@/data/statistics-map-data";
 import { geometryMapNodes } from "@/data/geometry-map-data";
 import { grade1GeometryNodes } from "@/data/grade-1-geometry-map-data";
@@ -141,6 +146,7 @@ const getMapData = (catId: any, catName?: string, selectedGrade?: string | null)
   if (id === 4) return { nodes: calculusMapNodes, title: "Mapa de Cálculo Diferencial" };
   if (id === 5) return { nodes: integralCalculusMapNodes, title: "Mapa de Cálculo Integral" };
   if (id === 6) return { nodes: differentialEquationsMapNodes, title: "Super Mapa de Ecuaciones Diferenciales" };
+  if (id === 17) return { nodes: linearAlgebraMapNodes, title: "Super Mapa de Álgebra Lineal" };
   return null;
 };
 
@@ -173,6 +179,7 @@ const getMapDescription = (catId: any, catName?: string, selectedGrade?: string 
   if (id === 2) return "Visualización del árbol de habilidades y cobertura de contenido de Álgebra.";
   if (id === 3) return "Super Mapa Universal de Trigonometría: 9 dominios y 28 temas desde grado 10° hasta nivel universitario.";
   if (id === 6) return "Super Mapa Universitario de Ecuaciones Diferenciales Ordinarias: 9 dominios y 35 temas desde fundamentos y primer orden hasta Laplace, Frobenius, sistemas matriciales, estabilidad no lineal y métodos numéricos.";
+  if (id === 17) return "Super Mapa Universitario de Álgebra Lineal: 10 dominios y 41 temas desde vectores en ℝⁿ, sistemas, matrices, LU y determinantes hasta espacios vectoriales, transformaciones, ortogonalidad, mínimos cuadrados, teorema espectral, SVD y Forma de Jordan.";
   return "Visualización del árbol de habilidades y cobertura de contenido.";
 };
 
@@ -621,11 +628,14 @@ export default function QuizzesAdmin() {
     return params.get("grade");
   });
 
-  const handleAdminSelectGrade = (grade: string | null) => {
-    setAdminSelectedGrade(grade);
+  const handleAdminNavigateTarget = (target: MapNavigationTarget) => {
+    setActiveMapCategory(target.categoryId);
+    setAdminSelectedGrade(target.grade);
+    setSelectedNode(null);
     const params = new URLSearchParams(window.location.search);
-    if (grade) {
-      params.set('grade', grade);
+    params.set('mapCat', String(target.categoryId));
+    if (target.grade) {
+      params.set('grade', target.grade);
     } else {
       params.delete('grade');
     }
@@ -1832,7 +1842,10 @@ export default function QuizzesAdmin() {
           {(() => {
             const activeCategoryObj = categories?.find(c => c.id === activeMapCategory);
             const activeArea = detectMapArea(activeMapCategory, activeCategoryObj?.name);
-            const effectiveAdminGrade = activeArea ? adminSelectedGrade : null;
+            const effectiveAdminGrade =
+              activeArea && activeArea !== "trigonometry" && activeArea !== "calculus"
+                ? adminSelectedGrade
+                : null;
             const mapData = activeMapCategory
               ? getMapData(activeMapCategory, activeCategoryObj?.name, effectiveAdminGrade)
               : null;
@@ -1860,8 +1873,7 @@ export default function QuizzesAdmin() {
                         <MapGradeAreaToolbar
                           area={activeArea}
                           selectedGrade={effectiveAdminGrade}
-                          onSelectGrade={handleAdminSelectGrade}
-                          onSelectArea={(cat) => setActiveMapCategory(Number(cat))}
+                          onNavigateTarget={handleAdminNavigateTarget}
                           menuZIndexClass="z-[100]"
                         />
                       )}

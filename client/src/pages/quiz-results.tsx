@@ -24,6 +24,7 @@ import { trigonometryMapNodes } from "@/data/trigonometry-map-data";
 import { calculusMapNodes } from "@/data/calculus-map-data";
 import { integralCalculusMapNodes } from "@/data/integral-calculus-map-data";
 import { differentialEquationsMapNodes } from "@/data/differential-equations-map-data";
+import { linearAlgebraMapNodes } from "@/data/linear-algebra-map-data";
 import { statisticsMapNodes } from "@/data/statistics-map-data";
 import { calculateMasteryStats, getGradeNodes, getQuizzesForNode, getArithmeticQuizIds, getAlgebraQuizIds, CATEGORY_GRADES, MAP_DATA } from '@/lib/mastery-utils';
 import { apiRequest } from '@/lib/queryClient';
@@ -339,6 +340,7 @@ function QuizResults() {
       else if (returnCategoryId === 4) nodes = calculusMapNodes;
       else if (returnCategoryId === 5) nodes = integralCalculusMapNodes;
       else if (returnCategoryId === 6) nodes = differentialEquationsMapNodes;
+      else if (returnCategoryId === 17) nodes = linearAlgebraMapNodes;
       else if (returnCategoryId === 19 || returnCategoryId === 9) nodes = statisticsMapNodes;
       else nodes = MAP_DATA[returnCategoryId] || arithmeticMapNodes;
     }
@@ -434,6 +436,7 @@ function QuizResults() {
               else if (returnCategoryId === 4) mapNodes = calculusMapNodes;
               else if (returnCategoryId === 5) mapNodes = integralCalculusMapNodes;
               else if (returnCategoryId === 6) mapNodes = differentialEquationsMapNodes;
+              else if (returnCategoryId === 17) mapNodes = linearAlgebraMapNodes;
               else if (returnCategoryId === 19 || returnCategoryId === 9) mapNodes = statisticsMapNodes;
               else mapNodes = MAP_DATA[returnCategoryId] || arithmeticMapNodes;
             }

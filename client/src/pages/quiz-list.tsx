@@ -20,7 +20,12 @@ import { AIMarkdown } from "@/components/ui/ai-markdown";
 import { PremiumUpgradeModal } from "@/components/dialogs/PremiumUpgradeModal";
 import { RoadmapView } from '@/components/roadmap/RoadmapView';
 import { SkillTreeView } from '@/components/roadmap/SkillTreeView';
-import { MapGradeAreaToolbar, detectMapArea } from '@/components/roadmap/MapGradeAreaToolbar';
+import {
+  MapGradeAreaToolbar,
+  GradeRoutePreviewDialog,
+  detectMapArea,
+  type MapNavigationTarget,
+} from '@/components/roadmap/MapGradeAreaToolbar';
 import { arithmeticMapNodes, ArithmeticNode } from '@/data/arithmetic-map-data';
 import { grade1MapNodes } from '@/data/grade-1-map-data';
 import { grade2MapNodes } from '@/data/grade-2-map-data';
@@ -36,6 +41,7 @@ import { trigonometryMapNodes } from '@/data/trigonometry-map-data';
 import { calculusMapNodes } from '@/data/calculus-map-data';
 import { integralCalculusMapNodes } from '@/data/integral-calculus-map-data';
 import { differentialEquationsMapNodes } from '@/data/differential-equations-map-data';
+import { linearAlgebraMapNodes } from '@/data/linear-algebra-map-data';
 import { statisticsMapNodes } from '@/data/statistics-map-data';
 import { geometryMapNodes } from '@/data/geometry-map-data';
 import { grade1GeometryNodes } from '@/data/grade-1-geometry-map-data';
@@ -281,8 +287,9 @@ function QuizList() {
   };
 
   // Determine which map nodes to use
-  const isGeometry = categoryId === '22' || category?.name?.toLowerCase().includes('geometría') || category?.name?.toLowerCase().includes('geometria');
-  const isStatistics = categoryId === '19' || category?.name?.toLowerCase().includes('estadística') || category?.name?.toLowerCase().includes('estadistica');
+  const isGeometry = categoryId === '22';
+  const isStatistics = categoryId === '19';
+  const isArithOrAlgebra = categoryId === '1' || categoryId === '2';
 
   const currentMapNodes = isGeometry ? (selectedGrade === '1' ? grade1GeometryNodes : selectedGrade === '2' ? grade2GeometryNodes : selectedGrade === '3' ? grade3GeometryNodes : selectedGrade === '4' ? grade4GeometryNodes : selectedGrade === '5' ? grade5GeometryNodes : selectedGrade === '6' ? grade6GeometryNodes : selectedGrade === '7' ? grade7GeometryNodes : selectedGrade === '8' ? grade8GeometryNodes : selectedGrade === '9' ? grade9GeometryNodes : geometryMapNodes) :
     isStatistics ? (
@@ -299,21 +306,22 @@ function QuizList() {
       selectedGrade === '11' ? grade11StatisticsNodes :
       statisticsMapNodes
     ) :
-    selectedGrade === '1' ? grade1MapNodes :
-    selectedGrade === '2' ? grade2MapNodes :
-    selectedGrade === '3' ? grade3MapNodes :
-    selectedGrade === '4' ? grade4MapNodes :
-    selectedGrade === '5' ? grade5MapNodes :
-    selectedGrade === '6' ? grade6MapNodes :
-    selectedGrade === '7' ? grade7MapNodes :
-    selectedGrade === '8' ? grade8MapNodes :
-    selectedGrade === '9' ? grade9MapNodes :
+    isArithOrAlgebra && selectedGrade === '1' ? grade1MapNodes :
+    isArithOrAlgebra && selectedGrade === '2' ? grade2MapNodes :
+    isArithOrAlgebra && selectedGrade === '3' ? grade3MapNodes :
+    isArithOrAlgebra && selectedGrade === '4' ? grade4MapNodes :
+    isArithOrAlgebra && selectedGrade === '5' ? grade5MapNodes :
+    isArithOrAlgebra && selectedGrade === '6' ? grade6MapNodes :
+    isArithOrAlgebra && selectedGrade === '7' ? grade7MapNodes :
+    isArithOrAlgebra && selectedGrade === '8' ? grade8MapNodes :
+    isArithOrAlgebra && selectedGrade === '9' ? grade9MapNodes :
     categoryId === '2' ? algebraMapNodes :
       categoryId === '3' ? trigonometryMapNodes :
         categoryId === '4' ? calculusMapNodes :
           categoryId === '5' ? integralCalculusMapNodes :
             categoryId === '6' ? differentialEquationsMapNodes :
-              arithmeticMapNodes;
+              categoryId === '17' ? linearAlgebraMapNodes :
+                arithmeticMapNodes;
   const initialViewMode = searchParams.get('view') as 'roadmap' | 'grid' | null;
   const { toast } = useToast();
   const { session } = useSession();
@@ -365,10 +373,51 @@ function QuizList() {
   const [selectedTheoryQuiz, setSelectedTheoryQuiz] = useState<Quiz | null>(null);
   const [isTheoryOpen, setIsTheoryOpen] = useState(false);
   const [showPremiumModal, setShowPremiumModal] = useState(false);
+  const [lockedRoutePreview, setLockedRoutePreview] = useState<MapNavigationTarget | null>(null);
   const [premiumModalData, setPremiumModalData] = useState({
     title: "Desbloquea Fórmulas y Conceptos Clave",
     description: "Accede a las fórmulas, resúmenes teóricos y propiedades del tema para estudiar y prepararte antes de cada cuestionario con AlanMath Premium."
   });
+
+  // Fetch enrolled categories for non-premium users to govern cross-subject map navigation
+  const { data: enrolledCategories = [] } = useQuery<Category[]>({
+    queryKey: ["user-categories"],
+    queryFn: async () => {
+      const res = await fetch("/api/user/categories", { credentials: "include" });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data) ? data : [];
+    },
+    enabled: !!session && !session.isPremium && !isAdmin,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const enrolledCategoryIds = useMemo(
+    () => new Set(enrolledCategories.map((c) => Number(c.id))),
+    [enrolledCategories]
+  );
+
+  const canAccessCategory = (targetCatId: number) => {
+    if (isAdmin || session?.isPremium) return true;
+    if (Number(targetCatId) === Number(categoryId)) return true;
+    return enrolledCategoryIds.has(Number(targetCatId));
+  };
+
+  const handleNavigateMapTarget = (target: MapNavigationTarget) => {
+    if (!canAccessCategory(target.categoryId)) {
+      setLockedRoutePreview(target);
+      return;
+    }
+    if (Number(target.categoryId) === Number(categoryId)) {
+      handleSelectGrade(target.grade);
+      return;
+    }
+    setSelectedGrade(target.grade);
+    const nextUrl = target.grade
+      ? `/category/${target.categoryId}?grade=${target.grade}`
+      : `/category/${target.categoryId}`;
+    setLocation(nextUrl);
+  };
 
   const { data: fullTheoryQuiz, isLoading: loadingTheoryQuiz } = useQuery<Quiz>({
     queryKey: [`/api/quizzes/${selectedTheoryQuiz?.id}`],
@@ -650,6 +699,7 @@ function QuizList() {
     if (isStatistics) return "Super Mapa de Estadística";
     if (categoryId === '3') return "Super Mapa de Trigonometría";
     if (categoryId === '6') return "Super Mapa de Ecuaciones Diferenciales";
+    if (categoryId === '17') return "Super Mapa de Álgebra Lineal";
     return `Mapa de Habilidades: ${category?.name}`;
   }, [selectedGrade, category, theme, isGeometry, isStatistics]);
 
@@ -670,6 +720,7 @@ function QuizList() {
     if (categoryId === '4') return "Domina el cálculo diferencial: límites, derivadas y sus aplicaciones.";
     if (categoryId === '5') return "Explora la integración: desde el área bajo la curva hasta las integrales impropias.";
     if (categoryId === '6') return "Domina las Ecuaciones Diferenciales Ordinarias a nivel universitario: fundamentos, primer y segundo orden, osciladores, Laplace, series de Frobenius, sistemas matriciales, estabilidad no lineal y métodos numéricos.";
+    if (categoryId === '17') return "Domina el Álgebra Lineal universitaria de principio a fin: vectores en ℝⁿ, sistemas lineales, matrices, LU, determinantes, espacios vectoriales, transformaciones, ortogonalidad, mínimos cuadrados, teorema espectral, SVD y Forma Canónica de Jordan.";
     if (categoryId === '19' || isStatistics) return "El universo de los datos, frecuencias, medidas estadísticas, muestreo y probabilidad.";
     if (categoryId === '22' || isGeometry) return "El universo de las formas, el espacio, las dimensiones, construcciones y teoremas geométricos.";
     return "";
@@ -1038,7 +1089,7 @@ function QuizList() {
               <ArrowLeft className="h-6 w-6" />
             </Button>
             <h1 className="text-2xl sm:text-3xl font-bold text-white flex items-center gap-3">
-              {selectedGrade === '1' ? '1° de Primaria' : selectedGrade === '2' ? '2° de Primaria' : selectedGrade === '3' ? '3° de Primaria' : selectedGrade === '4' ? '4° de Primaria' : selectedGrade === '5' ? '5° de Primaria' : selectedGrade === '6' ? '6° Grado' : selectedGrade === '7' ? '7° Grado' : selectedGrade === '8' ? '8° Grado' : selectedGrade === '9' ? '9° Grado' : (loadingCategory ? 'Cargando...' : category?.name)}
+              {selectedGrade === '1' ? '1° de Primaria' : selectedGrade === '2' ? '2° de Primaria' : selectedGrade === '3' ? '3° de Primaria' : selectedGrade === '4' ? '4° de Primaria' : selectedGrade === '5' ? '5° de Primaria' : selectedGrade === '6' ? '6° Grado' : selectedGrade === '7' ? '7° Grado' : selectedGrade === '8' ? '8° Grado' : selectedGrade === '9' ? '9° Grado' : selectedGrade === '10' ? '10° Grado' : selectedGrade === '11' ? '11° Grado' : (loadingCategory ? 'Cargando...' : category?.name)}
               {isAdmin && (
                 <span className="text-[10px] bg-red-600 text-white px-2 py-0.5 rounded-full animate-pulse border border-red-400">
                   DEBUG V4 ACTIVO
@@ -1056,8 +1107,8 @@ function QuizList() {
                 <MapGradeAreaToolbar
                   area={activeArea}
                   selectedGrade={selectedGrade}
-                  onSelectGrade={handleSelectGrade}
-                  onSelectArea={(cat) => setLocation(`/category/${cat}?grade=${selectedGrade}`)}
+                  onNavigateTarget={handleNavigateMapTarget}
+                  canAccessCategory={canAccessCategory}
                   menuZIndexClass="z-50"
                   isGirlSecondGrade={isFeminineTheme(theme)}
                 />
@@ -1134,7 +1185,7 @@ function QuizList() {
           )}
 
           {viewMode === 'roadmap' ? (
-            ['1', '2', '3', '4', '5', '6', '19', '22'].includes(categoryId) ? (
+            ['1', '2', '3', '4', '5', '6', '17', '19', '22'].includes(categoryId) ? (
               <SkillTreeView
                 key={selectedGrade ? `grade-${selectedGrade}` : `category-${categoryId}`}
                 nodes={currentMapNodes}
@@ -1720,6 +1771,22 @@ function QuizList() {
           initialCredits={(session.hintCredits || 0) - getCreditConfig(categoryId, selectedGrade).mapCompletion} // Subtracting mapCompletion since DB already added it, so count-up looks correct!
         />
       )}
+
+      {/* Modal Puente Orientativo para Grados / Materias Premium */}
+      <GradeRoutePreviewDialog
+        target={lockedRoutePreview}
+        onClose={() => setLockedRoutePreview(null)}
+        onUpgradePremium={() => {
+          const preview = lockedRoutePreview;
+          setPremiumModalData({
+            title: preview ? `Desbloquea ${preview.title}` : "Desbloquea Todos los Grados y Materias",
+            description:
+              preview?.summary ||
+              "Con AlanMath Premium accedes sin límites a todos los grados de 1° a 11°, todas las áreas y todas las materias universitarias.",
+          });
+          setShowPremiumModal(true);
+        }}
+      />
 
       {/* Modal de Invitación a Premium */}
       <PremiumUpgradeModal
