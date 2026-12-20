@@ -14,6 +14,7 @@ import { calculusMapNodes } from '@/data/calculus-map-data';
 import { integralCalculusMapNodes } from '@/data/integral-calculus-map-data';
 import { differentialEquationsMapNodes } from '@/data/differential-equations-map-data';
 import { linearAlgebraMapNodes } from '@/data/linear-algebra-map-data';
+import { physicsMechanicsMapNodes } from '@/data/physics-mechanics-map-data';
 import { statisticsMapNodes } from '@/data/statistics-map-data';
 import type { ArithmeticNode } from '@/data/arithmetic-map-data';
 
@@ -73,6 +74,7 @@ const allLookups = [
     buildLookup(calculusMapNodes, 'Cálculo Diferencial'),
     buildLookup(integralCalculusMapNodes, 'Cálculo Integral'),
     buildLookup(differentialEquationsMapNodes, 'Ec. Diferenciales'),
+    buildLookup(physicsMechanicsMapNodes, 'Física Mecánica'),
     buildLookup(linearAlgebraMapNodes, 'Álgebra Lineal'),
     buildLookup(statisticsMapNodes, 'Estadística'),
 ];

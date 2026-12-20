@@ -65,6 +65,7 @@ import { calculusMapNodes } from "@/data/calculus-map-data";
 import { integralCalculusMapNodes } from "@/data/integral-calculus-map-data";
 import { differentialEquationsMapNodes } from "@/data/differential-equations-map-data";
 import { linearAlgebraMapNodes } from "@/data/linear-algebra-map-data";
+import { physicsMechanicsMapNodes } from "@/data/physics-mechanics-map-data";
 import { statisticsMapNodes } from "@/data/statistics-map-data";
 import { geometryMapNodes } from "@/data/geometry-map-data";
 import { grade1GeometryNodes } from "@/data/grade-1-geometry-map-data";
@@ -146,6 +147,7 @@ const getMapData = (catId: any, catName?: string, selectedGrade?: string | null)
   if (id === 4) return { nodes: calculusMapNodes, title: "Mapa de Cálculo Diferencial" };
   if (id === 5) return { nodes: integralCalculusMapNodes, title: "Mapa de Cálculo Integral" };
   if (id === 6) return { nodes: differentialEquationsMapNodes, title: "Super Mapa de Ecuaciones Diferenciales" };
+  if (id === 10) return { nodes: physicsMechanicsMapNodes, title: "Super Mapa de Física Mecánica" };
   if (id === 17) return { nodes: linearAlgebraMapNodes, title: "Super Mapa de Álgebra Lineal" };
   return null;
 };
@@ -179,6 +181,7 @@ const getMapDescription = (catId: any, catName?: string, selectedGrade?: string 
   if (id === 2) return "Visualización del árbol de habilidades y cobertura de contenido de Álgebra.";
   if (id === 3) return "Super Mapa Universal de Trigonometría: 9 dominios y 28 temas desde grado 10° hasta nivel universitario.";
   if (id === 6) return "Super Mapa Universitario de Ecuaciones Diferenciales Ordinarias: 9 dominios y 35 temas desde fundamentos y primer orden hasta Laplace, Frobenius, sistemas matriciales, estabilidad no lineal y métodos numéricos.";
+  if (id === 10) return "Super Mapa Universitario de Física Mecánica: 11 dominios y 43 temas desde mediciones, vectores y cinemática con cálculo hasta dinámica con poleas, energía, colisiones, cuerpo rígido, momento angular, estática, máquinas simples, gravitación y oscilaciones.";
   if (id === 17) return "Super Mapa Universitario de Álgebra Lineal: 10 dominios y 41 temas desde vectores en ℝⁿ, sistemas, matrices, LU y determinantes hasta espacios vectoriales, transformaciones, ortogonalidad, mínimos cuadrados, teorema espectral, SVD y Forma de Jordan.";
   return "Visualización del árbol de habilidades y cobertura de contenido.";
 };
