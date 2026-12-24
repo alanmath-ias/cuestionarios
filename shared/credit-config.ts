@@ -11,11 +11,13 @@ export const CATEGORY_CREDIT_CONFIG: Record<number, CategoryCreditConfig> = {
   4:  { baseRate: 9,  scoreBonus: 5, mapCompletion: 2000 }, // Cálculo Diferencial
   5:  { baseRate: 10, scoreBonus: 6, mapCompletion: 2000 }, // Cálculo Integral
   6:  { baseRate: 12, scoreBonus: 7, mapCompletion: 2500 }, // Ec. Diferenciales
-  10: { baseRate: 10, scoreBonus: 6, mapCompletion: 2500 }, // Física Mecánica
+  10: { baseRate: 11, scoreBonus: 6, mapCompletion: 2500 }, // Física Mecánica
   16: { baseRate: 8,  scoreBonus: 5, mapCompletion: 1500 }, // Geometría Analítica
-  17: { baseRate: 9,  scoreBonus: 5, mapCompletion: 2000 }, // Álgebra Lineal
+  17: { baseRate: 11, scoreBonus: 6, mapCompletion: 2500 }, // Álgebra Lineal
   18: { baseRate: 12, scoreBonus: 7, mapCompletion: 2500 }, // Series de Fourier y EDPs
   19: { baseRate: 8,  scoreBonus: 5, mapCompletion: 1500 }, // Estadística
+  22: { baseRate: 8,  scoreBonus: 5, mapCompletion: 1500 }, // Geometría General
+  23: { baseRate: 12, scoreBonus: 7, mapCompletion: 2500 }, // Cálculo Multivariado
 };
 
 export const GRADE_CREDIT_CONFIG: Record<string, CategoryCreditConfig> = {

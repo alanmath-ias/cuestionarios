@@ -49,7 +49,7 @@ export const MapCompletionCelebration: React.FC<MapCompletionCelebrationProps> =
     silverCupTrophyImage = "/aritmetica_imagenes/copa_de_plata_trofeo_calculo_diferencial.png";
   } else if (categoryId === 5) {
     subjectName = "Cálculo Integral";
-    nextSubjectName = "Ecuaciones Diferenciales";
+    nextSubjectName = "Cálculo Multivariado";
   } else if (categoryId === 6) {
     subjectName = "Ecuaciones Diferenciales";
     nextSubjectName = "Física Mecánica";
@@ -68,6 +68,12 @@ export const MapCompletionCelebration: React.FC<MapCompletionCelebrationProps> =
   } else if (categoryId === 19) {
     subjectName = "Estadística";
     nextSubjectName = "el siguiente nivel";
+  } else if (categoryId === 22) {
+    subjectName = "Geometría General";
+    nextSubjectName = "Trigonometría";
+  } else if (categoryId === 23) {
+    subjectName = "Cálculo Multivariado";
+    nextSubjectName = "Ecuaciones Diferenciales";
   }
 
   const gradeNum = gradeLevel ? String(gradeLevel).replace('grade-', '').trim() : null;
@@ -98,6 +104,12 @@ export const MapCompletionCelebration: React.FC<MapCompletionCelebrationProps> =
       nextSubjectName = "9° de Secundaria";
     } else if (gradeNum === '9') {
       subjectName = "9° de Secundaria";
+      nextSubjectName = "el siguiente nivel";
+    } else if (gradeNum === '10') {
+      subjectName = "10° de Educación Media";
+      nextSubjectName = "11° de Educación Media";
+    } else if (gradeNum === '11') {
+      subjectName = "11° de Educación Media";
       nextSubjectName = "el siguiente nivel";
     }
   }
@@ -246,7 +258,7 @@ export const MapCompletionCelebration: React.FC<MapCompletionCelebrationProps> =
     },
     {
       title: "Tu Copa de Oro 🏆",
-      text: `Te presento tu Copa de Oro oficial como reconocimiento a tu gran esfuerzo y dominio absoluto de los números en ${subjectName}.`,
+      text: `Te presento tu Copa de Oro oficial como reconocimiento a tu gran esfuerzo y dominio absoluto de ${subjectName}.`,
       buttonText: "Continuar"
     },
     {

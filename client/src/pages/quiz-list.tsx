@@ -43,6 +43,7 @@ import { integralCalculusMapNodes } from '@/data/integral-calculus-map-data';
 import { differentialEquationsMapNodes } from '@/data/differential-equations-map-data';
 import { linearAlgebraMapNodes } from '@/data/linear-algebra-map-data';
 import { physicsMechanicsMapNodes } from '@/data/physics-mechanics-map-data';
+import { multivariableCalculusMapNodes } from '@/data/multivariable-calculus-map-data';
 import { statisticsMapNodes } from '@/data/statistics-map-data';
 import { geometryMapNodes } from '@/data/geometry-map-data';
 import { grade1GeometryNodes } from '@/data/grade-1-geometry-map-data';
@@ -323,7 +324,8 @@ function QuizList() {
             categoryId === '6' ? differentialEquationsMapNodes :
               categoryId === '10' ? physicsMechanicsMapNodes :
                 categoryId === '17' ? linearAlgebraMapNodes :
-                  arithmeticMapNodes;
+                  categoryId === '23' ? multivariableCalculusMapNodes :
+                    arithmeticMapNodes;
   const initialViewMode = searchParams.get('view') as 'roadmap' | 'grid' | null;
   const { toast } = useToast();
   const { session } = useSession();
@@ -703,6 +705,7 @@ function QuizList() {
     if (categoryId === '6') return "Super Mapa de Ecuaciones Diferenciales";
     if (categoryId === '10') return "Super Mapa de Física Mecánica";
     if (categoryId === '17') return "Super Mapa de Álgebra Lineal";
+    if (categoryId === '23') return "Super Mapa de Cálculo Multivariado";
     return `Mapa de Habilidades: ${category?.name}`;
   }, [selectedGrade, category, theme, isGeometry, isStatistics]);
 
@@ -725,6 +728,7 @@ function QuizList() {
     if (categoryId === '6') return "Domina las Ecuaciones Diferenciales Ordinarias a nivel universitario: fundamentos, primer y segundo orden, osciladores, Laplace, series de Frobenius, sistemas matriciales, estabilidad no lineal y métodos numéricos.";
     if (categoryId === '10') return "Domina la Física Mecánica universitaria de principio a fin: mediciones, vectores, cinemática 1D/2D con cálculo, leyes de Newton, DCL, poleas, marcos no inerciales, energía, colisiones, cuerpo rígido, momento angular, estática, máquinas simples, gravitación y oscilaciones.";
     if (categoryId === '17') return "Domina el Álgebra Lineal universitaria de principio a fin: vectores en ℝⁿ, sistemas lineales, matrices, LU, determinantes, espacios vectoriales, transformaciones, ortogonalidad, mínimos cuadrados, teorema espectral, SVD y Forma Canónica de Jordan.";
+    if (categoryId === '23') return "Domina el Cálculo Multivariado universitario de principio a fin: geometría en ℝ³, cuádricas, funciones vectoriales, derivadas parciales, gradiente, Lagrange, integrales dobles y triples, Jacobiano, campos vectoriales, Green, Stokes y Divergencia de Gauss.";
     if (categoryId === '19' || isStatistics) return "El universo de los datos, frecuencias, medidas estadísticas, muestreo y probabilidad.";
     if (categoryId === '22' || isGeometry) return "El universo de las formas, el espacio, las dimensiones, construcciones y teoremas geométricos.";
     return "";
@@ -1189,7 +1193,7 @@ function QuizList() {
           )}
 
           {viewMode === 'roadmap' ? (
-            ['1', '2', '3', '4', '5', '6', '10', '17', '19', '22'].includes(categoryId) ? (
+            ['1', '2', '3', '4', '5', '6', '10', '17', '19', '22', '23'].includes(categoryId) ? (
               <SkillTreeView
                 key={selectedGrade ? `grade-${selectedGrade}` : `category-${categoryId}`}
                 nodes={currentMapNodes}

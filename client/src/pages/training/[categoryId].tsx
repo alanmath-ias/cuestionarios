@@ -13,7 +13,12 @@ const CATEGORY_NAMES: Record<string, string> = {
   "5": "Cálculo Integral",
   "6": "Ecuaciones Diferenciales",
   "10": "Física Mecánica",
-  "19": "Estadística"
+  "16": "Geometría Analítica",
+  "17": "Álgebra Lineal",
+  "18": "Series de Fourier y EDPs",
+  "19": "Estadística",
+  "22": "Geometría General",
+  "23": "Cálculo Multivariado"
 };
 
 const TrainingPage = ({ categoryId }: { categoryId: string }) => {

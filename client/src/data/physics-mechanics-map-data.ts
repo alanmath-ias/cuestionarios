@@ -626,5 +626,19 @@ export const physicsMechanicsMapNodes: ArithmeticNode[] = [
         xOffset: 0,
         subcategoryId: 1098,
         behavior: 'quiz_list'
+    },
+
+    // ==========================================
+    // MAESTRÍA INTEGRAL EN FÍSICA MECÁNICA (DESVINCULADA)
+    // ==========================================
+    {
+        id: 'fm-mastery',
+        label: 'Maestría Integral en Física Mecánica',
+        level: 40.6,
+        type: 'evaluation',
+        requires: [],
+        description: 'Máximo galardón en Física Mecánica: integra vectores, cinemática 1D–3D, leyes de Newton, energía, momento lineal, rotación, momento angular, estática, elasticidad, gravitación y oscilaciones.',
+        xOffset: 0,
+        behavior: 'quiz_list'
     }
 ];
