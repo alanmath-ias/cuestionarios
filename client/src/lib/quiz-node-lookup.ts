@@ -16,6 +16,8 @@ import { differentialEquationsMapNodes } from '@/data/differential-equations-map
 import { linearAlgebraMapNodes } from '@/data/linear-algebra-map-data';
 import { physicsMechanicsMapNodes } from '@/data/physics-mechanics-map-data';
 import { multivariableCalculusMapNodes } from '@/data/multivariable-calculus-map-data';
+import { circuits1MapNodes } from '@/data/circuits-1-map-data';
+import { circuits2MapNodes } from '@/data/circuits-2-map-data';
 import { statisticsMapNodes } from '@/data/statistics-map-data';
 import type { ArithmeticNode } from '@/data/arithmetic-map-data';
 
@@ -77,6 +79,8 @@ const allLookups = [
     buildLookup(differentialEquationsMapNodes, 'Ec. Diferenciales'),
     buildLookup(physicsMechanicsMapNodes, 'Física Mecánica'),
     buildLookup(multivariableCalculusMapNodes, 'Cálculo Multivariado'),
+    buildLookup(circuits1MapNodes, 'Circuitos Eléctricos I'),
+    buildLookup(circuits2MapNodes, 'Circuitos Eléctricos II'),
     buildLookup(linearAlgebraMapNodes, 'Álgebra Lineal'),
     buildLookup(statisticsMapNodes, 'Estadística'),
 ];
@@ -109,6 +113,8 @@ export function getSubjectColor(subject?: string | null): string {
     if (s.includes('integral')) return 'text-teal-400';
     if (s.includes('estadística') || s.includes('estadistica')) return 'text-cyan-400';
     if (s.includes('física') || s.includes('fisica')) return 'text-orange-400';
+    if (s.includes('circuitos eléctricos ii') || s.includes('circuitos electricos ii')) return 'text-violet-400';
+    if (s.includes('circuitos')) return 'text-amber-400';
     if (s.includes('cálculo') || s.includes('calculo')) return 'text-emerald-400';
     return 'text-blue-400';
 }

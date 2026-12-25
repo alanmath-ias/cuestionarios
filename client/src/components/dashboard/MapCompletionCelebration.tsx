@@ -74,6 +74,12 @@ export const MapCompletionCelebration: React.FC<MapCompletionCelebrationProps> =
   } else if (categoryId === 23) {
     subjectName = "Cálculo Multivariado";
     nextSubjectName = "Ecuaciones Diferenciales";
+  } else if (categoryId === 24) {
+    subjectName = "Circuitos Eléctricos I";
+    nextSubjectName = "Circuitos Eléctricos II";
+  } else if (categoryId === 25) {
+    subjectName = "Circuitos Eléctricos II";
+    nextSubjectName = "Series de Fourier y EDPs";
   }
 
   const gradeNum = gradeLevel ? String(gradeLevel).replace('grade-', '').trim() : null;

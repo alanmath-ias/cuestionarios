@@ -7,6 +7,8 @@ import { differentialEquationsMapNodes } from '../data/differential-equations-ma
 import { linearAlgebraMapNodes } from '../data/linear-algebra-map-data';
 import { physicsMechanicsMapNodes } from '../data/physics-mechanics-map-data';
 import { multivariableCalculusMapNodes } from '../data/multivariable-calculus-map-data';
+import { circuits1MapNodes } from '../data/circuits-1-map-data';
+import { circuits2MapNodes } from '../data/circuits-2-map-data';
 import { statisticsMapNodes } from '../data/statistics-map-data';
 import { geometryMapNodes } from '../data/geometry-map-data';
 import { grade1MapNodes } from '../data/grade-1-map-data';
@@ -50,6 +52,8 @@ export const MAP_DATA: Record<number, any[]> = {
     6: differentialEquationsMapNodes,
     10: physicsMechanicsMapNodes,
     23: multivariableCalculusMapNodes,
+    24: circuits1MapNodes,
+    25: circuits2MapNodes,
     17: linearAlgebraMapNodes,
     9: statisticsMapNodes,
     19: statisticsMapNodes,

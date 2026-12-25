@@ -18,7 +18,9 @@ const CATEGORY_NAMES: Record<string, string> = {
   "18": "Series de Fourier y EDPs",
   "19": "Estadística",
   "22": "Geometría General",
-  "23": "Cálculo Multivariado"
+  "23": "Cálculo Multivariado",
+  "24": "Circuitos Eléctricos I",
+  "25": "Circuitos Eléctricos II"
 };
 
 const TrainingPage = ({ categoryId }: { categoryId: string }) => {

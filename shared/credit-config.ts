@@ -18,6 +18,8 @@ export const CATEGORY_CREDIT_CONFIG: Record<number, CategoryCreditConfig> = {
   19: { baseRate: 8,  scoreBonus: 5, mapCompletion: 1500 }, // Estadística
   22: { baseRate: 8,  scoreBonus: 5, mapCompletion: 1500 }, // Geometría General
   23: { baseRate: 12, scoreBonus: 7, mapCompletion: 2500 }, // Cálculo Multivariado
+  24: { baseRate: 11, scoreBonus: 6, mapCompletion: 2500 }, // Circuitos Eléctricos I
+  25: { baseRate: 12, scoreBonus: 7, mapCompletion: 2500 }, // Circuitos Eléctricos II
 };
 
 export const GRADE_CREDIT_CONFIG: Record<string, CategoryCreditConfig> = {
