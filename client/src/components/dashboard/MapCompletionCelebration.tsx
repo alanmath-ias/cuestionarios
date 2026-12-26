@@ -61,9 +61,9 @@ export const MapCompletionCelebration: React.FC<MapCompletionCelebrationProps> =
     nextSubjectName = "Cálculo Diferencial";
   } else if (categoryId === 17) {
     subjectName = "Álgebra Lineal";
-    nextSubjectName = "Series de Fourier y EDPs";
+    nextSubjectName = "Análisis de Fourier";
   } else if (categoryId === 18) {
-    subjectName = "Series de Fourier y EDPs";
+    subjectName = "Análisis de Fourier";
     nextSubjectName = "el siguiente nivel";
   } else if (categoryId === 19) {
     subjectName = "Estadística";
@@ -79,7 +79,7 @@ export const MapCompletionCelebration: React.FC<MapCompletionCelebrationProps> =
     nextSubjectName = "Circuitos Eléctricos II";
   } else if (categoryId === 25) {
     subjectName = "Circuitos Eléctricos II";
-    nextSubjectName = "Series de Fourier y EDPs";
+    nextSubjectName = "Análisis de Fourier";
   }
 
   const gradeNum = gradeLevel ? String(gradeLevel).replace('grade-', '').trim() : null;

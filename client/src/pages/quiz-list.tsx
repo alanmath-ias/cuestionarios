@@ -46,6 +46,7 @@ import { physicsMechanicsMapNodes } from '@/data/physics-mechanics-map-data';
 import { multivariableCalculusMapNodes } from '@/data/multivariable-calculus-map-data';
 import { circuits1MapNodes } from '@/data/circuits-1-map-data';
 import { circuits2MapNodes } from '@/data/circuits-2-map-data';
+import { fourierAnalysisMapNodes } from '@/data/fourier-analysis-map-data';
 import { statisticsMapNodes } from '@/data/statistics-map-data';
 import { geometryMapNodes } from '@/data/geometry-map-data';
 import { grade1GeometryNodes } from '@/data/grade-1-geometry-map-data';
@@ -326,7 +327,8 @@ function QuizList() {
             categoryId === '6' ? differentialEquationsMapNodes :
               categoryId === '10' ? physicsMechanicsMapNodes :
                 categoryId === '17' ? linearAlgebraMapNodes :
-                  categoryId === '23' ? multivariableCalculusMapNodes :
+                  categoryId === '18' ? fourierAnalysisMapNodes :
+                    categoryId === '23' ? multivariableCalculusMapNodes :
                     categoryId === '24' ? circuits1MapNodes :
                       categoryId === '25' ? circuits2MapNodes :
                         arithmeticMapNodes;
@@ -709,6 +711,7 @@ function QuizList() {
     if (categoryId === '6') return "Super Mapa de Ecuaciones Diferenciales";
     if (categoryId === '10') return "Super Mapa de Física Mecánica";
     if (categoryId === '17') return "Super Mapa de Álgebra Lineal";
+    if (categoryId === '18') return "Super Mapa de Análisis de Fourier";
     if (categoryId === '23') return "Super Mapa de Cálculo Multivariado";
     if (categoryId === '24') return "Super Mapa de Circuitos Eléctricos I";
     if (categoryId === '25') return "Super Mapa de Circuitos Eléctricos II";
@@ -734,6 +737,7 @@ function QuizList() {
     if (categoryId === '6') return "Domina las Ecuaciones Diferenciales Ordinarias a nivel universitario: fundamentos, primer y segundo orden, osciladores, Laplace, series de Frobenius, sistemas matriciales, estabilidad no lineal y métodos numéricos.";
     if (categoryId === '10') return "Domina la Física Mecánica universitaria de principio a fin: mediciones, vectores, cinemática 1D/2D con cálculo, leyes de Newton, DCL, poleas, marcos no inerciales, energía, colisiones, cuerpo rígido, momento angular, estática, máquinas simples, gravitación y oscilaciones.";
     if (categoryId === '17') return "Domina el Álgebra Lineal universitaria de principio a fin: vectores en ℝⁿ, sistemas lineales, matrices, LU, determinantes, espacios vectoriales, transformaciones, ortogonalidad, mínimos cuadrados, teorema espectral, SVD y Forma Canónica de Jordan.";
+    if (categoryId === '18') return "Domina el Análisis de Fourier universitario de principio a fin: ortogonalidad en L², serie trigonométrica y compleja, espectros, Parseval, circuitos con armónicos, Transformada de Fourier (CTFT), distribuciones de Dirac, filtros, modulación AM, muestreo de Nyquist–Shannon, DTFT, DFT y algoritmo FFT.";
     if (categoryId === '23') return "Domina el Cálculo Multivariado universitario de principio a fin: geometría en ℝ³, cuádricas, funciones vectoriales, derivadas parciales, gradiente, Lagrange, integrales dobles y triples, Jacobiano, campos vectoriales, Green, Stokes y Divergencia de Gauss.";
     if (categoryId === '24') return "Domina Circuitos Eléctricos I de principio a fin: ley de Ohm, Kirchhoff, divisores, Δ–Y, nodos, mallas, superposición, Thévenin y Norton, op-amps ideales, capacitores, inductores y transitorios RC, RL y RLC.";
     if (categoryId === '25') return "Domina Circuitos Eléctricos II de principio a fin: senoides, fasores, impedancia, potencia compleja, sistemas trifásicos, transformadores, resonancia, diagramas de Bode, filtros, dominio de Laplace y redes de dos puertos (cuadripolos).";
@@ -1201,7 +1205,7 @@ function QuizList() {
           )}
 
           {viewMode === 'roadmap' ? (
-            ['1', '2', '3', '4', '5', '6', '10', '17', '19', '22', '23', '24', '25'].includes(categoryId) ? (
+            ['1', '2', '3', '4', '5', '6', '10', '17', '18', '19', '22', '23', '24', '25'].includes(categoryId) ? (
               <SkillTreeView
                 key={selectedGrade ? `grade-${selectedGrade}` : `category-${categoryId}`}
                 nodes={currentMapNodes}

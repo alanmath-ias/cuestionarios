@@ -15,7 +15,7 @@ const CATEGORY_NAMES: Record<string, string> = {
   "10": "Física Mecánica",
   "16": "Geometría Analítica",
   "17": "Álgebra Lineal",
-  "18": "Series de Fourier y EDPs",
+  "18": "Análisis de Fourier",
   "19": "Estadística",
   "22": "Geometría General",
   "23": "Cálculo Multivariado",

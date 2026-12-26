@@ -65,6 +65,7 @@ import { calculusMapNodes } from "@/data/calculus-map-data";
 import { integralCalculusMapNodes } from "@/data/integral-calculus-map-data";
 import { differentialEquationsMapNodes } from "@/data/differential-equations-map-data";
 import { linearAlgebraMapNodes } from "@/data/linear-algebra-map-data";
+import { fourierAnalysisMapNodes } from "@/data/fourier-analysis-map-data";
 import { physicsMechanicsMapNodes } from "@/data/physics-mechanics-map-data";
 import { multivariableCalculusMapNodes } from "@/data/multivariable-calculus-map-data";
 import { circuits1MapNodes } from "@/data/circuits-1-map-data";
@@ -155,6 +156,7 @@ const getMapData = (catId: any, catName?: string, selectedGrade?: string | null)
   if (id === 24) return { nodes: circuits1MapNodes, title: "Super Mapa de Circuitos Eléctricos I" };
   if (id === 25) return { nodes: circuits2MapNodes, title: "Super Mapa de Circuitos Eléctricos II" };
   if (id === 17) return { nodes: linearAlgebraMapNodes, title: "Super Mapa de Álgebra Lineal" };
+  if (id === 18) return { nodes: fourierAnalysisMapNodes, title: "Super Mapa de Análisis de Fourier" };
   return null;
 };
 
@@ -192,6 +194,7 @@ const getMapDescription = (catId: any, catName?: string, selectedGrade?: string 
   if (id === 24) return "Super Mapa Universitario de Circuitos Eléctricos I: 8 dominios y 34 temas desde carga, ley de Ohm, Kirchhoff, divisores, Δ–Y, nodos, mallas, superposición, Thévenin, Norton y op-amps ideales hasta capacitores, inductores y transitorios RC, RL y RLC.";
   if (id === 25) return "Super Mapa Universitario de Circuitos Eléctricos II: 8 dominios y 34 temas desde senoides, fasores, impedancia, potencia compleja y trifásicos hasta acoplamiento magnético, transformadores, Bode, resonancia, filtros, análisis en dominio de Laplace y cuadripolos.";
   if (id === 17) return "Super Mapa Universitario de Álgebra Lineal: 10 dominios y 41 temas desde vectores en ℝⁿ, sistemas, matrices, LU y determinantes hasta espacios vectoriales, transformaciones, ortogonalidad, mínimos cuadrados, teorema espectral, SVD y Forma de Jordan.";
+  if (id === 18) return "Super Mapa Universitario de Análisis de Fourier: 9 dominios y 34 temas desde señales, Euler y ortogonalidad en L² hasta series trigonométrica y compleja, espectros, Parseval, aplicaciones RLC, Transformada de Fourier (CTFT), distribuciones de Dirac, filtros, AM, muestreo de Nyquist, DTFT, DFT y FFT.";
   return "Visualización del árbol de habilidades y cobertura de contenido.";
 };
 

@@ -14,7 +14,7 @@ export const CATEGORY_CREDIT_CONFIG: Record<number, CategoryCreditConfig> = {
   10: { baseRate: 11, scoreBonus: 6, mapCompletion: 2500 }, // Física Mecánica
   16: { baseRate: 8,  scoreBonus: 5, mapCompletion: 1500 }, // Geometría Analítica
   17: { baseRate: 11, scoreBonus: 6, mapCompletion: 2500 }, // Álgebra Lineal
-  18: { baseRate: 12, scoreBonus: 7, mapCompletion: 2500 }, // Series de Fourier y EDPs
+  18: { baseRate: 13, scoreBonus: 8, mapCompletion: 3000 }, // Análisis de Fourier
   19: { baseRate: 8,  scoreBonus: 5, mapCompletion: 1500 }, // Estadística
   22: { baseRate: 8,  scoreBonus: 5, mapCompletion: 1500 }, // Geometría General
   23: { baseRate: 12, scoreBonus: 7, mapCompletion: 2500 }, // Cálculo Multivariado
