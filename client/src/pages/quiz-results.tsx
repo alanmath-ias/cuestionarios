@@ -25,6 +25,7 @@ import { calculusMapNodes } from "@/data/calculus-map-data";
 import { integralCalculusMapNodes } from "@/data/integral-calculus-map-data";
 import { differentialEquationsMapNodes } from "@/data/differential-equations-map-data";
 import { linearAlgebraMapNodes } from "@/data/linear-algebra-map-data";
+import { analyticGeometryMapNodes } from "@/data/analytic-geometry-map-data";
 import { physicsMechanicsMapNodes } from "@/data/physics-mechanics-map-data";
 import { multivariableCalculusMapNodes } from "@/data/multivariable-calculus-map-data";
 import { circuits1MapNodes } from "@/data/circuits-1-map-data";
@@ -346,6 +347,7 @@ function QuizResults() {
       else if (returnCategoryId === 5) nodes = integralCalculusMapNodes;
       else if (returnCategoryId === 6) nodes = differentialEquationsMapNodes;
       else if (returnCategoryId === 10) nodes = physicsMechanicsMapNodes;
+      else if (returnCategoryId === 16) nodes = analyticGeometryMapNodes;
       else if (returnCategoryId === 17) nodes = linearAlgebraMapNodes;
       else if (returnCategoryId === 18) nodes = fourierAnalysisMapNodes;
       else if (returnCategoryId === 23) nodes = multivariableCalculusMapNodes;
@@ -447,6 +449,7 @@ function QuizResults() {
               else if (returnCategoryId === 5) mapNodes = integralCalculusMapNodes;
               else if (returnCategoryId === 6) mapNodes = differentialEquationsMapNodes;
               else if (returnCategoryId === 10) mapNodes = physicsMechanicsMapNodes;
+              else if (returnCategoryId === 16) mapNodes = analyticGeometryMapNodes;
               else if (returnCategoryId === 17) mapNodes = linearAlgebraMapNodes;
               else if (returnCategoryId === 18) mapNodes = fourierAnalysisMapNodes;
               else if (returnCategoryId === 23) mapNodes = multivariableCalculusMapNodes;

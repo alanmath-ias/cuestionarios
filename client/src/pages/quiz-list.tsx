@@ -42,6 +42,7 @@ import { calculusMapNodes } from '@/data/calculus-map-data';
 import { integralCalculusMapNodes } from '@/data/integral-calculus-map-data';
 import { differentialEquationsMapNodes } from '@/data/differential-equations-map-data';
 import { linearAlgebraMapNodes } from '@/data/linear-algebra-map-data';
+import { analyticGeometryMapNodes } from '@/data/analytic-geometry-map-data';
 import { physicsMechanicsMapNodes } from '@/data/physics-mechanics-map-data';
 import { multivariableCalculusMapNodes } from '@/data/multivariable-calculus-map-data';
 import { circuits1MapNodes } from '@/data/circuits-1-map-data';
@@ -326,7 +327,8 @@ function QuizList() {
           categoryId === '5' ? integralCalculusMapNodes :
             categoryId === '6' ? differentialEquationsMapNodes :
               categoryId === '10' ? physicsMechanicsMapNodes :
-                categoryId === '17' ? linearAlgebraMapNodes :
+                categoryId === '16' ? analyticGeometryMapNodes :
+                  categoryId === '17' ? linearAlgebraMapNodes :
                   categoryId === '18' ? fourierAnalysisMapNodes :
                     categoryId === '23' ? multivariableCalculusMapNodes :
                     categoryId === '24' ? circuits1MapNodes :
@@ -710,6 +712,7 @@ function QuizList() {
     if (categoryId === '3') return "Super Mapa de Trigonometría";
     if (categoryId === '6') return "Super Mapa de Ecuaciones Diferenciales";
     if (categoryId === '10') return "Super Mapa de Física Mecánica";
+    if (categoryId === '16') return "Super Mapa de Geometría Analítica";
     if (categoryId === '17') return "Super Mapa de Álgebra Lineal";
     if (categoryId === '18') return "Super Mapa de Análisis de Fourier";
     if (categoryId === '23') return "Super Mapa de Cálculo Multivariado";
@@ -736,6 +739,7 @@ function QuizList() {
     if (categoryId === '5') return "Explora la integración: desde el área bajo la curva hasta las integrales impropias.";
     if (categoryId === '6') return "Domina las Ecuaciones Diferenciales Ordinarias a nivel universitario: fundamentos, primer y segundo orden, osciladores, Laplace, series de Frobenius, sistemas matriciales, estabilidad no lineal y métodos numéricos.";
     if (categoryId === '10') return "Domina la Física Mecánica universitaria de principio a fin: mediciones, vectores, cinemática 1D/2D con cálculo, leyes de Newton, DCL, poleas, marcos no inerciales, energía, colisiones, cuerpo rígido, momento angular, estática, máquinas simples, gravitación y oscilaciones.";
+    if (categoryId === '16') return "Domina la Geometría Analítica de principio a fin: coordenadas cartesianas, segmentos, recta y forma normal de Hesse, lugares geométricos, circunferencia, parábola, elipse, hipérbola, traslación y rotación de ejes, clasificación por discriminante B² − 4AC, cónicas en polares/paramétricas y geometría del espacio ℝ³.";
     if (categoryId === '17') return "Domina el Álgebra Lineal universitaria de principio a fin: vectores en ℝⁿ, sistemas lineales, matrices, LU, determinantes, espacios vectoriales, transformaciones, ortogonalidad, mínimos cuadrados, teorema espectral, SVD y Forma Canónica de Jordan.";
     if (categoryId === '18') return "Domina el Análisis de Fourier universitario de principio a fin: ortogonalidad en L², serie trigonométrica y compleja, espectros, Parseval, circuitos con armónicos, Transformada de Fourier (CTFT), distribuciones de Dirac, filtros, modulación AM, muestreo de Nyquist–Shannon, DTFT, DFT y algoritmo FFT.";
     if (categoryId === '23') return "Domina el Cálculo Multivariado universitario de principio a fin: geometría en ℝ³, cuádricas, funciones vectoriales, derivadas parciales, gradiente, Lagrange, integrales dobles y triples, Jacobiano, campos vectoriales, Green, Stokes y Divergencia de Gauss.";
@@ -1205,7 +1209,7 @@ function QuizList() {
           )}
 
           {viewMode === 'roadmap' ? (
-            ['1', '2', '3', '4', '5', '6', '10', '17', '18', '19', '22', '23', '24', '25'].includes(categoryId) ? (
+            ['1', '2', '3', '4', '5', '6', '10', '16', '17', '18', '19', '22', '23', '24', '25'].includes(categoryId) ? (
               <SkillTreeView
                 key={selectedGrade ? `grade-${selectedGrade}` : `category-${categoryId}`}
                 nodes={currentMapNodes}
