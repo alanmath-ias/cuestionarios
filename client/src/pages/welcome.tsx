@@ -91,24 +91,25 @@ export default function WelcomePage() {
                         timeSpent: results.timeSpent // Pass timeSpent if available
                     });
 
-                    // Mapping for diagnostic quizzes to find their real subject category
+                    // Mapping for diagnostic quizzes (Category 21) to their real subject categoryId
                     // This overrides the generic "Test de Nivelación" category
-                    const DIAGNOSTIC_QUIZ_MAPPING: Record<number, string> = {
-                        278: 'aritmética',
-                        279: 'álgebra',
-                        280: 'geometría',
-                        281: 'estadística',
-                        282: 'cálculo',
-                        283: 'física',
+                    const DIAGNOSTIC_QUIZ_CATEGORY_ID: Record<number, number> = {
+                        278: 1,  // Aritmética
+                        279: 2,  // Álgebra
+                        280: 3,  // Trigonometría
+                        281: 4,  // Cálculo Diferencial
+                        282: 6,  // Ec. Diferenciales
+                        283: 5,  // Cálculo Integral
+                        285: 19, // Estadística
+                        286: 10, // Física Mecánica
                     };
 
                     // If no pending category, try to find the real subject
                     if (!targetCategoryId && results.quizId) {
                         // 1. Try manual mapping for diagnostics
-                        const targetName = DIAGNOSTIC_QUIZ_MAPPING[results.quizId];
-                        if (targetName && categories) {
-                            const match = categories.find(c => c.name.toLowerCase().includes(targetName));
-                            if (match) targetCategoryId = match.id;
+                        const mappedCategoryId = DIAGNOSTIC_QUIZ_CATEGORY_ID[results.quizId];
+                        if (mappedCategoryId && categories?.some(c => c.id === mappedCategoryId)) {
+                            targetCategoryId = mappedCategoryId;
                         }
 
                         // 2. If still no category and not mapped, fetch quiz details

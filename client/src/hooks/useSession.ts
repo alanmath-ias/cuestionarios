@@ -8,6 +8,7 @@ interface SessionData {
   hintCredits?: number;
   tourStatus?: Record<string, boolean>;
   canReport?: boolean;
+  canCreateAiQuizzes?: boolean;
   isImpersonating?: boolean;
   subscriptionStatus?: string;
   subscriptionPlan?: string;
@@ -39,6 +40,7 @@ export function useSession() {
             hintCredits: userData.hintCredits,
             tourStatus: userData.tourStatus,
             canReport: userData.canReport,
+            canCreateAiQuizzes: Boolean(userData.canCreateAiQuizzes),
             isImpersonating: userData.isImpersonating,
             subscriptionStatus: userData.subscriptionStatus,
             subscriptionPlan: userData.subscriptionPlan,

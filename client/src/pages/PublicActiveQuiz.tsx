@@ -21,8 +21,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-// IDs de quizzes públicos
-const PUBLIC_QUIZ_IDS = [68, 69, 73, 72, 278, 279, 280];
+// IDs de quizzes públicos (tests de encuesta + diagnósticos de nivelación)
+const PUBLIC_QUIZ_IDS = [68, 69, 72, 73, 278, 279, 280, 281, 282, 283, 285, 286];
 
 interface Quiz {
   id: number;

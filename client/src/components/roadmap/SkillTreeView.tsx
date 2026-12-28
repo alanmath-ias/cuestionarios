@@ -15,7 +15,7 @@ import {
     TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { Settings, Plus, Search as SearchIcon, Trash2 } from 'lucide-react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -55,6 +55,8 @@ import {
     resolveDomainSymbol,
     resolveSuperMapTheme,
 } from './subjectMapThemes';
+import { MapExamBuilderDialog, type SelectedExamTopic } from './MapExamBuilderDialog';
+import { ErrorNotebookDialog, type ErrorNotebookResponse } from '@/components/dashboard/ErrorNotebookDialog';
 
 interface SkillTreeViewProps {
     nodes: ArithmeticNode[];
@@ -80,6 +82,21 @@ export const SkillTreeView = React.memo(function SkillTreeView({
     const { session } = useSession();
     const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(null);
     const [isInteractive, setIsInteractive] = useState(false);
+    const [isExamBuilderMode, setIsExamBuilderMode] = useState(false);
+    const [selectedExamNodeIds, setSelectedExamNodeIds] = useState<string[]>([]);
+    const [showExamBuilderDialog, setShowExamBuilderDialog] = useState(false);
+    const [showMapErrorNotebook, setShowMapErrorNotebook] = useState(false);
+
+    const { data: mapErrorNotebook } = useQuery<ErrorNotebookResponse>({
+        queryKey: ['/api/user/error-notebook', categoryId],
+        queryFn: async () => {
+            const res = await fetch(`/api/user/error-notebook?categoryId=${categoryId}`, { credentials: 'include' });
+            if (!res.ok) return { totalActiveErrors: 0, byCategory: [], items: [] };
+            return res.json();
+        },
+        enabled: Boolean(session?.userId && categoryId > 0),
+        staleTime: 1000 * 60,
+    });
 
     const isGrade1 = useMemo(() => {
         return gradeLevel === '1' || nodes.some(n => n.id.startsWith('g1-')) || (title && title.toLowerCase().includes('1°'));
@@ -573,6 +590,25 @@ export const SkillTreeView = React.memo(function SkillTreeView({
     const handleNodeInteraction = (e: React.MouseEvent, node: ArithmeticNode, isLocked: boolean) => {
         e.stopPropagation(); // Prevent background click from clearing highlight
 
+        // Exam Builder Mode: toggle node selection instead of opening quizzes
+        if (isExamBuilderMode && !node.id.endsWith('mastery')) {
+            setSelectedExamNodeIds((prev) => {
+                if (prev.includes(node.id)) {
+                    return prev.filter((id) => id !== node.id);
+                }
+                if (prev.length >= 6) {
+                    toast({
+                        title: "Límite alcanzado",
+                        description: "Puedes seleccionar máximo 6 nodos por simulacro.",
+                        variant: "destructive",
+                    });
+                    return prev;
+                }
+                return [...prev, node.id];
+            });
+            return;
+        }
+
         // Highlight logic: toggle if same, otherwise set new
         setHighlightedNodeId(prev => prev === node.id ? null : node.id);
 
@@ -587,6 +623,70 @@ export const SkillTreeView = React.memo(function SkillTreeView({
         // Otherwise open functionality
         onNodeClick(node);
     };
+
+    const resolveTopicPayloadForNode = (node: ArithmeticNode): SelectedExamTopic => {
+        const subIdSet = new Set<number>();
+        const quizIdSet = new Set<number>();
+
+        const collectFromNode = (target: ArithmeticNode) => {
+            const mapping = nodeMappings?.find((m) => m.nodeId === target.id);
+            const primarySub = mapping?.subcategoryId ?? target.subcategoryId;
+            if (primarySub != null && !isNaN(Number(primarySub))) {
+                subIdSet.add(Number(primarySub));
+            }
+            if (Array.isArray(target.additionalSubcategories)) {
+                target.additionalSubcategories.forEach((s: number) => {
+                    const num = Number(s);
+                    if (!isNaN(num) && num > 0) subIdSet.add(num);
+                });
+            }
+            if (Array.isArray(target.additionalQuizzes)) {
+                target.additionalQuizzes.forEach((q: number) => {
+                    const num = Number(q);
+                    if (!isNaN(num) && num > 0) quizIdSet.add(num);
+                });
+            }
+            if (Array.isArray(mapping?.additionalSubcategories)) {
+                mapping.additionalSubcategories.forEach((s: any) => {
+                    const num = Number(s);
+                    if (!isNaN(num) && num > 0) subIdSet.add(num);
+                });
+            }
+            if (Array.isArray(mapping?.additionalQuizzes)) {
+                mapping.additionalQuizzes.forEach((q: any) => {
+                    const num = Number(q);
+                    if (!isNaN(num) && num > 0) quizIdSet.add(num);
+                });
+            }
+        };
+
+        if (node.behavior === 'container') {
+            nodes.forEach((candidate) => {
+                if (candidate.behavior === 'container' || candidate.id.endsWith('mastery')) return;
+                if (nodeDomainMap.get(candidate.id)?.id === node.id) {
+                    collectFromNode(candidate);
+                }
+            });
+        } else {
+            collectFromNode(node);
+        }
+
+        const overrideLabel = nodeMappings?.find((m) => m.nodeId === node.id)?.overrideLabel;
+        return {
+            nodeId: node.id,
+            label: (overrideLabel || node.label || '').replace(/\n/g, ' ').trim(),
+            description: node.description,
+            subcategoryIds: Array.from(subIdSet),
+            quizIds: Array.from(quizIdSet),
+        };
+    };
+
+    const selectedExamTopics: SelectedExamTopic[] = useMemo(() => {
+        return selectedExamNodeIds
+            .map((id) => nodes.find((n) => n.id === id))
+            .filter((n): n is ArithmeticNode => Boolean(n))
+            .map(resolveTopicPayloadForNode);
+    }, [selectedExamNodeIds, nodes, nodeMappings, nodeDomainMap]);
 
     const triggerReloadButton = () => {
         setShowReloadButton(true);
@@ -1405,6 +1505,51 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                         </AnimatePresence>
                     </div>
 
+                    {/* Armar Parcial / Simulacro toggle */}
+                    {session?.userId && (
+                        <div className="pointer-events-auto relative z-30 w-full max-w-[280px] sm:max-w-sm md:max-w-none flex flex-col gap-2">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setIsExamBuilderMode((prev) => {
+                                        if (prev) setSelectedExamNodeIds([]);
+                                        return !prev;
+                                    });
+                                }}
+                                className={cn(
+                                    "w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider border transition-all shadow-lg backdrop-blur-md",
+                                    isExamBuilderMode
+                                        ? "bg-amber-500 text-slate-950 border-amber-300 shadow-[0_0_20px_rgba(245,158,11,0.45)] hover:bg-amber-400"
+                                        : "bg-slate-900/90 text-amber-300 border-amber-500/40 hover:bg-amber-500/15 hover:border-amber-400"
+                                )}
+                            >
+                                <Layers className="w-4 h-4 shrink-0" />
+                                <span>{isExamBuilderMode ? "Salir de Modo Parcial" : "Armar Parcial / Simulacro"}</span>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setShowMapErrorNotebook(true)}
+                                className={cn(
+                                    "w-full flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold uppercase tracking-wider border transition-all shadow-lg backdrop-blur-md",
+                                    (mapErrorNotebook?.totalActiveErrors || 0) > 0
+                                        ? "bg-rose-950/85 text-rose-200 border-rose-400/50 hover:bg-rose-900/80 shadow-[0_0_16px_rgba(244,63,94,0.22)]"
+                                        : "bg-slate-900/90 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/10"
+                                )}
+                            >
+                                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                <span>Errores de esta materia</span>
+                                {(mapErrorNotebook?.totalActiveErrors || 0) > 0 ? (
+                                    <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none">
+                                        {mapErrorNotebook?.totalActiveErrors}
+                                    </span>
+                                ) : (
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                )}
+                            </button>
+                        </div>
+                    )}
+
                     {/* Legend */}
                     {isKidsGrade ? (
                         <div className={cn(
@@ -2199,7 +2344,17 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                         className="flex flex-col items-center justify-center p-4 relative" // Use padding to avoid cropping shadows
                                                     >
                                                         {/* Tooltip for Locked Items ("Próximamente") */}
-                                                        <div className="relative group">
+                                                        <div
+                                                            className={cn(
+                                                                "relative group rounded-3xl transition-all duration-200",
+                                                                isExamBuilderMode && selectedExamNodeIds.includes(node.id) && "ring-4 ring-amber-400 ring-offset-4 ring-offset-slate-950/90 shadow-[0_0_30px_rgba(245,158,11,0.65)] scale-105"
+                                                            )}
+                                                        >
+                                                            {isExamBuilderMode && selectedExamNodeIds.includes(node.id) && (
+                                                                <div className="absolute -top-3 -left-3 z-40 w-7 h-7 rounded-full bg-amber-400 text-slate-950 border-2 border-slate-950 flex items-center justify-center shadow-lg pointer-events-none">
+                                                                    <CheckCircle2 className="w-4 h-4 stroke-[2.8]" />
+                                                                </div>
+                                                            )}
                                                             {(() => {
                                                                 const mapping = nodeMappings?.find(m => m.nodeId === node.id);
                                                                 const isSpecial = mapping ? mapping.isSpecial : (node.type === 'critical');
@@ -3041,6 +3196,96 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                 </div>
             </div>
             </div>
+
+            {/* Floating dock for Exam Builder selection mode */}
+            <AnimatePresence>
+                {isExamBuilderMode && !showExamBuilderDialog && (
+                    <div className="fixed bottom-4 inset-x-0 z-[120] flex justify-center px-3 pointer-events-none">
+                        <motion.div
+                            initial={{ opacity: 0, y: 24 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: 24 }}
+                            className="pointer-events-auto w-full max-w-2xl bg-slate-950/95 border border-amber-400/50 rounded-2xl shadow-[0_12px_40px_rgba(0,0,0,0.65)] backdrop-blur-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                            <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                                    <Layers className="w-4 h-4 shrink-0" />
+                                    <span>
+                                        {selectedExamTopics.length === 0
+                                            ? "Toca de 1 a 6 nodos para armar tu parcial"
+                                            : `${selectedExamTopics.length} tema(s) seleccionado(s)`}
+                                    </span>
+                                </div>
+                                {selectedExamTopics.length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5 max-h-14 overflow-y-auto">
+                                        {selectedExamTopics.map((t) => (
+                                            <span
+                                                key={t.nodeId}
+                                                className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-100"
+                                            >
+                                                <span className="truncate max-w-[140px]">{t.label}</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectedExamNodeIds((prev) => prev.filter((id) => id !== t.nodeId))}
+                                                    className="hover:text-white"
+                                                >
+                                                    <X className="w-2.5 h-2.5" />
+                                                </button>
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0 justify-end">
+                                {selectedExamTopics.length > 0 && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => setSelectedExamNodeIds([])}
+                                        className="text-slate-400 hover:text-white text-xs"
+                                    >
+                                        Limpiar
+                                    </Button>
+                                )}
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={selectedExamTopics.length === 0}
+                                    onClick={() => setShowExamBuilderDialog(true)}
+                                    className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs px-4"
+                                >
+                                    Crear Simulacro ({selectedExamTopics.length})
+                                </Button>
+                            </div>
+                        </motion.div>
+                    </div>
+                )}
+            </AnimatePresence>
+
+            <MapExamBuilderDialog
+                isOpen={showExamBuilderDialog}
+                onClose={() => setShowExamBuilderDialog(false)}
+                categoryId={categoryId}
+                categoryTitle={title}
+                selectedTopics={selectedExamTopics}
+                onRemoveTopic={(id) => setSelectedExamNodeIds((prev) => prev.filter((nid) => nid !== id))}
+                onClearSelection={() => {
+                    setSelectedExamNodeIds([]);
+                    setIsExamBuilderMode(false);
+                }}
+                canUseAi={Boolean(session?.canCreateAiQuizzes)}
+                credits={Number((session as any)?.hintCredits ?? 0)}
+                userId={session?.userId}
+                userRole={(session as any)?.role}
+            />
+
+            <ErrorNotebookDialog
+                isOpen={showMapErrorNotebook}
+                onClose={() => setShowMapErrorNotebook(false)}
+                initialCategoryId={categoryId}
+                categoryName={title}
+            />
             
             {isAdmin && configNode && (
                 <NodeConfigDialog

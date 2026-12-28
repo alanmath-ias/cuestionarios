@@ -1830,17 +1830,206 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ChiquiTest methods
+  async getActiveErrorNotebook(userId: number, categoryId?: number): Promise<{
+    totalActiveErrors: number;
+    byCategory: Array<{ categoryId: number; categoryName: string; count: number }>;
+    items: Array<{
+      questionId: number;
+      content: string;
+      imageUrl: string | null;
+      difficulty: number;
+      categoryId: number;
+      categoryName: string;
+      quizTitle: string;
+      failCount: number;
+      streakToGraduate: number;
+      lastFailedAt: string | null;
+    }>;
+  }> {
+    const conditions = [eq(studentProgress.userId, userId)];
+    if (categoryId && !isNaN(categoryId)) {
+      conditions.push(eq(quizzes.categoryId, categoryId));
+    }
+
+    const attemptRows = await this.db
+      .select({
+        attemptId: studentAnswers.id,
+        questionId: studentAnswers.questionId,
+        isCorrect: studentAnswers.isCorrect,
+        completedAt: studentProgress.completedAt,
+        questionContent: questions.content,
+        imageUrl: questions.imageUrl,
+        difficulty: questions.difficulty,
+        questionVariables: questions.variables,
+        quizTitle: quizzes.title,
+        categoryId: quizzes.categoryId,
+        categoryName: categories.name,
+      })
+      .from(studentAnswers)
+      .innerJoin(studentProgress, eq(studentAnswers.progressId, studentProgress.id))
+      .innerJoin(questions, eq(studentAnswers.questionId, questions.id))
+      .innerJoin(quizzes, eq(studentProgress.quizId, quizzes.id))
+      .innerJoin(categories, eq(quizzes.categoryId, categories.id))
+      .where(and(...conditions))
+      .orderBy(asc(studentAnswers.id));
+
+    interface TrackedError {
+      questionId: number;
+      content: string;
+      imageUrl: string | null;
+      difficulty: number;
+      categoryId: number;
+      categoryName: string;
+      quizTitle: string;
+      hasFailed: boolean;
+      failCount: number;
+      trailingCorrectAfterLastFail: number;
+      lastFailedAt: string | null;
+    }
+
+    const tracked = new Map<number, TrackedError>();
+    const canonicalIdsToHydrate = new Set<number>();
+
+    for (const row of attemptRows) {
+      if (row.isCorrect === null || row.isCorrect === undefined) continue;
+      const vars =
+        row.questionVariables && typeof row.questionVariables === "object" && !Array.isArray(row.questionVariables)
+          ? (row.questionVariables as Record<string, any>)
+          : null;
+      const sourceQId = Number(vars?.sourceQuestionId);
+      const isCloned = !isNaN(sourceQId) && sourceQId > 0;
+      const canonicalId = isCloned ? sourceQId : row.questionId;
+      if (isCloned) canonicalIdsToHydrate.add(sourceQId);
+
+      let entry = tracked.get(canonicalId);
+      if (!entry) {
+        entry = {
+          questionId: canonicalId,
+          content: row.questionContent,
+          imageUrl: row.imageUrl ?? null,
+          difficulty: row.difficulty ?? 2,
+          categoryId: row.categoryId,
+          categoryName: row.categoryName,
+          quizTitle: row.quizTitle,
+          hasFailed: false,
+          failCount: 0,
+          trailingCorrectAfterLastFail: 0,
+          lastFailedAt: null,
+        };
+        tracked.set(canonicalId, entry);
+      } else if (!isCloned) {
+        // Prefer canonical (non-cloned) question metadata
+        entry.content = row.questionContent;
+        entry.imageUrl = row.imageUrl ?? null;
+        entry.difficulty = row.difficulty ?? 2;
+        entry.categoryId = row.categoryId;
+        entry.categoryName = row.categoryName;
+        entry.quizTitle = row.quizTitle;
+      }
+
+      if (row.isCorrect === false) {
+        entry.hasFailed = true;
+        entry.failCount += 1;
+        entry.trailingCorrectAfterLastFail = 0;
+        entry.lastFailedAt = row.completedAt ?? entry.lastFailedAt;
+      } else if (entry.hasFailed) {
+        entry.trailingCorrectAfterLastFail += 1;
+      }
+    }
+
+    // Hydrate canonical question details if attempts only came from cloned review quizzes
+    if (canonicalIdsToHydrate.size > 0) {
+      const origRows = await this.db
+        .select({
+          id: questions.id,
+          content: questions.content,
+          imageUrl: questions.imageUrl,
+          difficulty: questions.difficulty,
+          quizTitle: quizzes.title,
+          categoryId: quizzes.categoryId,
+          categoryName: categories.name,
+        })
+        .from(questions)
+        .innerJoin(quizzes, eq(questions.quizId, quizzes.id))
+        .innerJoin(categories, eq(quizzes.categoryId, categories.id))
+        .where(inArray(questions.id, Array.from(canonicalIdsToHydrate)));
+
+      for (const orig of origRows) {
+        const entry = tracked.get(orig.id);
+        if (entry) {
+          entry.content = orig.content;
+          entry.imageUrl = orig.imageUrl ?? null;
+          entry.difficulty = orig.difficulty ?? 2;
+          entry.categoryId = orig.categoryId;
+          entry.categoryName = orig.categoryName;
+          entry.quizTitle = orig.quizTitle;
+        }
+      }
+    }
+
+    // Active errors: failed at least once and not yet answered correctly 2 consecutive times after last failure
+    const active = Array.from(tracked.values())
+      .filter((e) => e.hasFailed && e.trailingCorrectAfterLastFail < 2)
+      .sort((a, b) => {
+        const tA = a.lastFailedAt ? new Date(a.lastFailedAt).getTime() : 0;
+        const tB = b.lastFailedAt ? new Date(b.lastFailedAt).getTime() : 0;
+        if (tB !== tA) return tB - tA;
+        return b.failCount - a.failCount;
+      });
+
+    const catCounts = new Map<number, { categoryId: number; categoryName: string; count: number }>();
+    for (const item of active) {
+      const prev = catCounts.get(item.categoryId);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        catCounts.set(item.categoryId, {
+          categoryId: item.categoryId,
+          categoryName: item.categoryName,
+          count: 1,
+        });
+      }
+    }
+
+    return {
+      totalActiveErrors: active.length,
+      byCategory: Array.from(catCounts.values()).sort((a, b) => b.count - a.count),
+      items: active.map((e) => ({
+        questionId: e.questionId,
+        content: e.content,
+        imageUrl: e.imageUrl,
+        difficulty: e.difficulty,
+        categoryId: e.categoryId,
+        categoryName: e.categoryName,
+        quizTitle: e.quizTitle,
+        failCount: e.failCount,
+        streakToGraduate: e.trailingCorrectAfterLastFail,
+        lastFailedAt: e.lastFailedAt,
+      })),
+    };
+  }
+
   async getChiquiQuestions(userId: number, categoryId: number): Promise<any[]> {
-    // 1. Get all completed quiz IDs for this user
-    const completedProgress = await this.db.select({ quizId: studentProgress.quizId })
+    // 1. Get all completed quiz IDs + completion dates for this user
+    const completedProgress = await this.db.select({
+      quizId: studentProgress.quizId,
+      completedAt: studentProgress.completedAt,
+    })
       .from(studentProgress)
       .where(and(eq(studentProgress.userId, userId), eq(studentProgress.status, 'completed')));
 
     if (completedProgress.length === 0) return [];
 
-    const completedQuizIds = completedProgress.map(p => p.quizId);
+    const completedQuizIds = Array.from(new Set(completedProgress.map(p => p.quizId)));
+    const sevenDaysAgoMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const coolingQuizIdSet = new Set<number>();
+    for (const p of completedProgress) {
+      if (p.completedAt && new Date(p.completedAt).getTime() <= sevenDaysAgoMs) {
+        coolingQuizIdSet.add(p.quizId);
+      }
+    }
 
-    // 2. Get questions from these quizzes that belong to the category
+    // 2. Get questions from completed quizzes belonging to this category
     const categoryQuizzes = await this.db.select({ id: quizzes.id })
       .from(quizzes)
       .where(and(eq(quizzes.categoryId, categoryId), inArray(quizzes.id, completedQuizIds)));
@@ -1855,17 +2044,9 @@ export class DatabaseStorage implements IStorage {
 
     if (questionsList.length === 0) return [];
 
-    // 2.5 Find a previously failed question in this category
-    const failedAnswers = await this.db.select({ questionId: studentAnswers.questionId })
-      .from(studentAnswers)
-      .innerJoin(studentProgress, eq(studentAnswers.progressId, studentProgress.id))
-      .innerJoin(quizzes, eq(studentProgress.quizId, quizzes.id))
-      .where(and(
-        eq(studentProgress.userId, userId),
-        eq(quizzes.categoryId, categoryId),
-        eq(studentAnswers.isCorrect, false)
-      ))
-      .limit(20);
+    // 2.5 Fetch active errors (not yet graduated with 2 consecutive corrects)
+    const notebook = await this.getActiveErrorNotebook(userId, categoryId);
+    const activeErrorIdSet = new Set(notebook.items.map((item) => item.questionId));
 
     // 3. Build a numeric seed from userId + categoryId + today's date
     //    so questions are stable within one day but genuinely different across days.
@@ -1873,7 +2054,6 @@ export class DatabaseStorage implements IStorage {
     const dateInt = today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
     let rngState = (userId * 73856093) ^ (categoryId * 19349663) ^ dateInt;
 
-    // LCG-style seeded random — produces values in [0, 1)
     const seededRandom = (): number => {
       rngState = Math.imul(rngState ^ (rngState >>> 16), 0x45d9f3b);
       rngState = Math.imul(rngState ^ (rngState >>> 16), 0x45d9f3b);
@@ -1881,32 +2061,37 @@ export class DatabaseStorage implements IStorage {
       return (rngState >>> 0) / 0x100000000;
     };
 
-    // Pick a failed question if any (using seeded random so it varies day to day)
-    let smartQuestionId: number | null = null;
-    if (failedAnswers.length > 0) {
-      const idx = Math.floor(seededRandom() * failedAnswers.length);
-      smartQuestionId = failedAnswers[idx].questionId;
-    }
-
-    // Fisher-Yates shuffle using seeded random
-    const shuffled = [...questionsList];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(seededRandom() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
-
-    // Prioritize the smart (failed) question at position 0 if present
-    if (smartQuestionId !== null) {
-      const smartIdx = shuffled.findIndex(q => q.id === smartQuestionId);
-      if (smartIdx > 0) {
-        const [smartQ] = shuffled.splice(smartIdx, 1);
-        shuffled.unshift(smartQ);
+    const seededShuffle = <T>(arr: T[]): T[] => {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(seededRandom() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
       }
-    }
+      return copy;
+    };
 
-    const sortedQuestions = shuffled;
+    // Smart Repasito Diario mix: up to 3 active errors + up to 2 cooling (7+ days) + fallback fill = 5
+    const errorPool = seededShuffle(questionsList.filter((q) => activeErrorIdSet.has(q.id)));
+    const coolingPool = seededShuffle(
+      questionsList.filter((q) => !activeErrorIdSet.has(q.id) && coolingQuizIdSet.has(q.quizId))
+    );
+    const generalPool = seededShuffle(questionsList);
 
-    const selectedQuestions = sortedQuestions.slice(0, 5);
+    const selectedQuestions: typeof questionsList = [];
+    const pickedIds = new Set<number>();
+    const addUnique = (pool: typeof questionsList, maxTotal: number) => {
+      for (const q of pool) {
+        if (selectedQuestions.length >= maxTotal) break;
+        if (!pickedIds.has(q.id)) {
+          pickedIds.add(q.id);
+          selectedQuestions.push(q);
+        }
+      }
+    };
+
+    addUnique(errorPool, 3);
+    addUnique(coolingPool, 5);
+    addUnique(generalPool, 5);
 
     // 4. Load options for each question
     const questionIds = selectedQuestions.map(q => q.id);
@@ -2031,6 +2216,202 @@ export class DatabaseStorage implements IStorage {
 
   async getChiquiResults(userId: number): Promise<any[]> {
     return this.db.select().from(chiquiResults).where(eq(chiquiResults.userId, userId));
+  }
+
+  // --- Global Daily Streak + Streak Freeze (stored inside users.tourStatus.globalStreak) ---
+  private static readonly STREAK_FREEZE_COST = 15;
+  private static readonly STREAK_MAX_FREEZES = 2;
+  private static readonly STREAK_MILESTONES: Array<{ days: number; reward: number }> = [
+    { days: 3, reward: 3 },
+    { days: 7, reward: 8 },
+    { days: 14, reward: 15 },
+    { days: 30, reward: 30 },
+  ];
+
+  private getBogotaDateString(date = new Date()): string {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Bogota",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(date);
+  }
+
+  private diffDaysBogota(prevDateStr: string, todayDateStr: string): number {
+    const prevMs = Date.parse(`${prevDateStr}T00:00:00Z`);
+    const todayMs = Date.parse(`${todayDateStr}T00:00:00Z`);
+    if (isNaN(prevMs) || isNaN(todayMs)) return 999;
+    return Math.round((todayMs - prevMs) / 86_400_000);
+  }
+
+  private parseStreakState(tourStatus: any): {
+    current: number;
+    longest: number;
+    lastActivityDate: string | null;
+    freezes: number;
+    rewardedMilestones: number[];
+    freezeUsedOnDate: string | null;
+  } {
+    const raw =
+      tourStatus && typeof tourStatus === "object" && tourStatus.globalStreak && typeof tourStatus.globalStreak === "object"
+        ? tourStatus.globalStreak
+        : {};
+    return {
+      current: Math.max(0, Number(raw.current) || 0),
+      longest: Math.max(0, Number(raw.longest) || 0),
+      lastActivityDate: typeof raw.lastActivityDate === "string" ? raw.lastActivityDate : null,
+      freezes: Math.min(DatabaseStorage.STREAK_MAX_FREEZES, Math.max(0, Number(raw.freezes) || 0)),
+      rewardedMilestones: Array.isArray(raw.rewardedMilestones)
+        ? raw.rewardedMilestones.map(Number).filter((n: number) => !isNaN(n))
+        : [],
+      freezeUsedOnDate: typeof raw.freezeUsedOnDate === "string" ? raw.freezeUsedOnDate : null,
+    };
+  }
+
+  async getGlobalStreak(userId: number) {
+    const [user] = await this.db
+      .select({ tourStatus: users.tourStatus })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    const today = this.getBogotaDateString();
+    const state = this.parseStreakState(user?.tourStatus);
+    const gap = state.lastActivityDate ? this.diffDaysBogota(state.lastActivityDate, today) : 999;
+
+    const isActiveToday = gap === 0;
+    const isAtRisk = gap === 2 && state.freezes > 0 && state.current > 0;
+    const displayCurrent = gap <= 1 || isAtRisk ? state.current : 0;
+
+    const nextMilestone =
+      DatabaseStorage.STREAK_MILESTONES.find((m) => m.days > displayCurrent) ?? null;
+
+    return {
+      ...state,
+      current: displayCurrent,
+      isActiveToday,
+      isAtRisk,
+      nextMilestone,
+      freezeCost: DatabaseStorage.STREAK_FREEZE_COST,
+      maxFreezes: DatabaseStorage.STREAK_MAX_FREEZES,
+    };
+  }
+
+  async recordDailyActivity(userId: number) {
+    return await this.db.transaction(async (tx) => {
+      const [user] = await tx
+        .select({ id: users.id, tourStatus: users.tourStatus, hintCredits: users.hintCredits })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+
+      if (!user) {
+        return { current: 0, longest: 0, freezes: 0, bonusCredits: 0, usedFreeze: false };
+      }
+
+      const today = this.getBogotaDateString();
+      const baseTourStatus =
+        user.tourStatus && typeof user.tourStatus === "object" && !Array.isArray(user.tourStatus)
+          ? { ...(user.tourStatus as Record<string, any>) }
+          : {};
+      const state = this.parseStreakState(baseTourStatus);
+
+      if (state.lastActivityDate === today) {
+        return {
+          current: state.current,
+          longest: state.longest,
+          freezes: state.freezes,
+          bonusCredits: 0,
+          usedFreeze: false,
+        };
+      }
+
+      const gap = state.lastActivityDate ? this.diffDaysBogota(state.lastActivityDate, today) : 999;
+      let usedFreeze = false;
+
+      if (gap === 1) {
+        state.current += 1;
+      } else if (gap === 2 && state.freezes > 0 && state.current > 0) {
+        state.freezes -= 1;
+        state.freezeUsedOnDate = today;
+        state.current += 1;
+        usedFreeze = true;
+      } else {
+        state.current = 1;
+        state.rewardedMilestones = [];
+      }
+
+      state.longest = Math.max(state.longest, state.current);
+      state.lastActivityDate = today;
+
+      let bonusCredits = 0;
+      for (const milestone of DatabaseStorage.STREAK_MILESTONES) {
+        if (state.current >= milestone.days && !state.rewardedMilestones.includes(milestone.days)) {
+          bonusCredits += milestone.reward;
+          state.rewardedMilestones.push(milestone.days);
+        }
+      }
+
+      baseTourStatus.globalStreak = state;
+
+      await tx
+        .update(users)
+        .set({
+          tourStatus: baseTourStatus,
+          ...(bonusCredits > 0 ? { hintCredits: sql`${users.hintCredits} + ${bonusCredits}` } : {}),
+        })
+        .where(eq(users.id, userId));
+
+      return {
+        current: state.current,
+        longest: state.longest,
+        freezes: state.freezes,
+        bonusCredits,
+        usedFreeze,
+      };
+    });
+  }
+
+  async buyStreakFreeze(userId: number) {
+    return await this.db.transaction(async (tx) => {
+      const [user] = await tx
+        .select({ id: users.id, tourStatus: users.tourStatus, hintCredits: users.hintCredits })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+
+      if (!user) throw new Error("Usuario no encontrado.");
+
+      const baseTourStatus =
+        user.tourStatus && typeof user.tourStatus === "object" && !Array.isArray(user.tourStatus)
+          ? { ...(user.tourStatus as Record<string, any>) }
+          : {};
+      const state = this.parseStreakState(baseTourStatus);
+
+      if (state.freezes >= DatabaseStorage.STREAK_MAX_FREEZES) {
+        throw new Error(`Ya tienes el máximo de ${DatabaseStorage.STREAK_MAX_FREEZES} protectores activos.`);
+      }
+      if (user.hintCredits < DatabaseStorage.STREAK_FREEZE_COST) {
+        throw new Error(`Necesitas ${DatabaseStorage.STREAK_FREEZE_COST} créditos para comprar un Protector de Racha.`);
+      }
+
+      state.freezes += 1;
+      baseTourStatus.globalStreak = state;
+      const creditsRemaining = user.hintCredits - DatabaseStorage.STREAK_FREEZE_COST;
+
+      await tx
+        .update(users)
+        .set({
+          tourStatus: baseTourStatus,
+          hintCredits: creditsRemaining,
+        })
+        .where(eq(users.id, userId));
+
+      return {
+        freezes: state.freezes,
+        creditsRemaining,
+      };
+    });
   }
 
   // Training Persistence methods

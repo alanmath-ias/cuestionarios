@@ -16,7 +16,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Loader2, ArrowLeft, Trash2, Eye, Search, BookOpen, Coins, LogIn, Gift, Trophy, ChevronRight, MessageCircle, Sparkles, MoreVertical, Crown, Calendar, Zap } from "lucide-react";
+import { Loader2, ArrowLeft, Trash2, Eye, Search, BookOpen, Coins, LogIn, Gift, Trophy, ChevronRight, MessageCircle, Sparkles, MoreVertical, Crown, Calendar, Zap, Mail } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { AwardsDialog } from "@/components/dashboard/AwardsDialog";
 import { motion } from "framer-motion";
@@ -78,6 +78,8 @@ function UserActionsDropdown({
   onGiveBonus,
   onSendMessage,
   onDeleteUser,
+  onToggleWeeklyReport,
+  weeklyReportPending,
   canDelete,
 }: {
   user: any;
@@ -86,6 +88,8 @@ function UserActionsDropdown({
   onGiveBonus: () => void;
   onSendMessage: () => void;
   onDeleteUser: () => void;
+  onToggleWeeklyReport?: (enabled: boolean) => void;
+  weeklyReportPending?: boolean;
   canDelete: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -165,6 +169,28 @@ function UserActionsDropdown({
           <MessageCircle className="h-4 w-4 text-blue-400" />
           <span>Mensaje</span>
         </DropdownMenuItem>
+
+        {user.role === "parent" && onToggleWeeklyReport && (
+          <>
+            <DropdownMenuSeparator className="bg-white/10 my-1" />
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center justify-between gap-2 px-3 py-2 rounded hover:bg-indigo-500/10 transition-colors"
+              title="Enviar resumen semanal cada domingo a las 6:00 p. m."
+            >
+              <div className="flex items-center gap-2.5 text-sm text-slate-300">
+                <Mail className="h-4 w-4 text-indigo-400 shrink-0" />
+                <span className="leading-tight">Resumen semanal</span>
+              </div>
+              <Switch
+                checked={Boolean(user.weeklyReportEnabled)}
+                disabled={weeklyReportPending}
+                onCheckedChange={(checked) => onToggleWeeklyReport(checked)}
+                className="data-[state=checked]:bg-indigo-500 data-[state=unchecked]:bg-slate-700 scale-90 shrink-0"
+              />
+            </div>
+          </>
+        )}
 
         {canDelete && (
           <>
@@ -466,6 +492,26 @@ export default function UsersAdmin() {
     },
   });
 
+  const toggleWeeklyReportMutation = useMutation({
+    mutationFn: async ({ userId, weeklyReportEnabled }: { userId: number; weeklyReportEnabled: boolean }) => {
+      await apiRequest("PATCH", `/api/admin/users/${userId}/weekly-report-permission`, { weeklyReportEnabled });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+      toast({
+        title: "Resumen semanal actualizado",
+        description: "Se actualizó el envío dominical de correo para este padre.",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
   // Query to fetch the full profile for chest viewing
   const { data: chestProfile, isLoading: loadingChestProfile } = useQuery({
     queryKey: [`/api/social/profile/${chestUser?.id}`],
@@ -712,6 +758,13 @@ export default function UsersAdmin() {
                               } 
                             }));
                           }}
+                          onToggleWeeklyReport={(checked) => {
+                            toggleWeeklyReportMutation.mutate({
+                              userId: user.id,
+                              weeklyReportEnabled: checked,
+                            });
+                          }}
+                          weeklyReportPending={toggleWeeklyReportMutation.isPending}
                           onDeleteUser={() => setUserToDelete(user)}
                           canDelete={user.id !== 1 && user.id !== 2 && user.role !== "admin"}
                         />

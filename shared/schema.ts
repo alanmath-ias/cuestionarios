@@ -328,6 +328,8 @@ export const parents = pgTable("parents", {
 	userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
 	childId: integer("child_id").references(() => users.id, { onDelete: "cascade" }),
 	requestedChildName: varchar("requested_child_name", { length: 100 }),
+	weeklyReportEnabled: boolean("weekly_report_enabled").default(true).notNull(),
+	lastWeeklyReportAt: timestamp("last_weekly_report_at"),
 });
 
 export const questionReports = pgTable("question_reports", {
@@ -720,4 +722,19 @@ export type ManagedChallengeParticipant = typeof managedChallengeParticipants.$i
 export type InsertManagedChallengeParticipant = typeof managedChallengeParticipants.$inferInsert;
 export type NodeContentMapping = typeof nodeContentMappings.$inferSelect;
 export type InsertNodeContentMapping = typeof nodeContentMappings.$inferInsert;
+
+export const certificates = pgTable("certificates", {
+	id: serial("id").primaryKey().notNull(),
+	code: varchar("code", { length: 24 }).notNull().unique(),
+	userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	categoryId: integer("category_id").notNull().references(() => categories.id, { onDelete: "cascade" }),
+	gradeLevel: text("grade_level"),
+	title: text("title").notNull(),
+	averageScore: real("average_score").notNull(),
+	totalQuizzes: integer("total_quizzes").notNull(),
+	issuedAt: timestamp("issued_at").defaultNow().notNull(),
+});
+
+export type Certificate = typeof certificates.$inferSelect;
+export type InsertCertificate = typeof certificates.$inferInsert;
 

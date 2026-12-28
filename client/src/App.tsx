@@ -8,6 +8,7 @@ import QuizList from "@/pages/quiz-list";
 import ActiveQuiz from "@/pages/active-quiz";
 import QuizResults from "@/pages/quiz-results";
 import FreeQuizzes from "@/pages/free-quizzes";
+import CertificateView from "@/pages/CertificateView";
 import ProfilePage from "@/pages/profile";
 import UserReports from "@/pages/user-reports";
 import AuthPage from "@/pages/auth-page";
@@ -68,8 +69,8 @@ import { FloatingWhatsApp } from "@/components/ui/FloatingWhatsApp";
 import { VersionMonitor } from "@/components/layout/VersionMonitor";
 
 
-//Protectroute que permite el ingreso a cuestionarios publicos:
-const PUBLIC_QUIZZES = [1, 2, 3, 4, 278]; // IDs de los cuestionarios públicos
+//Protectroute que permite el ingreso a cuestionarios publicos (encuesta + diagnósticos de nivelación):
+const PUBLIC_QUIZZES = [68, 69, 72, 73, 278, 279, 280, 281, 282, 283, 285, 286]; // IDs de los cuestionarios públicos
 
 function ImpersonationBanner() {
   const { data: user } = useQuery<User>({ queryKey: ['/api/user'] });
@@ -292,6 +293,11 @@ function Router() {
       {/* Transmisión en vivo — Modo Espectador (sin autenticación obligatoria) */}
       <Route path="/quiz/live/:shareCode">
         {() => <LiveQuizSpectator />}
+      </Route>
+
+      {/* Certificados verificables públicos — sin autenticación */}
+      <Route path="/certificado/:code">
+        {() => <CertificateView />}
       </Route>
 
 

@@ -158,8 +158,50 @@ export interface IStorage {
 
   // ChiquiTest methods
   getChiquiQuestions(userId: number, categoryId: number): Promise<any[]>;
+  getActiveErrorNotebook(userId: number, categoryId?: number): Promise<{
+    totalActiveErrors: number;
+    byCategory: Array<{ categoryId: number; categoryName: string; count: number }>;
+    items: Array<{
+      questionId: number;
+      content: string;
+      imageUrl: string | null;
+      difficulty: number;
+      categoryId: number;
+      categoryName: string;
+      quizTitle: string;
+      failCount: number;
+      streakToGraduate: number;
+      lastFailedAt: string | null;
+    }>;
+  }>;
   saveChiquiResult(userId: number, categoryId: number, score: number, answers: any[]): Promise<void>;
   getChiquiResults(userId: number): Promise<any[]>;
+
+  // Global Streak & Freeze methods
+  getGlobalStreak(userId: number): Promise<{
+    current: number;
+    longest: number;
+    lastActivityDate: string | null;
+    freezes: number;
+    rewardedMilestones: number[];
+    freezeUsedOnDate: string | null;
+    isActiveToday: boolean;
+    isAtRisk: boolean;
+    nextMilestone: { days: number; reward: number } | null;
+    freezeCost: number;
+    maxFreezes: number;
+  }>;
+  recordDailyActivity(userId: number): Promise<{
+    current: number;
+    longest: number;
+    freezes: number;
+    bonusCredits: number;
+    usedFreeze: boolean;
+  }>;
+  buyStreakFreeze(userId: number): Promise<{
+    freezes: number;
+    creditsRemaining: number;
+  }>;
 
   // Training Persistence methods
   saveTrainingResult(userId: number, categoryId: number, score: number, totalQuestions: number, answers: any[], questionsData: any[], timeSpent?: number): Promise<void>;
@@ -869,8 +911,34 @@ export class MemStorage implements IStorage {
 
   // ChiquiTest methods
   async getChiquiQuestions(userId: number, categoryId: number): Promise<any[]> { return []; }
+  async getActiveErrorNotebook(userId: number, categoryId?: number) {
+    return { totalActiveErrors: 0, byCategory: [], items: [] };
+  }
   async saveChiquiResult(userId: number, categoryId: number, score: number, answers: any[]): Promise<void> { }
   async getChiquiResults(userId: number): Promise<any[]> { return []; }
+
+  // Global Streak & Freeze methods
+  async getGlobalStreak(userId: number) {
+    return {
+      current: 0,
+      longest: 0,
+      lastActivityDate: null,
+      freezes: 0,
+      rewardedMilestones: [],
+      freezeUsedOnDate: null,
+      isActiveToday: false,
+      isAtRisk: false,
+      nextMilestone: { days: 3, reward: 3 },
+      freezeCost: 15,
+      maxFreezes: 2,
+    };
+  }
+  async recordDailyActivity(userId: number) {
+    return { current: 0, longest: 0, freezes: 0, bonusCredits: 0, usedFreeze: false };
+  }
+  async buyStreakFreeze(userId: number) {
+    return { freezes: 0, creditsRemaining: 0 };
+  }
 
   // Training Persistence methods
   async saveTrainingResult(userId: number, categoryId: number, score: number, totalQuestions: number, answers: any[], questionsData: any[], timeSpent?: number): Promise<void> { }

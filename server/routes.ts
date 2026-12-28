@@ -42,14 +42,16 @@ import { createSubscriptionPreference, getPayment } from './mercadopago.js';
 
 //chat gpt dashboar personalizado
 import { User, studentAnswers } from "../shared/schema.js"; // Asegúrate de que este tipo esté bien definido
-import { userQuizzes, studentProgress, quizSubmissions, parents } from "../shared/schema.js";
+import { userQuizzes, studentProgress, quizSubmissions, parents, certificates } from "../shared/schema.js";
+import { desc } from "drizzle-orm";
 import nodemailer from "nodemailer";
 import crypto from "crypto";
 //import bcrypt from 'bcrypt';
 import passport from "passport";
 import { setupAuth } from "./auth.js";
 import { User as DrizzleUser } from "../shared/schema.js";
-import { sendWelcomeEmail } from "./email-utils.js";
+import { sendWelcomeEmail, sendCertificateEmail, sendWeeklyParentReportEmail } from "./email-utils.js";
+import { buildWeeklyStudentReport } from "./weekly-report-service.js";
 import { generateAiQuizData, cleanAiJson } from "./ai-utils.js";
 import { DuelServer } from "./duel-server.js";
 import { setupLiveQuizRoutes } from "./live-quiz-server.js";
@@ -92,6 +94,7 @@ type ProgressWithQuiz = typeof studentProgress.$inferSelect & {
 
 
 const publicQuizIds = [278, 279, 280, 281, 282, 283, 285, 286];
+const surveyPublicQuizIds = [68, 69, 72, 73]; // Tests de Lenguaje y Lógica usados por EncuestaPage (sin muestreo de dificultad)
 const COST_AI_QUIZ = 10;
 
 // ── Quiz Answer Reset Code ─────────────────────────────────────────────────────
@@ -570,6 +573,95 @@ export async function registerRoutes(app: Express): Promise<Server> {
         hintCredits: newCredits
       });
 
+      // Automatically issue mastery certificate & email it to the student on first completion
+      if (categoryId) {
+        (async () => {
+          try {
+            const parsedCatId = Number(categoryId);
+            if (isNaN(parsedCatId) || parsedCatId <= 0) return;
+            const normGrade = gradeKey ? String(gradeKey) : null;
+            const existingCert = await db
+              .select({ id: certificates.id })
+              .from(certificates)
+              .where(
+                and(
+                  eq(certificates.userId, userId),
+                  eq(certificates.categoryId, parsedCatId),
+                  normGrade ? eq(certificates.gradeLevel, normGrade) : isNull(certificates.gradeLevel)
+                )
+              )
+              .limit(1);
+            if (existingCert.length > 0) return;
+
+            const cat = await storage.getCategory(parsedCatId);
+            const completedRows = await db
+              .select({ score: studentProgress.score })
+              .from(studentProgress)
+              .innerJoin(quizzes, eq(studentProgress.quizId, quizzes.id))
+              .where(
+                and(
+                  eq(studentProgress.userId, userId),
+                  eq(quizzes.categoryId, parsedCatId),
+                  eq(studentProgress.status, "completed")
+                )
+              );
+            const validScores = completedRows
+              .map((r) => Number(r.score))
+              .filter((s) => !isNaN(s) && s >= 0);
+            const avgScore =
+              validScores.length > 0
+                ? Number((validScores.reduce((a, b) => a + b, 0) / validScores.length).toFixed(1))
+                : 10.0;
+
+            const certTitle = normGrade
+              ? `${cat?.name || "Materia"} — ${normGrade}`
+              : cat?.name || "Maestría AlanMath";
+
+            const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+            const year = new Date().getFullYear();
+            let certCode = `AM-${year}-${Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("")}`;
+            for (let attempt = 0; attempt < 5; attempt++) {
+              const collision = await db
+                .select({ id: certificates.id })
+                .from(certificates)
+                .where(eq(certificates.code, certCode))
+                .limit(1);
+              if (collision.length === 0) break;
+              certCode = `AM-${year}-${Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("")}`;
+            }
+
+            const [createdCert] = await db
+              .insert(certificates)
+              .values({
+                code: certCode,
+                userId,
+                categoryId: parsedCatId,
+                gradeLevel: normGrade,
+                title: certTitle.slice(0, 160),
+                averageScore: avgScore,
+                totalQuizzes: completedRows.length,
+              })
+              .returning();
+
+            const baseUrl = process.env.PUBLIC_APP_URL || process.env.FRONTEND_URL || "https://app.alanmath.com";
+            const verifyUrl = `${baseUrl.replace(/\/$/, "")}/certificado/${createdCert.code}`;
+
+            if (updatedUser.email) {
+              await sendCertificateEmail(updatedUser.email, {
+                studentName: updatedUser.name || updatedUser.username,
+                title: createdCert.title,
+                code: createdCert.code,
+                averageScore: createdCert.averageScore,
+                totalQuizzes: createdCert.totalQuizzes,
+                verifyUrl,
+              });
+            }
+          } catch (certErr) {
+            console.error("Auto-issue certificate error:", certErr);
+          }
+        })();
+      }
+
       const { password: _, ...userWithoutPassword } = updatedUser;
       res.json(userWithoutPassword);
     } catch (error) {
@@ -794,6 +886,95 @@ export async function registerRoutes(app: Express): Promise<Server> {
         tourStatus,
         hintCredits: newCredits
       });
+
+      // Automatically issue mastery certificate & email it to the student on first completion
+      if (categoryId) {
+        (async () => {
+          try {
+            const parsedCatId = Number(catId);
+            if (isNaN(parsedCatId) || parsedCatId <= 0) return;
+            const normGrade: string | null = null;
+            const existingCert = await db
+              .select({ id: certificates.id })
+              .from(certificates)
+              .where(
+                and(
+                  eq(certificates.userId, userId),
+                  eq(certificates.categoryId, parsedCatId),
+                  normGrade ? eq(certificates.gradeLevel, normGrade) : isNull(certificates.gradeLevel)
+                )
+              )
+              .limit(1);
+            if (existingCert.length > 0) return;
+
+            const cat = await storage.getCategory(parsedCatId);
+            const completedRows = await db
+              .select({ score: studentProgress.score })
+              .from(studentProgress)
+              .innerJoin(quizzes, eq(studentProgress.quizId, quizzes.id))
+              .where(
+                and(
+                  eq(studentProgress.userId, userId),
+                  eq(quizzes.categoryId, parsedCatId),
+                  eq(studentProgress.status, "completed")
+                )
+              );
+            const validScores = completedRows
+              .map((r) => Number(r.score))
+              .filter((s) => !isNaN(s) && s >= 0);
+            const avgScore =
+              validScores.length > 0
+                ? Number((validScores.reduce((a, b) => a + b, 0) / validScores.length).toFixed(1))
+                : 10.0;
+
+            const certTitle = normGrade
+              ? `${cat?.name || "Materia"} — ${normGrade}`
+              : cat?.name || "Maestría AlanMath";
+
+            const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+            const year = new Date().getFullYear();
+            let certCode = `AM-${year}-${Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("")}`;
+            for (let attempt = 0; attempt < 5; attempt++) {
+              const collision = await db
+                .select({ id: certificates.id })
+                .from(certificates)
+                .where(eq(certificates.code, certCode))
+                .limit(1);
+              if (collision.length === 0) break;
+              certCode = `AM-${year}-${Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("")}`;
+            }
+
+            const [createdCert] = await db
+              .insert(certificates)
+              .values({
+                code: certCode,
+                userId,
+                categoryId: parsedCatId,
+                gradeLevel: normGrade,
+                title: certTitle.slice(0, 160),
+                averageScore: avgScore,
+                totalQuizzes: completedRows.length,
+              })
+              .returning();
+
+            const baseUrl = process.env.PUBLIC_APP_URL || process.env.FRONTEND_URL || "https://app.alanmath.com";
+            const verifyUrl = `${baseUrl.replace(/\/$/, "")}/certificado/${createdCert.code}`;
+
+            if (updatedUser.email) {
+              await sendCertificateEmail(updatedUser.email, {
+                studentName: updatedUser.name || updatedUser.username,
+                title: createdCert.title,
+                code: createdCert.code,
+                averageScore: createdCert.averageScore,
+                totalQuizzes: createdCert.totalQuizzes,
+                verifyUrl,
+              });
+            }
+          } catch (certErr) {
+            console.error("Auto-issue certificate error:", certErr);
+          }
+        })();
+      }
 
       const { password: _, ...userWithoutPassword } = updatedUser;
       res.json({ success: true, user: userWithoutPassword });
@@ -1501,6 +1682,706 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
     }
   });
 
+  // Create custom exam / simulacro from selected roadmap nodes (Real AlanMath question bank)
+  apiRouter.post("/quizzes/create-from-nodes", requireAuth, async (req: Request, res: Response) => {
+    const userId = req.session.userId!;
+    try {
+      const { categoryId, title, topics, questionCount, timeLimitMinutes } = req.body as {
+        categoryId: number;
+        title?: string;
+        topics: Array<{ nodeId: string; label: string; subcategoryIds?: number[]; quizIds?: number[] }>;
+        questionCount?: number;
+        timeLimitMinutes?: number;
+      };
+
+      const parsedCatId = Number(categoryId);
+      if (isNaN(parsedCatId) || parsedCatId <= 0) {
+        return res.status(400).json({ message: "Categoría inválida." });
+      }
+      if (!Array.isArray(topics) || topics.length === 0 || topics.length > 8) {
+        return res.status(400).json({ message: "Debes seleccionar entre 1 y 8 temas o dominios." });
+      }
+
+      const targetCount = Math.min(25, Math.max(5, Number(questionCount) || 15));
+      const clampedMinutes = Math.min(90, Math.max(5, Number(timeLimitMinutes) || 25));
+
+      // Shield against out-of-sync sequences after manual imports
+      await storage.synchronizeSequences();
+
+      const seenQuestionIds = new Set<number>();
+      const topicPools: Array<{ label: string; questions: any[] }> = [];
+
+      for (const topic of topics) {
+        const subIds = Array.isArray(topic.subcategoryIds)
+          ? Array.from(new Set(topic.subcategoryIds.map(Number).filter((n) => !isNaN(n) && n > 0)))
+          : [];
+        const explicitQuizIds = Array.isArray(topic.quizIds)
+          ? Array.from(new Set(topic.quizIds.map(Number).filter((n) => !isNaN(n) && n > 0)))
+          : [];
+
+        const matchedQuizIds = new Set<number>();
+        if (subIds.length > 0) {
+          const rows = await db
+            .select({ id: quizzes.id })
+            .from(quizzes)
+            .where(and(inArray(quizzes.subcategoryId, subIds), eq(quizzes.isAiGenerated, false)));
+          rows.forEach((r) => matchedQuizIds.add(r.id));
+        }
+        if (explicitQuizIds.length > 0) {
+          const rows = await db
+            .select({ id: quizzes.id })
+            .from(quizzes)
+            .where(and(inArray(quizzes.id, explicitQuizIds), eq(quizzes.isAiGenerated, false)));
+          rows.forEach((r) => matchedQuizIds.add(r.id));
+        }
+
+        const quizIdArr = Array.from(matchedQuizIds);
+        if (quizIdArr.length === 0) continue;
+
+        const qRows = await db
+          .select()
+          .from(questionsTable)
+          .where(inArray(questionsTable.quizId, quizIdArr));
+
+        // Fisher-Yates shuffle
+        const shuffled = [...qRows];
+        for (let i = shuffled.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+        }
+
+        const uniqueForTopic: any[] = [];
+        for (const q of shuffled) {
+          if (!seenQuestionIds.has(q.id)) {
+            seenQuestionIds.add(q.id);
+            uniqueForTopic.push(q);
+          }
+        }
+        if (uniqueForTopic.length > 0) {
+          topicPools.push({ label: String(topic.label || "Tema").trim(), questions: uniqueForTopic });
+        }
+      }
+
+      if (topicPools.length === 0) {
+        return res.status(404).json({
+          message: "Los nodos seleccionados aún no tienen preguntas disponibles en el banco.",
+        });
+      }
+
+      // Proportional round-robin selection across topics
+      const selected: Array<{ question: any; sourceTopic: string }> = [];
+      let round = 0;
+      let addedInRound = true;
+      while (selected.length < targetCount && addedInRound) {
+        addedInRound = false;
+        for (const pool of topicPools) {
+          if (selected.length >= targetCount) break;
+          if (round < pool.questions.length) {
+            selected.push({ question: pool.questions[round], sourceTopic: pool.label });
+            addedInRound = true;
+          }
+        }
+        round++;
+      }
+
+      const sourceQuestionIds = selected.map((s) => s.question.id);
+      const sourceAnswers = await db
+        .select()
+        .from(answers)
+        .where(inArray(answers.questionId, sourceQuestionIds));
+
+      const answersByQuestion = new Map<number, typeof sourceAnswers>();
+      for (const a of sourceAnswers) {
+        const list = answersByQuestion.get(a.questionId) || [];
+        list.push(a);
+        answersByQuestion.set(a.questionId, list);
+      }
+
+      const topicLabels = topics.map((t) => String(t.label || "Tema").trim()).filter(Boolean);
+      const rawTitle =
+        title && String(title).trim().length > 0
+          ? String(title).trim()
+          : `Simulacro: ${topicLabels.slice(0, 3).join(" · ")}${topicLabels.length > 3 ? ` (+${topicLabels.length - 3})` : ""}`;
+      const finalTitle = rawTitle.slice(0, 120);
+      const finalDescription = `Simulacro personalizado generado desde el mapa (${topicLabels.join(", ")}).`.slice(0, 480);
+
+      const newQuiz = await db.transaction(async (tx) => {
+        const [createdQuiz] = await tx
+          .insert(quizzes)
+          .values({
+            title: finalTitle,
+            description: finalDescription,
+            categoryId: parsedCatId,
+            subcategoryId: null, // Keep out of the map
+            totalQuestions: selected.length,
+            timeLimit: clampedMinutes * 60,
+            difficulty: "medium",
+            isPublic: false,
+            isAiGenerated: false,
+            createdByUserId: userId,
+            sortOrder: 999,
+          })
+          .returning();
+
+        for (const item of selected) {
+          const orig = item.question;
+          const origVars =
+            orig.variables && typeof orig.variables === "object" && !Array.isArray(orig.variables)
+              ? orig.variables
+              : {};
+
+          const [createdQuestion] = await tx
+            .insert(questionsTable)
+            .values({
+              quizId: createdQuiz.id,
+              content: orig.content,
+              type: orig.type,
+              difficulty: orig.difficulty,
+              points: orig.points,
+              imageUrl: orig.imageUrl,
+              hint1: orig.hint1,
+              hint2: orig.hint2,
+              hint3: orig.hint3,
+              explanation: orig.explanation,
+              variables: { ...origVars, sourceTopic: item.sourceTopic },
+            })
+            .returning();
+
+          const origAnswers = answersByQuestion.get(orig.id) || [];
+          if (origAnswers.length > 0) {
+            await tx.insert(answers).values(
+              origAnswers.map((a) => ({
+                questionId: createdQuestion.id,
+                content: a.content,
+                isCorrect: a.isCorrect,
+                explanation: a.explanation,
+              }))
+            );
+          }
+        }
+
+        return createdQuiz;
+      });
+
+      res.status(201).json({
+        quizId: newQuiz.id,
+        totalQuestions: selected.length,
+        message: "¡Simulacro creado con éxito!",
+      });
+    } catch (error) {
+      console.error("Create exam from nodes error:", error);
+      res.status(500).json({
+        message: error instanceof Error ? error.message : "Error al crear el simulacro desde el mapa.",
+      });
+    }
+  });
+
+  // Error Notebook ("Zona de Revancha"): list active un-graduated errors
+  apiRouter.get("/user/error-notebook", requireAuth, async (req: Request, res: Response) => {
+    const userId = req.session.userId!;
+    try {
+      const catParam = req.query.categoryId ? Number(req.query.categoryId) : undefined;
+      const categoryId = catParam && !isNaN(catParam) && catParam > 0 ? catParam : undefined;
+      const notebook = await storage.getActiveErrorNotebook(userId, categoryId);
+      res.json(notebook);
+    } catch (error) {
+      console.error("Error fetching error notebook:", error);
+      res.status(500).json({ message: "Error al cargar el cuaderno de errores." });
+    }
+  });
+
+  // Global daily streak + freeze endpoints
+  apiRouter.get("/user/streak", requireAuth, async (req: Request, res: Response) => {
+    let targetUserId = req.session.userId!;
+    try {
+      const requestedId = req.query.user_id ? Number(req.query.user_id) : null;
+      if (requestedId && !isNaN(requestedId) && requestedId !== targetUserId) {
+        const caller = await storage.getUser(targetUserId);
+        if (caller?.role === "admin" || caller?.role === "parent" || caller?.role === "teacher") {
+          targetUserId = requestedId;
+        }
+      }
+      const streak = await storage.getGlobalStreak(targetUserId);
+      res.json(streak);
+    } catch (error) {
+      console.error("Error fetching global streak:", error);
+      res.status(500).json({ message: "Error al cargar la racha diaria." });
+    }
+  });
+
+  apiRouter.post("/user/streak/buy-freeze", requireAuth, async (req: Request, res: Response) => {
+    const userId = req.session.userId!;
+    try {
+      const result = await storage.buyStreakFreeze(userId);
+      res.json({
+        ...result,
+        message: "¡Protector de Racha adquirido!",
+      });
+    } catch (error: any) {
+      res.status(400).json({
+        message: error instanceof Error ? error.message : "No se pudo comprar el Protector de Racha.",
+      });
+    }
+  });
+
+  // --- Verifiable Mastery Certificates (Phase 4) ---
+  const generateCertCode = (): string => {
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const year = new Date().getFullYear();
+    let suffix = "";
+    for (let i = 0; i < 4; i++) {
+      suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+    return `AM-${year}-${suffix}`;
+  };
+
+  apiRouter.post("/certificates/claim", requireAuth, async (req: Request, res: Response) => {
+    const userId = req.session.userId!;
+    try {
+      const { categoryId, gradeLevel, title, averageScore, totalQuizzes, clientCompleted } = req.body as {
+        categoryId: number;
+        gradeLevel?: string | null;
+        title?: string;
+        averageScore?: number;
+        totalQuizzes?: number;
+        clientCompleted?: boolean;
+      };
+
+      const parsedCatId = Number(categoryId);
+      if (isNaN(parsedCatId) || parsedCatId <= 0) {
+        return res.status(400).json({ message: "Categoría inválida." });
+      }
+      const normalizedGrade = gradeLevel && String(gradeLevel).trim() ? String(gradeLevel).trim() : null;
+
+      // Return existing certificate if already issued (idempotent)
+      const existingRows = await db
+        .select()
+        .from(certificates)
+        .where(
+          and(
+            eq(certificates.userId, userId),
+            eq(certificates.categoryId, parsedCatId),
+            normalizedGrade ? eq(certificates.gradeLevel, normalizedGrade) : isNull(certificates.gradeLevel)
+          )
+        )
+        .limit(1);
+
+      if (existingRows.length > 0) {
+        return res.json(existingRows[0]);
+      }
+
+      // Check completion eligibility
+      const user = await storage.getUser(userId);
+      if (!user) return res.status(404).json({ message: "Usuario no encontrado." });
+
+      const tourStatus = (user.tourStatus && typeof user.tourStatus === "object" ? user.tourStatus : {}) as Record<string, any>;
+      const completedMaps = (tourStatus.completedMaps && typeof tourStatus.completedMaps === "object" ? tourStatus.completedMaps : {}) as Record<string, any>;
+
+      const isCompletedInTour = normalizedGrade
+        ? Boolean(completedMaps[normalizedGrade] || completedMaps[`${parsedCatId}_${normalizedGrade}`])
+        : Boolean(completedMaps[parsedCatId] || completedMaps[String(parsedCatId)]);
+
+      const completedRows = await db
+        .select({
+          score: studentProgress.score,
+        })
+        .from(studentProgress)
+        .innerJoin(quizzes, eq(studentProgress.quizId, quizzes.id))
+        .where(
+          and(
+            eq(studentProgress.userId, userId),
+            eq(quizzes.categoryId, parsedCatId),
+            eq(studentProgress.status, "completed")
+          )
+        );
+
+      const isAdminUser = user.role === "admin";
+      if (!isAdminUser && !isCompletedInTour && !(clientCompleted && completedRows.length > 0)) {
+        return res.status(403).json({
+          message: "Debes completar el 100% de esta materia o grado para obtener tu certificado oficial.",
+        });
+      }
+
+      const category = await storage.getCategory(parsedCatId);
+      const validScores = completedRows
+        .map((r) => Number(r.score))
+        .filter((s) => !isNaN(s) && s >= 0);
+      const serverAvg =
+        validScores.length > 0
+          ? Number((validScores.reduce((acc, s) => acc + s, 0) / validScores.length).toFixed(1))
+          : 0;
+
+      const finalAvg =
+        typeof averageScore === "number" && !isNaN(averageScore) && averageScore > 0
+          ? Number(averageScore.toFixed(1))
+          : serverAvg || 10.0;
+      const finalTotalQuizzes =
+        typeof totalQuizzes === "number" && totalQuizzes > 0
+          ? Math.round(totalQuizzes)
+          : completedRows.length;
+      const finalTitle =
+        (title && String(title).trim()) ||
+        (normalizedGrade ? `${category?.name || "Materia"} (${normalizedGrade})` : category?.name || "Maestría AlanMath");
+
+      // Generate unique code with retry
+      let certCode = generateCertCode();
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const collision = await db
+          .select({ id: certificates.id })
+          .from(certificates)
+          .where(eq(certificates.code, certCode))
+          .limit(1);
+        if (collision.length === 0) break;
+        certCode = generateCertCode();
+      }
+
+      const [created] = await db
+        .insert(certificates)
+        .values({
+          code: certCode,
+          userId,
+          categoryId: parsedCatId,
+          gradeLevel: normalizedGrade,
+          title: finalTitle.slice(0, 160),
+          averageScore: finalAvg,
+          totalQuizzes: finalTotalQuizzes,
+        })
+        .returning();
+
+      // Send certificate email on newly issued certificate (non-blocking)
+      if (user.email) {
+        const baseUrl = process.env.PUBLIC_APP_URL || process.env.FRONTEND_URL || "https://app.alanmath.com";
+        const verifyUrl = `${baseUrl.replace(/\/$/, "")}/certificado/${created.code}`;
+        sendCertificateEmail(user.email, {
+          studentName: user.name || user.username,
+          title: created.title,
+          code: created.code,
+          averageScore: created.averageScore,
+          totalQuizzes: created.totalQuizzes,
+          verifyUrl,
+        }).catch((e) => console.error("Certificate email error on claim:", e));
+      }
+
+      res.status(201).json(created);
+    } catch (error) {
+      console.error("Error claiming certificate:", error);
+      res.status(500).json({ message: "No se pudo emitir el certificado." });
+    }
+  });
+
+  apiRouter.get("/user/certificates", requireAuth, async (req: Request, res: Response) => {
+    const userId = req.session.userId!;
+    try {
+      const rows = await db
+        .select({
+          id: certificates.id,
+          code: certificates.code,
+          categoryId: certificates.categoryId,
+          gradeLevel: certificates.gradeLevel,
+          title: certificates.title,
+          averageScore: certificates.averageScore,
+          totalQuizzes: certificates.totalQuizzes,
+          issuedAt: certificates.issuedAt,
+          categoryName: categories.name,
+        })
+        .from(certificates)
+        .innerJoin(categories, eq(certificates.categoryId, categories.id))
+        .where(eq(certificates.userId, userId))
+        .orderBy(desc(certificates.issuedAt));
+
+      res.json(rows);
+    } catch (error) {
+      console.error("Error fetching user certificates:", error);
+      res.status(500).json({ message: "Error al cargar certificados." });
+    }
+  });
+
+  // --- Weekly Parent Report Preferences & Test Send (Phase 5) ---
+  apiRouter.patch("/parent/weekly-report-preference", requireAuth, async (req: Request, res: Response) => {
+    const userId = req.session.userId!;
+    try {
+      const { enabled } = req.body as { enabled?: boolean };
+      if (typeof enabled !== "boolean") {
+        return res.status(400).json({ message: "El valor 'enabled' debe ser booleano." });
+      }
+      const [updated] = await db
+        .update(parents)
+        .set({ weeklyReportEnabled: enabled })
+        .where(eq(parents.userId, userId))
+        .returning({ weeklyReportEnabled: parents.weeklyReportEnabled });
+
+      if (!updated) {
+        return res.status(404).json({ message: "No se encontró registro de padre para este usuario." });
+      }
+
+      res.json({ weeklyReportEnabled: updated.weeklyReportEnabled });
+    } catch (error) {
+      console.error("Error updating parent weekly report preference:", error);
+      res.status(500).json({ message: "Error al actualizar la preferencia." });
+    }
+  });
+
+  apiRouter.patch("/admin/users/:userId/weekly-report-permission", requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const targetUserId = parseInt(req.params.userId, 10);
+      const { weeklyReportEnabled } = req.body as { weeklyReportEnabled?: boolean };
+      if (isNaN(targetUserId) || typeof weeklyReportEnabled !== "boolean") {
+        return res.status(400).json({ message: "Parámetros inválidos." });
+      }
+
+      const [existingParent] = await db
+        .select({ id: parents.id })
+        .from(parents)
+        .where(eq(parents.userId, targetUserId))
+        .limit(1);
+
+      if (!existingParent) {
+        const targetUser = await storage.getUser(targetUserId);
+        if (!targetUser || targetUser.role !== "parent") {
+          return res.status(404).json({ message: "Este usuario no es una cuenta de padre vinculada." });
+        }
+        await db.insert(parents).values({
+          name: targetUser.name || targetUser.username,
+          userId: targetUserId,
+          weeklyReportEnabled,
+        });
+      } else {
+        await db
+          .update(parents)
+          .set({ weeklyReportEnabled })
+          .where(eq(parents.userId, targetUserId));
+      }
+
+      res.json({ userId: targetUserId, weeklyReportEnabled });
+    } catch (error) {
+      console.error("Error updating admin weekly report toggle:", error);
+      res.status(500).json({ message: "Error al actualizar el interruptor del resumen semanal." });
+    }
+  });
+
+  apiRouter.get("/admin/weekly-reports/parents", requireAdmin, async (_req: Request, res: Response) => {
+    try {
+      const rows = await db
+        .select({
+          parentId: parents.id,
+          parentUserId: parents.userId,
+          parentName: parents.name,
+          childId: parents.childId,
+          weeklyReportEnabled: parents.weeklyReportEnabled,
+          lastWeeklyReportAt: parents.lastWeeklyReportAt,
+          parentEmail: users.email,
+        })
+        .from(parents)
+        .innerJoin(users, eq(parents.userId, users.id));
+      res.json(rows);
+    } catch (error) {
+      console.error("Error listing parent weekly report configs:", error);
+      res.status(500).json({ message: "Error al cargar la lista de padres." });
+    }
+  });
+
+  apiRouter.post("/admin/weekly-reports/test-send", requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const { childId, toEmail, parentName } = req.body as {
+        childId?: number;
+        toEmail?: string;
+        parentName?: string;
+      };
+      const parsedChildId = Number(childId);
+      if (isNaN(parsedChildId) || parsedChildId <= 0) {
+        return res.status(400).json({ message: "Selecciona un estudiante válido." });
+      }
+
+      const adminUser = req.session.userId ? await storage.getUser(req.session.userId) : null;
+      const recipientEmail = (toEmail && String(toEmail).trim()) || adminUser?.email || "";
+      if (!recipientEmail) {
+        return res.status(400).json({ message: "Ingresa un correo destino válido." });
+      }
+
+      const report = await buildWeeklyStudentReport(
+        parsedChildId,
+        (parentName && String(parentName).trim()) || "Padre/Madre (Prueba)"
+      );
+      if (!report) {
+        return res.status(404).json({ message: "No se encontró el estudiante." });
+      }
+
+      const sent = await sendWeeklyParentReportEmail(recipientEmail, report);
+      if (!sent) {
+        return res.status(500).json({ message: "No se pudo enviar el correo (revisa SMTP en .env)." });
+      }
+
+      res.json({ ok: true, to: recipientEmail, studentName: report.studentName });
+    } catch (error) {
+      console.error("Error sending test weekly report:", error);
+      res.status(500).json({ message: "Error al enviar el correo de prueba." });
+    }
+  });
+
+  apiRouter.get("/public/certificates/:code", async (req: Request, res: Response) => {
+    try {
+      const code = String(req.params.code || "").trim().toUpperCase();
+      if (!code) return res.status(400).json({ message: "Código inválido." });
+
+      const rows = await db
+        .select({
+          code: certificates.code,
+          title: certificates.title,
+          gradeLevel: certificates.gradeLevel,
+          averageScore: certificates.averageScore,
+          totalQuizzes: certificates.totalQuizzes,
+          issuedAt: certificates.issuedAt,
+          studentName: users.name,
+          categoryName: categories.name,
+        })
+        .from(certificates)
+        .innerJoin(users, eq(certificates.userId, users.id))
+        .innerJoin(categories, eq(certificates.categoryId, categories.id))
+        .where(eq(certificates.code, code))
+        .limit(1);
+
+      if (rows.length === 0) {
+        return res.status(404).json({ message: "Certificado no encontrado." });
+      }
+
+      res.json(rows[0]);
+    } catch (error) {
+      console.error("Error verifying certificate:", error);
+      res.status(500).json({ message: "Error al verificar el certificado." });
+    }
+  });
+
+  // Create a private review quiz from active error notebook items
+  apiRouter.post("/quizzes/create-error-review", requireAuth, async (req: Request, res: Response) => {
+    const userId = req.session.userId!;
+    try {
+      const { categoryId, questionCount } = req.body as {
+        categoryId?: number | null;
+        questionCount?: number;
+      };
+      const parsedCatId =
+        categoryId !== null && categoryId !== undefined && !isNaN(Number(categoryId)) && Number(categoryId) > 0
+          ? Number(categoryId)
+          : undefined;
+      const targetCount = Math.min(12, Math.max(3, Number(questionCount) || 8));
+
+      const notebook = await storage.getActiveErrorNotebook(userId, parsedCatId);
+      if (notebook.items.length === 0) {
+        return res.status(404).json({
+          message: "¡Genial! No tienes errores activos pendientes por repasar.",
+        });
+      }
+
+      const selectedItems = notebook.items.slice(0, targetCount);
+      const selectedQIds = selectedItems.map((it) => it.questionId);
+
+      const sourceQuestions = await db
+        .select()
+        .from(questionsTable)
+        .where(inArray(questionsTable.id, selectedQIds));
+      const questionById = new Map(sourceQuestions.map((q) => [q.id, q]));
+
+      const sourceAnswers = await db
+        .select()
+        .from(answers)
+        .where(inArray(answers.questionId, selectedQIds));
+      const answersByQuestion = new Map<number, typeof sourceAnswers>();
+      for (const a of sourceAnswers) {
+        const list = answersByQuestion.get(a.questionId) || [];
+        list.push(a);
+        answersByQuestion.set(a.questionId, list);
+      }
+
+      const orderedToClone = selectedItems
+        .map((it) => ({ item: it, orig: questionById.get(it.questionId) }))
+        .filter((x): x is { item: typeof selectedItems[number]; orig: typeof sourceQuestions[number] } => Boolean(x.orig));
+
+      if (orderedToClone.length === 0) {
+        return res.status(404).json({ message: "No se encontraron preguntas válidas para clonar." });
+      }
+
+      await storage.synchronizeSequences();
+
+      const finalCategoryId = parsedCatId || orderedToClone[0].item.categoryId;
+      const catLabel = parsedCatId
+        ? orderedToClone[0].item.categoryName
+        : null;
+      const title = catLabel
+        ? `Revancha de Errores: ${catLabel}`
+        : `Zona de Revancha: Mis Errores`;
+
+      const newQuiz = await db.transaction(async (tx) => {
+        const [createdQuiz] = await tx
+          .insert(quizzes)
+          .values({
+            title: title.slice(0, 120),
+            description: "Cuestionario de repaso espaciado armado automáticamente con tus preguntas falladas pendientes por dominar.",
+            categoryId: finalCategoryId,
+            subcategoryId: null, // Never pollutes maps
+            totalQuestions: orderedToClone.length,
+            timeLimit: Math.max(10, orderedToClone.length * 2) * 60,
+            difficulty: "medium",
+            isPublic: false,
+            isAiGenerated: false,
+            createdByUserId: userId,
+            sortOrder: 999,
+          })
+          .returning();
+
+        for (const { item, orig } of orderedToClone) {
+          const origVars =
+            orig.variables && typeof orig.variables === "object" && !Array.isArray(orig.variables)
+              ? orig.variables
+              : {};
+
+          const [createdQuestion] = await tx
+            .insert(questionsTable)
+            .values({
+              quizId: createdQuiz.id,
+              content: orig.content,
+              type: orig.type,
+              difficulty: orig.difficulty,
+              points: orig.points,
+              imageUrl: orig.imageUrl,
+              hint1: orig.hint1,
+              hint2: orig.hint2,
+              hint3: orig.hint3,
+              explanation: orig.explanation,
+              variables: {
+                ...origVars,
+                sourceQuestionId: orig.id,
+                sourceTopic: item.categoryName,
+              },
+            })
+            .returning();
+
+          const origAnswers = answersByQuestion.get(orig.id) || [];
+          if (origAnswers.length > 0) {
+            await tx.insert(answers).values(
+              origAnswers.map((a) => ({
+                questionId: createdQuestion.id,
+                content: a.content,
+                isCorrect: a.isCorrect,
+                explanation: a.explanation,
+              }))
+            );
+          }
+        }
+
+        return createdQuiz;
+      });
+
+      res.status(201).json({
+        quizId: newQuiz.id,
+        totalQuestions: orderedToClone.length,
+        message: "¡Cuestionario de revancha listo!",
+      });
+    } catch (error) {
+      console.error("Create error review quiz error:", error);
+      res.status(500).json({ message: "Error al crear el cuestionario de revancha." });
+    }
+  });
+
   // Encuesta Feedback Endpoint
   apiRouter.post("/encuesta-feedback", async (req: Request, res: Response) => {
     try {
@@ -1570,10 +2451,27 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
   // Get all users (Admin only) - Legacy and New Aliases
   const getAllUsersHandler = async (req: Request, res: Response) => {
     try {
-      const users = await storage.getUsers();
-      const safeUsers = users.map(user => {
+      const usersList = await storage.getUsers();
+      const parentRows = await db
+        .select({
+          userId: parents.userId,
+          childId: parents.childId,
+          weeklyReportEnabled: parents.weeklyReportEnabled,
+          lastWeeklyReportAt: parents.lastWeeklyReportAt,
+        })
+        .from(parents);
+      const parentByUserId = new Map(parentRows.map((p) => [p.userId, p]));
+
+      const safeUsers = usersList.map((user) => {
         const { password: _, ...userWithoutPassword } = user;
-        return userWithoutPassword;
+        const pRow = parentByUserId.get(user.id);
+        return {
+          ...userWithoutPassword,
+          weeklyReportEnabled: pRow ? Boolean(pRow.weeklyReportEnabled) : false,
+          parentChildId: pRow?.childId ?? null,
+          lastWeeklyReportAt: pRow?.lastWeeklyReportAt ?? null,
+          hasParentRecord: Boolean(pRow),
+        };
       });
       res.json(safeUsers);
     } catch (error) {
@@ -2374,6 +3272,7 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
       
       // Save detailed result for persistence/review
       await storage.saveTrainingResult(userId, categoryId, finalScore, totalQuestions || 0, answers || [], questionsData || [], timeSpent);
+      storage.recordDailyActivity(userId).catch((e) => console.error("Streak update error (training):", e));
 
       // Reward logic (3 times per day per category)
       const dailyCount = await storage.getDailyTrainingRewardCount(userId, categoryId);
@@ -2848,7 +3747,7 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
     }
 
     // Check authentication
-    if (!req.session.userId && !publicQuizIds.includes(quizId)) {
+    if (!req.session.userId && !publicQuizIds.includes(quizId) && !surveyPublicQuizIds.includes(quizId)) {
       return res.status(401).json({ message: "Authentication required" });
     }
 
@@ -3070,6 +3969,7 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
     try {
       const { categoryId, score, answers } = req.body;
       await storage.saveChiquiResult(userId, categoryId, score, answers || []);
+      storage.recordDailyActivity(userId).catch((e) => console.error("Streak update error (chiqui):", e));
       res.json({ message: "Resultado guardado correctamente" });
     } catch (error) {
       console.error("Error saving chiquitest result:", error);
@@ -3281,6 +4181,7 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
 
         // Si se completó (y no estaba completo antes), guardar en quizSubmissions y dar crédito
         if (progressForStorage.status === 'completed' && existingProgress.status !== 'completed') {
+          storage.recordDailyActivity(userId).catch((e) => console.error("Streak update error (quiz update):", e));
           // PASO 1: Si el cliente envía finalAnswers, hacer upsert antes de recalcular
           // Esto previene el race condition donde la última respuesta aún no llegó al servidor
           const clientFinalAnswers = Array.isArray(req.body.finalAnswers) ? req.body.finalAnswers : null;
@@ -3377,6 +4278,7 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
 
       // Si se completó, guardar en quizSubmissions y dar crédito
       if (progressForStorage.status === 'completed') {
+        storage.recordDailyActivity(userId).catch((e) => console.error("Streak update error (quiz create):", e));
         // PASO 1: Si el cliente envía finalAnswers, hacer upsert antes de recalcular
         const clientFinalAnswers2 = Array.isArray(req.body.finalAnswers) ? req.body.finalAnswers : null;
         if (clientFinalAnswers2 && clientFinalAnswers2.length > 0) {
@@ -3721,6 +4623,139 @@ Ejemplo de formato:
     }
   });
 
+  // Contextual AI Tutor follow-up chat inside ExplanationModal (max 3 follow-up turns)
+  apiRouter.post("/tutor/followup", async (req: Request, res: Response) => {
+    const userId = req.session.userId;
+    if (!userId) {
+      return res.status(401).json({ message: "Inicia sesión para conversar con el Tutor IA", isPremiumRequired: true });
+    }
+
+    try {
+      const user = await storage.getUser(userId);
+      if (!user) {
+        return res.status(404).json({ message: "Usuario no encontrado" });
+      }
+
+      const isPremium = user.role === "admin" || user.role === "teacher" || user.subscriptionStatus === "active";
+      if (!isPremium) {
+        return res.status(403).json({
+          message: "El Tutor IA contextual es exclusivo para usuarios con suscripción Premium activa.",
+          isPremiumRequired: true,
+        });
+      }
+
+      const {
+        question,
+        correctAnswer,
+        studentAnswer,
+        isCorrect,
+        baseExplanation,
+        quizTitle,
+        history,
+        userMessage,
+      } = req.body as {
+        question?: string;
+        correctAnswer?: string;
+        studentAnswer?: string | null;
+        isCorrect?: boolean;
+        baseExplanation?: string | null;
+        quizTitle?: string;
+        history?: Array<{ role: "user" | "assistant"; content: string }>;
+        userMessage?: string;
+      };
+
+      const trimmedMsg = (userMessage || "").trim();
+      if (!question || !correctAnswer || !trimmedMsg) {
+        return res.status(400).json({ message: "Faltan datos requeridos para el Tutor IA." });
+      }
+      if (trimmedMsg.length > 500) {
+        return res.status(400).json({ message: "La pregunta es demasiado larga (máximo 500 caracteres)." });
+      }
+
+      const safeHistory = Array.isArray(history) ? history.slice(-6) : [];
+      const priorUserTurns = safeHistory.filter((m) => m?.role === "user").length;
+      if (priorUserTurns >= 3) {
+        return res.status(400).json({ message: "Ya alcanzaste el límite de 3 repreguntas para este ejercicio." });
+      }
+
+      const apiKey = process.env.DEEPSEEK_API_KEY || process.env.VITE_DEEPSEEK_API_KEY;
+      if (!apiKey) {
+        console.error("DeepSeek API key not found in environment variables");
+        return res.status(500).json({ message: "Server configuration error" });
+      }
+
+      const systemPrompt = `Eres el Tutor IA de AlanMath, amable, claro y directo, experto en ${quizTitle || "Matemáticas e Ingeniería"}.
+Tu objetivo es ayudar al estudiante a comprender exactamente este ejercicio específico:
+
+- **Problema:** ${String(question).replace(/¡/g, "")}
+- **Respuesta Correcta:** ${String(correctAnswer).replace(/¡/g, "")}
+- **Respuesta del Estudiante:** ${studentAnswer ? String(studentAnswer).replace(/¡/g, "") : "No respondida"} (${isCorrect ? "Correcta" : "Incorrecta"})
+- **Explicación base ya mostrada:** ${baseExplanation ? String(baseExplanation).slice(0, 1200) : "No disponible"}
+
+REGLAS ESTRICTAS:
+1. Responde siempre en español, de forma concisa y pedagógica (máximo 180 palabras).
+2. Si el estudiante pregunta por qué falló su respuesta, identifica el error algebraico o conceptual más probable detrás de "${studentAnswer ? String(studentAnswer).replace(/¡/g, "") : "su opción"}" y compáralo con el camino correcto.
+3. Si pide una explicación más fácil, usa una analogía o pasos más simples.
+4. Si pide un ejemplo parecido, propón uno corto con su respuesta final.
+5. Usa notación LaTeX con delimitadores simétricos ¡...¡ para fórmulas inline y ¡¡...¡¡ para bloques. NUNCA uses $ ni $$, y NUNCA uses '¡' ni '!' como signos de exclamación en texto.`;
+
+      const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+        { role: "system", content: systemPrompt },
+      ];
+      for (const m of safeHistory) {
+        if ((m?.role === "user" || m?.role === "assistant") && typeof m.content === "string" && m.content.trim()) {
+          messages.push({ role: m.role, content: m.content.trim().slice(0, 800) });
+        }
+      }
+      messages.push({ role: "user", content: trimmedMsg });
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 20000);
+      let aiRes: globalThis.Response;
+      try {
+        aiRes = await fetch("https://api.deepseek.com/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: "deepseek-chat",
+            messages,
+            temperature: 0.35,
+            max_tokens: 450,
+          }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      if (!aiRes.ok) {
+        const errText = await aiRes.text().catch(() => "");
+        console.error(`DeepSeek tutor error: ${aiRes.status}`, errText);
+        throw new Error(`DeepSeek API error: ${aiRes.status}`);
+      }
+
+      const data = await aiRes.json();
+      let reply: string = data?.choices?.[0]?.message?.content || "";
+      if (!reply) {
+        throw new Error("La API no devolvió contenido");
+      }
+
+      // Enforce symmetric ¡...¡ / ¡¡...¡¡ delimiters
+      reply = reply.replace(/¡¡([\s\S]*?)!!/g, "¡¡$1¡¡");
+      reply = reply.replace(/\$\$([\s\S]*?)\$\$/g, "¡¡$1¡¡");
+      reply = reply.replace(/¡([^¡]+?)!/g, "¡$1¡");
+      reply = reply.replace(/\$([^$]+?)\$/g, "¡$1¡");
+
+      res.json({ reply });
+    } catch (error) {
+      console.error("Error in /api/tutor/followup:", error);
+      res.status(500).json({ message: "No se pudo obtener respuesta del Tutor IA. Intenta de nuevo." });
+    }
+  });
+
   // Hint System Endpoint
   apiRouter.post("/hints/request", async (req: Request, res: Response) => {
     // console.error("DEBUG: Received hint request:", JSON.stringify(req.body));
@@ -3736,7 +4771,7 @@ Ejemplo de formato:
       if (!question) return res.status(404).json({ message: "Question not found" });
 
       // const publicQuizIds = [278, 279, 280]; // Removed to use global variable
-      const isPublicQuiz = publicQuizIds.includes(question.quizId);
+      const isPublicQuiz = publicQuizIds.includes(question.quizId) || surveyPublicQuizIds.includes(question.quizId);
 
       if (!userId && !isPublicQuiz) {
         return res.status(401).json({ message: "Authentication required" });
@@ -4979,14 +6014,14 @@ Ejemplo de formato:
 
       // Excepción: Agregar Cuestionarios de Diagnóstico (Categoría 21) según la materia
       const diagnosticMapping: Record<number, number> = {
-        1: 278, // Aritmética
-        3: 279, // Álgebra
-        4: 280, // Trigonometría
-        5: 281, // Cálculo
-        6: 282, // Ecuaciones Diferenciales
-        7: 283, // Cálculo Integral
-        8: 286, // Física Mecánica
-        10: 285 // Estadística
+        1: 278,  // Aritmética
+        2: 279,  // Álgebra
+        3: 280,  // Trigonometría
+        4: 281,  // Cálculo Diferencial
+        5: 283,  // Cálculo Integral
+        6: 282,  // Ec. Diferenciales
+        10: 286, // Física Mecánica
+        19: 285  // Estadística
       };
 
       if (diagnosticMapping[categoryId]) {
@@ -5032,7 +6067,7 @@ Ejemplo de formato:
       // 3. Determinar cantidad de preguntas según la materia (Pedagogía/Psicología)
       const getTrainingCount = (catId: number) => {
         // Foundation/Basic subjects: 12 questions
-        const foundationCats = [1, 2, 3, 4, 16, 9, 21]; // Aritmética (1), Álgebra (3), Trigonometría (4), Geometría (2/9?), Lógica (16), Nivelación (21)
+        const foundationCats = [1, 2, 3, 4, 16, 22, 9, 21]; // Aritmética (1), Álgebra (2), Trigonometría (3), Cálculo Dif. (4), Geom. Analítica (16), Geom. General (22), Test Lógica (9), Nivelación (21)
         return foundationCats.includes(catId) ? 12 : 10;
       };
 
@@ -5910,6 +6945,14 @@ Ejemplo de formato:
       }
 
       const parentId = req.user.id;
+      const [parentRow] = await db
+        .select({
+          weeklyReportEnabled: parents.weeklyReportEnabled,
+          lastWeeklyReportAt: parents.lastWeeklyReportAt,
+        })
+        .from(parents)
+        .where(eq(parents.userId, parentId))
+        .limit(1);
       const child = await storage.getChildByParentId(parentId);
 
       if (!child) {
@@ -5917,7 +6960,8 @@ Ejemplo de formato:
           child_id: null,
           child_name: null,
           requested_child_name: null,
-          is_pending: true
+          is_pending: true,
+          weekly_report_enabled: parentRow?.weeklyReportEnabled ?? false,
         });
       }
 
@@ -5925,7 +6969,8 @@ Ejemplo de formato:
         child_id: child.id,
         child_name: child.name,
         requested_child_name: child.requestedChildName,
-        is_pending: !child.id || child.id === 0
+        is_pending: !child.id || child.id === 0,
+        weekly_report_enabled: parentRow?.weeklyReportEnabled ?? false,
       });
     } catch (error) {
       console.error('Error al obtener hijo del padre:', error);

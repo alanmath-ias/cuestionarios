@@ -966,6 +966,10 @@ export class DuelServer {
         }
     });
 
+    // Update global daily streak for both duelists
+    storage.recordDailyActivity(room.challenger.userId).catch((e) => console.error("Streak update error (duel challenger):", e));
+    storage.recordDailyActivity(room.receiver.userId).catch((e) => console.error("Streak update error (duel receiver):", e));
+
     const winnerName = winnerId ? (winnerId === room.challenger.userId ? room.challenger.username : room.receiver.username) : null;
     const finalResults = {
         winnerId,

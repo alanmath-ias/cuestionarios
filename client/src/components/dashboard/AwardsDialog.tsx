@@ -7,13 +7,16 @@ import {
     DialogDescription,
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Trophy, Medal, Award, Star, Search, Sparkles, Target, Zap, Gift, CheckCircle2, ChevronRight, Loader2, ArrowLeft, MessageCircle, Sword } from 'lucide-react';
+import { Trophy, Medal, Award, Star, Search, Sparkles, Target, Zap, Gift, CheckCircle2, ChevronRight, Loader2, ArrowLeft, MessageCircle, Sword, GraduationCap } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { MasteryInsignia } from './MasteryInsignia';
 import { Category, Quiz } from '@/types/types';
 import { cn } from '@/lib/utils';
 import { calculateMasteryStats, CATEGORY_GRADES } from '@/lib/mastery-utils';
 import { useQuery } from '@tanstack/react-query';
+import { useLocation } from 'wouter';
+import { apiRequest } from '@/lib/queryClient';
+import { useToast } from '@/hooks/use-toast';
 
 interface AwardsDialogProps {
     isOpen: boolean;
@@ -44,6 +47,9 @@ export const AwardsDialog: React.FC<AwardsDialogProps> = ({
 }) => {
     const [selectedType, setSelectedType] = useState<DetailType>(null);
     const [selectedGradeKey, setSelectedGradeKey] = useState<string>('general');
+    const [isClaimingCert, setIsClaimingCert] = useState(false);
+    const [, setLocation] = useLocation();
+    const { toast } = useToast();
 
     // Fetch all quizzes for the category to have ground truth for map completion
     const { data: allCategoryQuizzes, isLoading: loadingAllQuizzes } = useQuery<Quiz[]>({
@@ -148,6 +154,40 @@ export const AwardsDialog: React.FC<AwardsDialogProps> = ({
         const message = `¡Hola! Soy ${username}, he visto mis estadísticas de ${contextStr} en el Cofre y me gustaría reforzar estos temas: ${lowestNames}. ¿Podrían ayudarme?`;
         const url = `https://wa.me/573208056799?text=${encodeURIComponent(message)}`;
         window.open(url, '_blank');
+    };
+
+    const handleClaimCertificate = async () => {
+        if (!category || !stats) return;
+        setIsClaimingCert(true);
+        try {
+            const scored = (quizzes || [])
+                .filter((q) => q.categoryId === category.id && q.status === 'completed' && typeof q.score === 'number')
+                .map((q) => Number(q.score));
+            const avg = scored.length > 0
+                ? Number((scored.reduce((a, b) => a + b, 0) / scored.length).toFixed(1))
+                : 10.0;
+
+            const certTitle = activeGrade ? `${category.name} — ${activeGrade.title}` : category.name;
+            const res = await apiRequest('POST', '/api/certificates/claim', {
+                categoryId: category.id,
+                gradeLevel: activeGrade?.key || null,
+                title: certTitle,
+                averageScore: avg,
+                totalQuizzes: stats.completedQuizzes || stats.totalQuizzes,
+                clientCompleted: stats.earnedGoldTrophy,
+            });
+            const cert = await res.json();
+            onClose();
+            setLocation(`/certificado/${cert.code}`);
+        } catch (err: any) {
+            toast({
+                title: 'No se pudo abrir el certificado',
+                description: err?.message || 'Completa el 100% del mapa para emitirlo.',
+                variant: 'destructive',
+            });
+        } finally {
+            setIsClaimingCert(false);
+        }
     };
 
     return (
@@ -359,6 +399,37 @@ export const AwardsDialog: React.FC<AwardsDialogProps> = ({
                                                             <span className="text-xs font-bold truncate">{stats.goldMedals} Temas Dominados</span>
                                                         </div>
                                                     </div>
+
+                                                    {stats.earnedGoldTrophy && !isPublicView && (
+                                                        <div className="mt-5 pt-4 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3">
+                                                            <div className="flex items-center gap-2.5 text-left">
+                                                                <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center shrink-0">
+                                                                    <GraduationCap className="w-5 h-5 text-amber-300" />
+                                                                </div>
+                                                                <div>
+                                                                    <div className="text-xs font-black uppercase tracking-wider text-amber-300">
+                                                                        ¡Certificado Disponible!
+                                                                    </div>
+                                                                    <div className="text-[11px] text-slate-400">
+                                                                        Diploma verificable con código QR listo para descargar.
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                disabled={isClaimingCert}
+                                                                onClick={handleClaimCertificate}
+                                                                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 font-black text-xs uppercase tracking-wider shadow-[0_0_20px_rgba(245,158,11,0.35)] transition-all disabled:opacity-60"
+                                                            >
+                                                                {isClaimingCert ? (
+                                                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                                                ) : (
+                                                                    <Award className="w-4 h-4" />
+                                                                )}
+                                                                Ver / Descargar Certificado
+                                                            </button>
+                                                        </div>
+                                                    )}
                                                 </div>
                                             </div>
 

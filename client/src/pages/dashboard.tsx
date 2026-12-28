@@ -72,6 +72,8 @@ import { getRandomQuote } from "@/lib/motivational-quotes";
 import { OnboardingTour } from "@/components/dialogs/OnboardingTour";
 import { MasteryInsignia } from "@/components/dashboard/MasteryInsignia";
 import { AwardsDialog } from "@/components/dashboard/AwardsDialog";
+import { ErrorNotebookDialog, type ErrorNotebookResponse } from "@/components/dashboard/ErrorNotebookDialog";
+import { StreakBadge } from "@/components/dashboard/StreakBadge";
 import { MathTipCard } from "@/components/dashboard/MathTipCard";
 import { BonusCelebrationDialog } from "@/components/dialogs/BonusCelebrationDialog";
 import { CategoryStarItem } from "@/components/dashboard/CategoryStarItem";
@@ -359,6 +361,7 @@ export default function UserDashboard() {
 
   // New states for enhancements
   const [showCreditsInfo, setShowCreditsInfo] = useState(false);
+  const [showErrorNotebook, setShowErrorNotebook] = useState(false);
   const [_, setLocation] = useLocation();
   const [selectedCategoryForDetails, setSelectedCategoryForDetails] = useState<Category | null>(null);
   const [categorySearchQuery, setCategorySearchQuery] = useState("");
@@ -429,6 +432,17 @@ export default function UserDashboard() {
       return res.json();
     },
     ...queryOptions,
+  });
+
+  const { data: errorNotebookSummary } = useQuery<ErrorNotebookResponse>({
+    queryKey: ["/api/user/error-notebook"],
+    queryFn: async () => {
+      const res = await fetch("/api/user/error-notebook", { credentials: "include" });
+      if (!res.ok) return { totalActiveErrors: 0, byCategory: [], items: [] };
+      return res.json();
+    },
+    enabled: Boolean(currentUser && currentUser.role !== "admin"),
+    staleTime: 1000 * 60,
   });
 
   // Fetch quizzes for selected category
@@ -1010,6 +1024,13 @@ export default function UserDashboard() {
               {currentUser?.hintCredits ?? 0} Créditos de Pistas
             </div>
 
+            {currentUser && (
+              <StreakBadge
+                credits={currentUser?.hintCredits ?? 0}
+                className="ml-3 mt-2"
+              />
+            )}
+
             {/* BOTÓN MÁGICO (IA) */}
             {currentUser && (
               <motion.button
@@ -1022,6 +1043,31 @@ export default function UserDashboard() {
                 <Wand2 className="w-4 h-4 group-hover:rotate-12 transition-transform" />
                 <span>Cuestionario Mágico</span>
                 <Sparkles className="w-3 h-3 text-amber-200 animate-pulse" />
+              </motion.button>
+            )}
+
+            {/* BOTÓN CUADERNO DE ERRORES ("ZONA DE REVANCHA") */}
+            {currentUser && (
+              <motion.button
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
+                onClick={() => setShowErrorNotebook(true)}
+                className={cn(
+                  "ml-3 mt-2 inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-bold text-sm border transition-all shadow-lg",
+                  (errorNotebookSummary?.totalActiveErrors || 0) > 0
+                    ? "bg-gradient-to-r from-rose-600/90 to-orange-500/90 border-rose-400/50 text-white shadow-rose-500/20"
+                    : "bg-slate-900/80 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/10 shadow-none"
+                )}
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Mis Errores</span>
+                {(errorNotebookSummary?.totalActiveErrors || 0) > 0 ? (
+                  <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-white/20 text-[11px] font-black leading-none">
+                    {errorNotebookSummary?.totalActiveErrors}
+                  </span>
+                ) : (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                )}
               </motion.button>
             )}
           </div>
@@ -2354,6 +2400,11 @@ export default function UserDashboard() {
         />
 
 
+
+        <ErrorNotebookDialog
+          isOpen={showErrorNotebook}
+          onClose={() => setShowErrorNotebook(false)}
+        />
 
         <AwardsDialog
           isOpen={!!selectedAwardsCategory}

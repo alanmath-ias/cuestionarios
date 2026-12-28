@@ -136,6 +136,7 @@ import { db } from "./db.js";
 import { sql } from "drizzle-orm";
 import { storage } from "./storage.js";
 import { syncDatabaseSequences } from "./sync-sequences.js";
+import { startWeeklyReportScheduler } from "./weekly-report-service.js";
 
 (async () => {
   try {
@@ -146,6 +147,13 @@ import { syncDatabaseSequences } from "./sync-sequences.js";
   }
 
   registerRoutes(app);
+
+  // Start automated Sunday 18:00 COT weekly parent report scheduler
+  try {
+    startWeeklyReportScheduler();
+  } catch (err) {
+    console.error("❌ [WeeklyReportScheduler] Failed to start:", err);
+  }
 
   const server = createServer(app);
   

@@ -39,6 +39,7 @@ interface Question {
   id: number;
   content: string;
   imageUrl?: string | null;
+  variables?: Record<string, any> | null;
   answers: {
     id: number;
     content: string;
@@ -678,6 +679,36 @@ function QuizResults() {
     return [...results.answers].sort((a, b) => (a.question?.id || a.questionId || 0) - (b.question?.id || b.questionId || 0));
   }, [results?.answers]);
 
+  // Desglose por tema para simulacros creados desde nodos del mapa (variables.sourceTopic)
+  const topicBreakdown = useMemo(() => {
+    if (!sortedAnswers || sortedAnswers.length === 0) return [];
+    const stats = new Map<string, { topic: string; correct: number; total: number }>();
+
+    for (const answer of sortedAnswers) {
+      const qId = answer.question?.id || answer.questionId;
+      const fromAnswer = (answer.question as any)?.variables?.sourceTopic;
+      const fromPool = quizQuestions?.find((q) => q.id === qId)?.variables?.sourceTopic;
+      const topic = typeof fromAnswer === 'string' && fromAnswer.trim()
+        ? fromAnswer.trim()
+        : typeof fromPool === 'string' && fromPool.trim()
+        ? fromPool.trim()
+        : null;
+      if (!topic) continue;
+
+      const prev = stats.get(topic) || { topic, correct: 0, total: 0 };
+      prev.total += 1;
+      if (answer.isCorrect) prev.correct += 1;
+      stats.set(topic, prev);
+    }
+
+    return Array.from(stats.values())
+      .map((item) => ({
+        ...item,
+        pct: item.total > 0 ? Math.round((item.correct / item.total) * 100) : 0,
+      }))
+      .sort((a, b) => a.pct - b.pct);
+  }, [sortedAnswers, quizQuestions]);
+
   const handleDownloadResults = () => {
     if (!results) return;
 
@@ -718,6 +749,9 @@ function QuizResults() {
     questionId: number;
     question: string;
     correctAnswer: string;
+    imageUrl?: string | null;
+    studentAnswer?: string | null;
+    isCorrect?: boolean;
   } | null>(null);
   const [showPremiumModal, setShowPremiumModal] = useState(false);
   const [premiumModalData, setPremiumModalData] = useState({
@@ -739,7 +773,14 @@ function QuizResults() {
     setIsTheoryOpen(true);
   };
 
-  const handleRequestExplanation = (questionId: number, question: string, correctAnswer: string) => {
+  const handleRequestExplanation = (
+    questionId: number,
+    question: string,
+    correctAnswer: string,
+    studentAnswer?: string | null,
+    isCorrect?: boolean,
+    imageUrl?: string | null
+  ) => {
     if (!session?.isPremium) {
       setPremiumModalData({
         title: "Desbloquea las Explicaciones Detalladas",
@@ -748,7 +789,16 @@ function QuizResults() {
       setShowPremiumModal(true);
       return;
     }
-    setCurrentExplanation({ questionId, question, correctAnswer });
+    const resolvedImage =
+      imageUrl || quizQuestions?.find((q: any) => q.id === questionId)?.imageUrl || null;
+    setCurrentExplanation({
+      questionId,
+      question,
+      correctAnswer,
+      imageUrl: resolvedImage,
+      studentAnswer: studentAnswer ?? null,
+      isCorrect,
+    });
     setShowExplanation(true);
   };
 
@@ -933,6 +983,53 @@ function QuizResults() {
               </CardContent>
             </Card>
 
+            {topicBreakdown.length > 0 && (
+              <Card className="bg-slate-900/50 border-white/10 backdrop-blur-md">
+                <CardContent className="p-6 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="font-bold text-lg text-white flex items-center gap-2">
+                      <Target className="w-5 h-5 text-amber-400" />
+                      Desglose por Tema
+                    </h4>
+                    <span className="text-xs text-slate-400">
+                      {topicBreakdown.length} tema(s) evaluados
+                    </span>
+                  </div>
+                  <div className="space-y-3">
+                    {topicBreakdown.map((item) => {
+                      const status =
+                        item.pct >= 80
+                          ? { label: 'Dominado', text: 'text-emerald-300', badge: 'bg-emerald-500/15 border-emerald-500/30', bar: 'bg-emerald-500' }
+                          : item.pct >= 60
+                          ? { label: 'En progreso', text: 'text-amber-300', badge: 'bg-amber-500/15 border-amber-500/30', bar: 'bg-amber-500' }
+                          : { label: 'Reforzar', text: 'text-red-300', badge: 'bg-red-500/15 border-red-500/30', bar: 'bg-red-500' };
+                      return (
+                        <div key={item.topic} className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-3 text-sm">
+                            <span className="font-medium text-slate-200 truncate">{item.topic}</span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="font-mono text-xs text-slate-300">
+                                {item.correct}/{item.total} ({item.pct}%)
+                              </span>
+                              <span className={cn("text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border", status.badge, status.text)}>
+                                {status.label}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="h-2 w-full bg-slate-800 rounded-full overflow-hidden">
+                            <div
+                              className={cn("h-full rounded-full transition-all duration-500", status.bar)}
+                              style={{ width: `${item.pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
             <h4 className="font-bold text-xl text-white px-2">Revisión de Preguntas</h4>
 
             <div className="space-y-6">
@@ -1021,7 +1118,10 @@ function QuizResults() {
                                   handleRequestExplanation(
                                     answer.question?.id || 0,
                                     answer.question?.content || '',
-                                    correctContent || answer.answerDetails?.content || ''
+                                    correctContent || answer.answerDetails?.content || '',
+                                    answer.answerDetails?.content || answer.userResponse || null,
+                                    true,
+                                    answer.question?.imageUrl || null
                                   )
                                 }
                                 className="border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 hover:text-white transition-all text-xs font-semibold gap-1.5"
@@ -1059,7 +1159,10 @@ function QuizResults() {
                                   handleRequestExplanation(
                                     answer.question?.id || 0,
                                     answer.question?.content || '',
-                                    correctContent || ''
+                                    correctContent || '',
+                                    answer.answerDetails?.content || answer.userResponse || null,
+                                    false,
+                                    answer.question?.imageUrl || null
                                   )
                                 }
                                 className="ml-2 border-white/10 bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white transition-colors text-xs font-semibold gap-1.5 shrink-0"
@@ -1131,6 +1234,9 @@ function QuizResults() {
             question={currentExplanation.question}
             correctAnswer={currentExplanation.correctAnswer}
             quizTitle={results?.quiz.title || 'Matemáticas'}
+            imageUrl={currentExplanation.imageUrl}
+            studentAnswer={currentExplanation.studentAnswer}
+            isCorrect={currentExplanation.isCorrect}
             onClose={() => setShowExplanation(false)}
           />
         )}

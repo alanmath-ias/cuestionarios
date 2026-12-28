@@ -52,6 +52,9 @@ import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import VideoEmbed from "../VideoEmbed"; // Relative import since both are in src/pages (parent is subdir)
 import { QuizDetailsDialog } from "@/components/dialogs/QuizDetailsDialog";
+import { StreakBadge } from "@/components/dashboard/StreakBadge";
+import { Switch } from "@/components/ui/switch";
+import { Mail } from "lucide-react";
 import { OnboardingTour } from "@/components/dialogs/OnboardingTour";
 import { startParentDashboardTour } from "@/lib/tour";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -518,6 +521,44 @@ export default function ParentDashboard() {
           <p className="text-slate-500 dark:text-slate-400 mt-1">
             Estás viendo el progreso de <span className="font-bold text-indigo-500">{parentChild?.child_name || 'tu hijo'}</span>
           </p>
+          {childId && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-3">
+              <StreakBadge targetUserId={childId} readOnly />
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/80 border border-white/10 text-xs text-slate-300">
+                <Mail className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                <span>Resumen semanal</span>
+                <Switch
+                  checked={Boolean(parentChild?.weekly_report_enabled)}
+                  onCheckedChange={async (checked) => {
+                    try {
+                      const res = await fetch("/api/parent/weekly-report-preference", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        credentials: "include",
+                        body: JSON.stringify({ enabled: checked }),
+                      });
+                      if (!res.ok) throw new Error("No se pudo actualizar");
+                      queryClient.invalidateQueries({ queryKey: ["/api/parent/child"] });
+                      queryClient.invalidateQueries({ queryKey: ["parent-child"] });
+                      toast({
+                        title: checked ? "Resumen semanal activado" : "Resumen semanal pausado",
+                        description: checked
+                          ? "Recibirás el progreso cada domingo a las 6:00 p. m."
+                          : "No recibirás correos semanales hasta reactivarlo.",
+                      });
+                    } catch {
+                      toast({
+                        title: "Error",
+                        description: "No se pudo cambiar la preferencia de correo.",
+                        variant: "destructive",
+                      });
+                    }
+                  }}
+                  className="data-[state=checked]:bg-indigo-500 scale-90"
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {alerts?.hasPendingTasks && (

@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
-import { Mail, Send, ArrowLeft, Loader2 } from 'lucide-react';
+import { Mail, Send, ArrowLeft, Loader2, Calendar } from 'lucide-react';
 import { Link } from 'wouter';
 
 const SendEmail: React.FC = () => {
@@ -15,6 +15,71 @@ const SendEmail: React.FC = () => {
         subject: '',
         message: ''
     });
+
+    const [parentConfigs, setParentConfigs] = useState<Array<{
+        parentId: number;
+        parentName: string;
+        parentEmail: string;
+        childId: number | null;
+        weeklyReportEnabled: boolean;
+    }>>([]);
+    const [testChildId, setTestChildId] = useState('');
+    const [testToEmail, setTestToEmail] = useState('');
+    const [sendingTest, setSendingTest] = useState(false);
+
+    useEffect(() => {
+        fetch('/api/admin/weekly-reports/parents', { credentials: 'include' })
+            .then((r) => (r.ok ? r.json() : []))
+            .then((rows) => {
+                if (Array.isArray(rows)) {
+                    setParentConfigs(rows);
+                    const firstLinked = rows.find((p: any) => p.childId);
+                    if (firstLinked) {
+                        setTestChildId(String(firstLinked.childId));
+                    }
+                }
+            })
+            .catch(() => {});
+    }, []);
+
+    const handleSendWeeklyTest = async () => {
+        if (!testChildId) {
+            toast({
+                title: 'Selecciona un estudiante',
+                description: 'Indica un ID de estudiante o elige un padre vinculado.',
+                variant: 'destructive',
+            });
+            return;
+        }
+        setSendingTest(true);
+        try {
+            const matchedParent = parentConfigs.find((p) => String(p.childId) === String(testChildId));
+            const res = await fetch('/api/admin/weekly-reports/test-send', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({
+                    childId: Number(testChildId),
+                    toEmail: testToEmail.trim() || undefined,
+                    parentName: matchedParent?.parentName || 'Padre/Madre',
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.message || 'No se pudo enviar el correo de prueba.');
+            toast({
+                title: 'Resumen semanal de prueba enviado',
+                description: `Enviado a ${data.to} (estudiante: ${data.studentName}).`,
+            });
+        } catch (err: any) {
+            toast({
+                title: 'Error en envío de prueba',
+                description: err?.message || 'Revisa la configuración SMTP.',
+                variant: 'destructive',
+            });
+        } finally {
+            setSendingTest(false);
+        }
+    };
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
         const { name, value } = e.target;
@@ -145,6 +210,84 @@ const SendEmail: React.FC = () => {
                                 </Button>
                             </div>
                         </form>
+                    </CardContent>
+                </Card>
+
+                <Card className="mt-8 shadow-2xl border border-indigo-500/25 bg-slate-900">
+                    <CardHeader className="bg-slate-900/50 border-b border-white/5 pb-4">
+                        <CardTitle className="text-lg font-bold flex items-center gap-2 text-indigo-300">
+                            <Calendar className="w-5 h-5" />
+                            Resumen Semanal de Padres — Envío de Prueba
+                        </CardTitle>
+                    </CardHeader>
+                    <CardContent className="p-6 space-y-4">
+                        <p className="text-xs text-slate-400">
+                            El envío automático se ejecuta cada <strong>domingo a las 6:00 p. m. (hora Colombia)</strong> únicamente para los padres cuyo interruptor esté encendido en <strong>Admin → Usuarios → Correo Sem.</strong> (los padres actuales iniciaron apagados; los nuevos inician encendidos).
+                        </p>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div className="space-y-1.5">
+                                <label className="text-xs font-medium text-slate-400">
+                                    Padre / Estudiante vinculado (o ID de estudiante):
+                                </label>
+                                {parentConfigs.some((p) => p.childId) ? (
+                                    <select
+                                        value={testChildId}
+                                        onChange={(e) => setTestChildId(e.target.value)}
+                                        className="w-full h-10 rounded-md bg-slate-950/60 border border-slate-800 px-3 text-sm text-slate-200 focus:outline-none focus:border-indigo-500/50"
+                                    >
+                                        {parentConfigs
+                                            .filter((p) => p.childId)
+                                            .map((p) => (
+                                                <option key={p.parentId} value={String(p.childId)}>
+                                                    {p.parentName} → Hijo ID #{p.childId} ({p.weeklyReportEnabled ? 'Activo' : 'Apagado'})
+                                                </option>
+                                            ))}
+                                    </select>
+                                ) : (
+                                    <Input
+                                        type="number"
+                                        placeholder="Ej: 12"
+                                        value={testChildId}
+                                        onChange={(e) => setTestChildId(e.target.value)}
+                                        className="bg-slate-950/50 border-slate-800 text-slate-200"
+                                    />
+                                )}
+                            </div>
+                            <div className="space-y-1.5">
+                                <label className="text-xs font-medium text-slate-400">
+                                    Correo destino (vacío = tu correo admin):
+                                </label>
+                                <Input
+                                    type="email"
+                                    placeholder="tu-correo@ejemplo.com"
+                                    value={testToEmail}
+                                    onChange={(e) => setTestToEmail(e.target.value)}
+                                    className="bg-slate-950/50 border-slate-800 text-slate-200 placeholder:text-slate-600"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="flex justify-end pt-2">
+                            <Button
+                                type="button"
+                                disabled={sendingTest || !testChildId}
+                                onClick={handleSendWeeklyTest}
+                                className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold"
+                            >
+                                {sendingTest ? (
+                                    <>
+                                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                        Enviando prueba...
+                                    </>
+                                ) : (
+                                    <>
+                                        <Send className="h-4 w-4 mr-2" />
+                                        Enviar Resumen Semanal de Prueba
+                                    </>
+                                )}
+                            </Button>
+                        </div>
                     </CardContent>
                 </Card>
             </div>
