@@ -432,11 +432,12 @@ const DraggableDialogQuizItem = ({
         <div className="flex items-center gap-3">
           {/* DRAG HANDLE */}
           <div
-            className="cursor-grab active:cursor-grabbing text-slate-500 hover:text-slate-300 p-1 rounded-md hover:bg-white/5"
+            className="touch-none select-none cursor-grab active:cursor-grabbing text-slate-500 hover:text-slate-300 p-1 rounded-md hover:bg-white/5"
             onPointerDown={(e) => {
               e.stopPropagation();
               controls.start(e);
             }}
+            onClick={(e) => e.stopPropagation()}
           >
             <GripVertical className="h-4 w-4" />
           </div>
@@ -2278,6 +2279,8 @@ const DraggableCategoryItem = React.memo(({
   onOrderChange
 }: any) => {
   const controls = useDragControls();
+  const isDraggingRef = React.useRef(false);
+  const pointerDownRef = React.useRef<{ x: number; y: number; time: number } | null>(null);
 
   return (
     <Reorder.Item
@@ -2285,7 +2288,7 @@ const DraggableCategoryItem = React.memo(({
       dragControls={controls}
       dragListener={false}
       layout
-      className="touch-none relative list-none"
+      className="touch-pan-y relative list-none"
       whileDrag={{
         scale: 1.02,
         boxShadow: "0 25px 30px -5px rgb(0 0 0 / 0.6), 0 0 15px -3px rgba(59, 130, 246, 0.5)",
@@ -2294,10 +2297,14 @@ const DraggableCategoryItem = React.memo(({
         border: "2px solid rgba(59, 130, 246, 0.8)"
       }}
       onDragStart={() => {
+        isDraggingRef.current = true;
         document.body.classList.add('dragging-active');
       }}
       onDragEnd={() => {
         document.body.classList.remove('dragging-active');
+        setTimeout(() => {
+          isDraggingRef.current = false;
+        }, 180);
       }}
       transition={{
         layout: { duration: 0.2, ease: "easeOut" }
@@ -2312,16 +2319,29 @@ const DraggableCategoryItem = React.memo(({
             "px-2 py-3 text-slate-200 flex items-center justify-between cursor-pointer group transition-colors",
             isExpanded ? "bg-slate-800" : "bg-slate-800/50 hover:bg-slate-800"
           )}
-          onClick={onToggle}
+          onPointerDown={(e) => {
+            pointerDownRef.current = { x: e.clientX, y: e.clientY, time: Date.now() };
+          }}
+          onClick={(e) => {
+            if (isDraggingRef.current) return;
+            if (e.detail !== 0 && pointerDownRef.current) {
+              const dx = Math.abs(e.clientX - pointerDownRef.current.x);
+              const dy = Math.abs(e.clientY - pointerDownRef.current.y);
+              const dt = Date.now() - pointerDownRef.current.time;
+              if (dx > 10 || dy > 10 || dt > 400) return;
+            }
+            onToggle();
+          }}
         >
           <div className="flex-1 flex items-center justify-between mr-4">
             <div className="flex items-center gap-1">
               <div
-                className="cursor-grab active:cursor-grabbing text-slate-600 hover:text-slate-400 p-2 transition-colors relative z-10"
+                className="touch-none select-none cursor-grab active:cursor-grabbing text-slate-600 hover:text-slate-400 p-2 transition-colors relative z-10"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   controls.start(e);
                 }}
+                onClick={(e) => e.stopPropagation()}
               >
                 <GripVertical className="h-5 w-5" />
               </div>
@@ -2434,6 +2454,8 @@ const DraggableSubcategoryItem = React.memo(({
   onOrderChange
 }: any) => {
   const controls = useDragControls();
+  const isDraggingRef = React.useRef(false);
+  const pointerDownRef = React.useRef<{ x: number; y: number; time: number } | null>(null);
 
   return (
     <Reorder.Item
@@ -2441,7 +2463,7 @@ const DraggableSubcategoryItem = React.memo(({
       dragControls={controls}
       dragListener={false}
       layout
-      className="touch-none relative list-none"
+      className="touch-pan-y relative list-none"
       whileDrag={{
         scale: 1.02,
         boxShadow: "0 20px 25px -5px rgb(0 0 0 / 0.4), 0 0 10px -2px rgba(59, 130, 246, 0.4)",
@@ -2450,10 +2472,14 @@ const DraggableSubcategoryItem = React.memo(({
         border: "2px solid rgba(59, 130, 246, 0.8)"
       }}
       onDragStart={() => {
+        isDraggingRef.current = true;
         document.body.classList.add('dragging-active');
       }}
       onDragEnd={() => {
         document.body.classList.remove('dragging-active');
+        setTimeout(() => {
+          isDraggingRef.current = false;
+        }, 180);
       }}
       transition={{
         layout: { duration: 0.2, ease: "easeOut" }
@@ -2468,15 +2494,28 @@ const DraggableSubcategoryItem = React.memo(({
             "px-2 py-2 text-slate-300 hover:text-white cursor-pointer flex items-center justify-between group/subcat transition-colors",
             isExpanded ? "bg-slate-900/50" : "hover:bg-slate-900/30"
           )}
-          onClick={onToggle}
+          onPointerDown={(e) => {
+            pointerDownRef.current = { x: e.clientX, y: e.clientY, time: Date.now() };
+          }}
+          onClick={(e) => {
+            if (isDraggingRef.current) return;
+            if (e.detail !== 0 && pointerDownRef.current) {
+              const dx = Math.abs(e.clientX - pointerDownRef.current.x);
+              const dy = Math.abs(e.clientY - pointerDownRef.current.y);
+              const dt = Date.now() - pointerDownRef.current.time;
+              if (dx > 10 || dy > 10 || dt > 400) return;
+            }
+            onToggle();
+          }}
         >
           <div className="flex-1 flex items-center gap-2">
             <div
-              className="cursor-grab active:cursor-grabbing text-slate-600 hover:text-slate-400 p-2 transition-colors relative z-10"
+              className="touch-none select-none cursor-grab active:cursor-grabbing text-slate-600 hover:text-slate-400 p-2 transition-colors relative z-10"
               onPointerDown={(e) => {
                 e.stopPropagation();
                 controls.start(e);
               }}
+              onClick={(e) => e.stopPropagation()}
             >
               <GripVertical className="h-4 w-4" />
             </div>
@@ -2623,11 +2662,12 @@ const DraggableQuizItem = React.memo(({
             <div className="flex justify-between items-start">
               <div className="flex items-start gap-3">
                 <div
-                  className="mt-1 cursor-grab active:cursor-grabbing text-slate-600 hover:text-slate-400 p-1"
+                  className="touch-none select-none mt-1 cursor-grab active:cursor-grabbing text-slate-600 hover:text-slate-400 p-1"
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     controls.start(e);
                   }}
+                  onClick={(e) => e.stopPropagation()}
                 >
                   <GripVertical className="h-5 w-5" />
                 </div>
