@@ -235,7 +235,7 @@ function PublicQuizResults() {
   const diagnosis = getDiagnosisContent(numericScore);
 
   const whatsappMessage = encodeURIComponent(
-    `Hola, acabo de hacer el diagnóstico de Aritmética y saqué ${preciseScore}/10. Tengo mi reporte de resultados, ¿podemos revisarlo en una clase?`
+    `Hola, acabo de hacer "${quizTitle}" y saqué ${preciseScore}/10. Tengo mi reporte de resultados, ¿podemos revisarlo en una clase?`
   );
   const whatsappUrl = `https://wa.me/573208056799?text=${whatsappMessage}`;
 

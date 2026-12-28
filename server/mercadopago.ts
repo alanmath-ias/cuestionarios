@@ -11,6 +11,7 @@ export const createSubscriptionPreference = async (user: User, planName: string,
     const preference = new Preference(client);
 
     try {
+        const isAnnual = planName.toLowerCase().includes('anual');
         const backUrls = {
             success: `${process.env.APP_URL || 'https://app.alanmath.com'}/payment-success`,
             failure: `${process.env.APP_URL || 'https://app.alanmath.com'}/payment-failure`,
@@ -21,8 +22,8 @@ export const createSubscriptionPreference = async (user: User, planName: string,
             body: {
                 items: [
                     {
-                        id: 'subscription-monthly',
-                        title: `Suscripción Mensual - ${planName}`,
+                        id: isAnnual ? 'subscription-annual' : 'subscription-monthly',
+                        title: isAnnual ? `Plan Anual - ${planName}` : `Plan Mensual - ${planName}`,
                         quantity: 1,
                         unit_price: price,
                         currency_id: 'COP', // Adjust currency as needed (e.g., COP, USD, MXN)

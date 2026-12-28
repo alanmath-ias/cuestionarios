@@ -2702,16 +2702,97 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
   });
 
   // Mercado Pago Routes
+  const SUBSCRIPTION_PLANS: Record<string, { price: number; months: number; bonusCredits: number }> = {
+    "Premium Mensual": { price: 16500, months: 1, bonusCredits: 120 },
+    "Premium Anual": { price: 165000, months: 12, bonusCredits: 120 },
+  };
+
+  async function activateApprovedPayment(payment: any, paymentId: string): Promise<{ alreadyProcessed: boolean; userId: number; plan: string; endDate: string }> {
+    const userId = Number(payment.external_reference);
+    if (!Number.isFinite(userId) || userId <= 0) {
+      throw new Error("Invalid external_reference on payment");
+    }
+
+    const rawPlan = String(payment.metadata?.plan || "Premium Mensual");
+    const isAnnual = rawPlan.toLowerCase().includes("anual") || Number(payment.transaction_amount) >= 100000;
+    const plan = isAnnual ? "Premium Anual" : rawPlan;
+    const monthsToAdd = isAnnual ? 12 : 1;
+    const bonusCredits = SUBSCRIPTION_PLANS[plan]?.bonusCredits ?? 120;
+
+    return await db.transaction(async (tx) => {
+      const [currentUser] = await tx
+        .select({
+          id: users.id,
+          subscriptionEndDate: users.subscriptionEndDate,
+          hintCredits: users.hintCredits,
+          tourStatus: users.tourStatus,
+        })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+
+      if (!currentUser) {
+        throw new Error(`User ${userId} not found for payment activation`);
+      }
+
+      const tourStatusObj = (currentUser.tourStatus && typeof currentUser.tourStatus === "object")
+        ? { ...(currentUser.tourStatus as Record<string, any>) }
+        : {};
+      const processedIds: string[] = Array.isArray(tourStatusObj.processedPaymentIds)
+        ? tourStatusObj.processedPaymentIds.map(String)
+        : [];
+
+      const normalizedPaymentId = String(paymentId);
+      if (processedIds.includes(normalizedPaymentId)) {
+        return {
+          alreadyProcessed: true,
+          userId,
+          plan,
+          endDate: currentUser.subscriptionEndDate || new Date().toISOString(),
+        };
+      }
+
+      // Extender desde la fecha actual o desde el vencimiento previo si aún sigue vigente
+      const now = new Date();
+      const existingEnd = currentUser.subscriptionEndDate ? new Date(currentUser.subscriptionEndDate) : null;
+      const baseDate = existingEnd && !isNaN(existingEnd.getTime()) && existingEnd > now ? existingEnd : now;
+      const endDate = new Date(baseDate.getTime());
+      endDate.setMonth(endDate.getMonth() + monthsToAdd);
+
+      const updatedProcessedIds = [...processedIds, normalizedPaymentId].slice(-50);
+      tourStatusObj.processedPaymentIds = updatedProcessedIds;
+
+      await tx
+        .update(users)
+        .set({
+          subscriptionStatus: "active",
+          subscriptionPlan: plan,
+          subscriptionEndDate: endDate.toISOString(),
+          hintCredits: (currentUser.hintCredits ?? 0) + bonusCredits,
+          tourStatus: tourStatusObj,
+        })
+        .where(eq(users.id, userId));
+
+      return {
+        alreadyProcessed: false,
+        userId,
+        plan,
+        endDate: endDate.toISOString(),
+      };
+    });
+  }
+
   apiRouter.post("/create-preference", requireAuth, async (req: Request, res: Response) => {
     try {
       const user = req.user!;
-      const { planName, price } = req.body;
+      const { planName } = req.body;
+      const planConfig = typeof planName === "string" ? SUBSCRIPTION_PLANS[planName] : undefined;
 
-      if (!planName || !price) {
-        return res.status(400).json({ message: "Plan name and price are required" });
+      if (!planConfig) {
+        return res.status(400).json({ message: "Plan inválido" });
       }
 
-      const preference = await createSubscriptionPreference(user, planName, price);
+      const preference = await createSubscriptionPreference(user, planName, planConfig.price);
       res.json({ id: preference.id });
     } catch (error) {
       console.error("Error creating preference:", error);
@@ -2729,15 +2810,12 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
         const payment = await getPayment(id as string);
 
         if (payment.status === 'approved') {
-          const userId = Number(payment.external_reference);
-          const plan = payment.metadata.plan || 'premium';
-
-          // Calculate end date (1 month from now)
-          const endDate = new Date();
-          endDate.setMonth(endDate.getMonth() + 1);
-
-          await storage.updateUserSubscription(userId, 'active', plan, endDate.toISOString());
-          console.log(`User ${userId} subscription updated to active.`);
+          const result = await activateApprovedPayment(payment, String(id));
+          if (result.alreadyProcessed) {
+            console.log(`[Webhook] Payment ${id} already processed for user ${result.userId}.`);
+          } else {
+            console.log(`[Webhook] User ${result.userId} activated (${result.plan}) until ${result.endDate} (+120 credits).`);
+          }
         }
       }
       res.sendStatus(200);
@@ -2747,7 +2825,7 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
     }
   });
 
-  // Manual verification endpoint for local development
+  // Manual verification endpoint (called on /payment-success redirect)
   apiRouter.post("/verify-payment", requireAuth, async (req: Request, res: Response) => {
     const { paymentId } = req.body;
 
@@ -2766,16 +2844,14 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
           return res.status(403).json({ message: "Unauthorized verification" });
         }
 
-        const plan = payment.metadata.plan || 'premium';
+        const result = await activateApprovedPayment(payment, String(paymentId));
+        if (result.alreadyProcessed) {
+          console.log(`[Verify] Payment ${paymentId} already processed for user ${userId}.`);
+        } else {
+          console.log(`[Verify] User ${userId} activated (${result.plan}) until ${result.endDate} (+120 credits).`);
+        }
 
-        // Calculate end date (1 month from now)
-        const endDate = new Date();
-        endDate.setMonth(endDate.getMonth() + 1);
-
-        await storage.updateUserSubscription(userId, 'active', plan, endDate.toISOString());
-        console.log(`[Manual Verify] User ${userId} subscription updated to active.`);
-
-        res.json({ success: true, status: 'approved' });
+        res.json({ success: true, status: 'approved', plan: result.plan, endDate: result.endDate });
       } else {
         res.json({ success: false, status: payment.status });
       }

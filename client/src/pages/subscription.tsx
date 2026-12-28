@@ -8,28 +8,34 @@ import { useToast } from "@/hooks/use-toast";
 
 export default function SubscriptionPage() {
     const { toast } = useToast();
-    const [loading, setLoading] = useState(false);
+    const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
 
     const { data: user, isLoading: isUserLoading } = useQuery<any>({
         queryKey: ["/api/me"],
     });
 
     const createPreferenceMutation = useMutation({
-        mutationFn: async (plan: { name: string; price: number }) => {
+        mutationFn: async (plan: { name: string }) => {
             const res = await apiRequest("POST", "/api/create-preference", {
                 planName: plan.name,
-                price: plan.price,
             });
             return res.json();
         },
         onSuccess: (data) => {
             if (data.id) {
                 const url = `https://www.mercadopago.com.co/checkout/v1/redirect?pref_id=${data.id}`;
-                window.open(url, '_blank');
-                setLoading(false); // Stop loading since we opened a new tab
+                window.location.href = url;
+            } else {
+                setLoadingPlan(null);
+                toast({
+                    title: "Error",
+                    description: "No se recibió el enlace de pago. Inténtalo de nuevo.",
+                    variant: "destructive",
+                });
             }
         },
-        onError: (error) => {
+        onError: () => {
+            setLoadingPlan(null);
             toast({
                 title: "Error",
                 description: "No se pudo iniciar el pago. Inténtalo de nuevo.",
@@ -38,9 +44,9 @@ export default function SubscriptionPage() {
         },
     });
 
-    const handleSubscribe = (planName: string, price: number) => {
-        setLoading(true);
-        createPreferenceMutation.mutate({ name: planName, price });
+    const handleSubscribe = (planName: string) => {
+        setLoadingPlan(planName);
+        createPreferenceMutation.mutate({ name: planName });
     };
 
     if (isUserLoading) {
@@ -153,8 +159,9 @@ export default function SubscriptionPage() {
                             </CardTitle>
                             <CardDescription className="text-purple-200/70">La mejor experiencia</CardDescription>
                             <div className="mt-4">
-                                <span className="text-4xl font-bold text-white">$3.9</span>
-                                <span className="text-slate-500"> USD/mes</span>
+                                <span className="text-4xl font-bold text-white">$16.500</span>
+                                <span className="text-slate-400"> COP/mes</span>
+                                <p className="text-xs text-slate-500 mt-1">≈ $3.9 USD · pago único por 30 días</p>
                             </div>
                         </CardHeader>
                         <CardContent>
@@ -180,13 +187,13 @@ export default function SubscriptionPage() {
                         <CardFooter>
                             <Button
                                 className="w-full bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white font-bold py-6"
-                                onClick={() => handleSubscribe("Premium Mensual", 16500)}
-                                disabled={loading}
+                                onClick={() => handleSubscribe("Premium Mensual")}
+                                disabled={loadingPlan !== null}
                             >
-                                {loading ? (
+                                {loadingPlan === "Premium Mensual" ? (
                                     <div className="flex items-center gap-2">
                                         <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                                        Procesando...
+                                        Redirigiendo a pago...
                                     </div>
                                 ) : "Suscribirse Ahora"}
                             </Button>
@@ -199,8 +206,9 @@ export default function SubscriptionPage() {
                             <CardTitle className="text-2xl font-bold text-white">Anual</CardTitle>
                             <CardDescription className="text-slate-400">Ahorra 2 meses</CardDescription>
                             <div className="mt-4">
-                                <span className="text-4xl font-bold text-white">$39</span>
-                                <span className="text-slate-500"> USD/año</span>
+                                <span className="text-4xl font-bold text-white">$165.000</span>
+                                <span className="text-slate-400"> COP/año</span>
+                                <p className="text-xs text-slate-500 mt-1">≈ $39 USD · pago único por 12 meses</p>
                             </div>
                         </CardHeader>
                         <CardContent>
@@ -223,10 +231,10 @@ export default function SubscriptionPage() {
                             <Button
                                 variant="secondary"
                                 className="w-full hover:bg-slate-800"
-                                onClick={() => handleSubscribe("Premium Anual", 165000)}
-                                disabled={loading}
+                                onClick={() => handleSubscribe("Premium Anual")}
+                                disabled={loadingPlan !== null}
                             >
-                                {loading ? "Procesando..." : "Elegir Anual"}
+                                {loadingPlan === "Premium Anual" ? "Redirigiendo a pago..." : "Elegir Anual"}
                             </Button>
                         </CardFooter>
                     </Card>
@@ -236,8 +244,8 @@ export default function SubscriptionPage() {
                     <h2 className="text-2xl font-bold text-white mb-8">Preguntas Frecuentes</h2>
                     <div className="grid md:grid-cols-2 gap-6 max-w-4xl mx-auto text-left">
                         <div className="bg-slate-900/30 p-6 rounded-xl border border-white/5">
-                            <h3 className="font-bold text-lg text-slate-200 mb-2">¿Puedo cancelar en cualquier momento?</h3>
-                            <p className="text-slate-400">Sí, puedes cancelar tu suscripción cuando quieras desde tu perfil. Mantendrás el acceso hasta el final del periodo pagado.</p>
+                            <h3 className="font-bold text-lg text-slate-200 mb-2">¿Se renueva automáticamente?</h3>
+                            <p className="text-slate-400">No. Es un pago único sin débito automático, así que no tendrás cobros sorpresa. Al terminar el periodo pagado vuelves al plan gratuito salvo que decidas renovar.</p>
                         </div>
                         <div className="bg-slate-900/30 p-6 rounded-xl border border-white/5">
                             <h3 className="font-bold text-lg text-slate-200 mb-2">¿Qué métodos de pago aceptan?</h3>
