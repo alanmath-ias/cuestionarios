@@ -43,6 +43,9 @@ import {
   Star,
   Sparkles,
   Zap,
+  SlidersHorizontal,
+  RotateCcw,
+  Check,
   Brain,
   Loader2,
   Wand2
@@ -361,6 +364,9 @@ export default function UserDashboard() {
   const [categorySearchQuery, setCategorySearchQuery] = useState("");
   const [selectedAwardsCategory, setSelectedAwardsCategory] = useState<Category | null>(null);
   const [selectedAwardsGrade, setSelectedAwardsGrade] = useState<string | null>(null);
+  const [isOrganizingStars, setIsOrganizingStars] = useState(false);
+  const [draggedCategoryId, setDraggedCategoryId] = useState<number | null>(null);
+  const [dragOverCategoryId, setDragOverCategoryId] = useState<number | null>(null);
 
   // Welcome Dialog State
   const [showWelcomeDialog, setShowWelcomeDialog] = useState(false);
@@ -445,13 +451,72 @@ export default function UserDashboard() {
     enabled: !!selectedCategoryForDetails,
   });
 
-  // Sort categories by ID for consistent display
+  // Sort categories: custom user order (tourStatus.categoryOrder) first, falling back to admin sortOrder (then id)
   const sortedCategories = useMemo(() => {
     if (!categories) return [];
+    const customOrder: number[] = Array.isArray((currentUser as any)?.tourStatus?.categoryOrder)
+      ? (currentUser as any).tourStatus.categoryOrder
+      : [];
+    const orderMap = new Map<number, number>();
+    customOrder.forEach((id, idx) => orderMap.set(Number(id), idx));
+
     return [...categories]
       .filter(c => c && typeof c.id === 'number')
-      .sort((a, b) => a.id - b.id);
-  }, [categories]);
+      .sort((a, b) => {
+        const idxA = orderMap.get(a.id);
+        const idxB = orderMap.get(b.id);
+        if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+        if (idxA !== undefined) return -1;
+        if (idxB !== undefined) return 1;
+        const soA = a.sortOrder ?? 9999;
+        const soB = b.sortOrder ?? 9999;
+        if (soA !== soB) return soA - soB;
+        return a.id - b.id;
+      });
+  }, [categories, currentUser]);
+
+  const saveCategoryOrder = async (newOrderIds: number[] | null) => {
+    queryClient.setQueryData(["/api/user"], (old: any) => {
+      if (!old) return old;
+      const nextTourStatus = { ...(old.tourStatus || {}) };
+      if (newOrderIds && newOrderIds.length > 0) {
+        nextTourStatus.categoryOrder = newOrderIds;
+      } else {
+        delete nextTourStatus.categoryOrder;
+      }
+      return { ...old, tourStatus: nextTourStatus };
+    });
+    try {
+      await fetch("/api/user/category-order", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ categoryOrder: newOrderIds }),
+      });
+    } catch (err) {
+      console.error("Error guardando orden de materias:", err);
+    }
+  };
+
+  const moveStarByOffset = (index: number, delta: number) => {
+    const target = index + delta;
+    if (target < 0 || target >= sortedCategories.length) return;
+    const ids = sortedCategories.map((c) => c.id);
+    const [moved] = ids.splice(index, 1);
+    ids.splice(target, 0, moved);
+    saveCategoryOrder(ids);
+  };
+
+  const moveStarByIds = (fromId: number, toId: number) => {
+    if (fromId === toId) return;
+    const ids = sortedCategories.map((c) => c.id);
+    const fromIdx = ids.indexOf(fromId);
+    const toIdx = ids.indexOf(toId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const [moved] = ids.splice(fromIdx, 1);
+    ids.splice(toIdx, 0, moved);
+    saveCategoryOrder(ids);
+  };
 
   // --- Data Preparation (Derived State) ---
   const normalQuizzes = useMemo(() => {
@@ -1058,7 +1123,7 @@ export default function UserDashboard() {
             </motion.div>
           </div>
 
-          <div className="flex items-center justify-center gap-4 py-4 flex-wrap relative">
+          <div className="flex items-center justify-center gap-3 md:gap-4 py-4 flex-wrap relative">
             {sortedCategories.map((category, index) => {
               const isLast = index === sortedCategories.length - 1;
 
@@ -1071,10 +1136,71 @@ export default function UserDashboard() {
                   currentUser={currentUser}
                   setSelectedAwardsCategory={setSelectedAwardsCategory}
                   isLast={isLast}
+                  isOrganizing={isOrganizingStars}
+                  canMoveLeft={index > 0}
+                  canMoveRight={index < sortedCategories.length - 1}
+                  onMoveLeft={() => moveStarByOffset(index, -1)}
+                  onMoveRight={() => moveStarByOffset(index, 1)}
+                  onDragStartItem={() => setDraggedCategoryId(category.id)}
+                  onDragOverItem={(e) => {
+                    e.preventDefault();
+                    if (dragOverCategoryId !== category.id) setDragOverCategoryId(category.id);
+                  }}
+                  onDropItem={() => {
+                    if (draggedCategoryId !== null) {
+                      moveStarByIds(draggedCategoryId, category.id);
+                    }
+                    setDraggedCategoryId(null);
+                    setDragOverCategoryId(null);
+                  }}
+                  isDragTarget={isOrganizingStars && dragOverCategoryId === category.id && draggedCategoryId !== category.id}
                 />
               );
             })}
           </div>
+
+          {sortedCategories.length > 1 && (
+            <div className="flex items-center justify-center gap-2">
+              {!isOrganizingStars ? (
+                <button
+                  type="button"
+                  onClick={() => setIsOrganizingStars(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-slate-900/60 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-white/10 transition-colors"
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  Organizar materias
+                </button>
+              ) : (
+                <div className="flex flex-wrap items-center justify-center gap-2 bg-slate-900/80 border border-blue-500/30 px-3 py-1.5 rounded-full">
+                  <span className="text-[11px] text-slate-300 font-medium px-1">
+                    Usa ← → o arrastra para ordenar
+                  </span>
+                  {Array.isArray((currentUser as any)?.tourStatus?.categoryOrder) && (
+                    <button
+                      type="button"
+                      onClick={() => saveCategoryOrder(null)}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-white/10 transition-colors"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Por defecto
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsOrganizingStars(false);
+                      setDraggedCategoryId(null);
+                      setDragOverCategoryId(null);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-0.5 rounded-full text-[11px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors"
+                  >
+                    <Check className="w-3 h-3" />
+                    Listo
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
 

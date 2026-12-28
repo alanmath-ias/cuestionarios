@@ -548,10 +548,12 @@ export class DatabaseStorage implements IStorage {
         description: categories.description,
         colorClass: categories.colorClass,
         youtubeLink: categories.youtubeLink,
+        sortOrder: categories.sortOrder,
       })
       .from(userCategories)
       .innerJoin(categories, eq(userCategories.categoryId, categories.id))
-      .where(eq(userCategories.userId, userId));
+      .where(eq(userCategories.userId, userId))
+      .orderBy(asc(categories.sortOrder), asc(categories.id));
 
     return result;
   }

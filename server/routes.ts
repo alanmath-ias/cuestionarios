@@ -4913,6 +4913,33 @@ Ejemplo de formato:
     }
   });
 
+  // Guardar orden personalizado de materias (estrellas) del usuario en tourStatus.categoryOrder
+  app.patch("/api/user/category-order", requireAuth, async (req, res) => {
+    try {
+      const userId = (req.user as any)?.id;
+      if (!userId) return res.status(401).json({ error: "Usuario no autenticado" });
+
+      const { categoryOrder } = req.body as { categoryOrder?: number[] | null };
+      const user = await storage.getUser(userId);
+      if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
+
+      const currentTourStatus = { ...((user.tourStatus as Record<string, any>) || {}) };
+      if (Array.isArray(categoryOrder) && categoryOrder.length > 0) {
+        currentTourStatus.categoryOrder = categoryOrder
+          .map((id) => Number(id))
+          .filter((id) => Number.isInteger(id) && id > 0);
+      } else {
+        delete currentTourStatus.categoryOrder;
+      }
+
+      await storage.updateUser(userId, { tourStatus: currentTourStatus });
+      res.json({ ok: true, tourStatus: currentTourStatus });
+    } catch (error) {
+      console.error("Error saving user category order:", error);
+      res.status(500).json({ message: "Error al guardar el orden de materias" });
+    }
+  });
+
   // Obtener cuestionarios asignados al usuario autenticado
   app.get("/api/user/quizzes", requireAuth, async (req, res) => {
     try {

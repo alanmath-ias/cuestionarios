@@ -1,6 +1,6 @@
-﻿import React, { useMemo } from "react";
+import React, { useMemo } from "react";
 import { motion } from "framer-motion";
-import { Star, AlertTriangle } from "lucide-react";
+import { Star, AlertTriangle, ArrowLeft, ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useQuery } from "@tanstack/react-query";
@@ -16,6 +16,15 @@ interface CategoryStarItemProps {
   currentUser: any;
   setSelectedAwardsCategory: (cat: Category) => void;
   isLast: boolean;
+  isOrganizing?: boolean;
+  canMoveLeft?: boolean;
+  canMoveRight?: boolean;
+  onMoveLeft?: () => void;
+  onMoveRight?: () => void;
+  onDragStartItem?: () => void;
+  onDragOverItem?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDropItem?: () => void;
+  isDragTarget?: boolean;
 }
 
 export const CategoryStarItem: React.FC<CategoryStarItemProps> = ({
@@ -25,6 +34,15 @@ export const CategoryStarItem: React.FC<CategoryStarItemProps> = ({
   currentUser,
   setSelectedAwardsCategory,
   isLast,
+  isOrganizing = false,
+  canMoveLeft = false,
+  canMoveRight = false,
+  onMoveLeft,
+  onMoveRight,
+  onDragStartItem,
+  onDragOverItem,
+  onDropItem,
+  isDragTarget = false,
 }) => {
   const [_, setLocation] = useLocation();
 
@@ -90,13 +108,29 @@ export const CategoryStarItem: React.FC<CategoryStarItemProps> = ({
   }, [category.id, quizzes, categoryQuizzes, allQuizzesPool, nodeMappings, currentUser]);
 
   return (
-    <div className="flex flex-col items-center gap-1 relative group/star">
+    <div
+      draggable={isOrganizing}
+      onDragStart={isOrganizing ? onDragStartItem : undefined}
+      onDragOver={isOrganizing ? onDragOverItem : undefined}
+      onDrop={isOrganizing ? onDropItem : undefined}
+      className={cn(
+        "flex flex-col items-center gap-1 relative group/star shrink-0 transition-all duration-200",
+        isOrganizing && "cursor-grab active:cursor-grabbing rounded-xl px-1.5 py-2 border border-dashed",
+        isOrganizing && isDragTarget
+          ? "border-blue-400 bg-blue-500/15 scale-105"
+          : isOrganizing
+          ? "border-white/15 bg-white/[0.03] hover:border-blue-400/50"
+          : ""
+      )}
+    >
       <div className="h-10 flex items-center justify-center">
         <MasteryInsignia
           categoryId={category.id}
           quizzes={completedQuizzes}
           tourStatus={currentUser?.tourStatus}
-          onClick={() => setSelectedAwardsCategory(category)}
+          onClick={() => {
+            if (!isOrganizing) setSelectedAwardsCategory(category);
+          }}
           size="lg"
         />
       </div>
@@ -105,9 +139,11 @@ export const CategoryStarItem: React.FC<CategoryStarItemProps> = ({
         <Tooltip>
           <TooltipTrigger asChild>
             <motion.button
-              whileHover={{ scale: 1.2, rotate: 15 }}
-              whileTap={{ scale: 0.9 }}
-              onClick={() => setLocation(`/category/${category.id}?view=roadmap`)}
+              whileHover={isOrganizing ? undefined : { scale: 1.2, rotate: 15 }}
+              whileTap={isOrganizing ? undefined : { scale: 0.9 }}
+              onClick={() => {
+                if (!isOrganizing) setLocation(`/category/${category.id}?view=roadmap`);
+              }}
               className={cn(
                 "relative p-3 rounded-full transition-all duration-300 border shadow-sm group/btn",
                 hasPendingNewContent
@@ -158,9 +194,11 @@ export const CategoryStarItem: React.FC<CategoryStarItemProps> = ({
       </TooltipProvider>
 
       <span
-        onClick={() => setLocation(`/category/${category.id}?view=roadmap`)}
+        onClick={() => {
+          if (!isOrganizing) setLocation(`/category/${category.id}?view=roadmap`);
+        }}
         className={cn(
-          "text-[9px] md:text-[10px] font-black text-center max-w-[68px] line-clamp-1 leading-tight mt-1 tracking-wider cursor-pointer uppercase transition-all duration-300",
+          "w-[86px] min-h-[24px] flex items-center justify-center text-[9px] md:text-[9.5px] font-black text-center leading-[1.15] mt-1 tracking-wide cursor-pointer uppercase break-words transition-all duration-300",
           hasPendingNewContent
             ? "text-red-400/90 hover:text-red-300 hover:drop-shadow-[0_0_8px_rgba(239,68,68,0.5)]"
             : isCompleted
@@ -173,8 +211,10 @@ export const CategoryStarItem: React.FC<CategoryStarItemProps> = ({
       </span>
 
       <div
-        onClick={() => setLocation(`/category/${category.id}?view=roadmap`)}
-        className="w-full max-w-[68px] flex flex-col items-center gap-1 cursor-pointer mt-1 group/bar"
+        onClick={() => {
+          if (!isOrganizing) setLocation(`/category/${category.id}?view=roadmap`);
+        }}
+        className="w-[72px] flex flex-col items-center gap-1 cursor-pointer mt-1 group/bar"
         title={`Progreso en ${category.name}: ${progress}%`}
       >
         <div className="w-full h-1.5 bg-slate-950/90 border border-white/10 rounded-full overflow-hidden p-[0.5px] shadow-inner">
@@ -205,6 +245,45 @@ export const CategoryStarItem: React.FC<CategoryStarItemProps> = ({
           {progress}%
         </span>
       </div>
+
+      {isOrganizing && (
+        <div className="flex items-center gap-1.5 mt-1">
+          <button
+            type="button"
+            disabled={!canMoveLeft}
+            onClick={(e) => {
+              e.stopPropagation();
+              onMoveLeft?.();
+            }}
+            className={cn(
+              "p-1 rounded-md border text-xs transition-colors",
+              canMoveLeft
+                ? "bg-white/10 border-white/20 text-slate-200 hover:bg-blue-500/30 hover:border-blue-400"
+                : "bg-white/5 border-white/5 text-slate-600 cursor-not-allowed"
+            )}
+            title="Mover a la izquierda"
+          >
+            <ArrowLeft className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            disabled={!canMoveRight}
+            onClick={(e) => {
+              e.stopPropagation();
+              onMoveRight?.();
+            }}
+            className={cn(
+              "p-1 rounded-md border text-xs transition-colors",
+              canMoveRight
+                ? "bg-white/10 border-white/20 text-slate-200 hover:bg-blue-500/30 hover:border-blue-400"
+                : "bg-white/5 border-white/5 text-slate-600 cursor-not-allowed"
+            )}
+            title="Mover a la derecha"
+          >
+            <ArrowRight className="w-3 h-3" />
+          </button>
+        </div>
+      )}
 
       {isLast && (
         <div className="hidden lg:flex flex-col items-center absolute -right-24 xl:-right-32 bottom-[-10px] pointer-events-none z-10 transition-all">
