@@ -46,6 +46,15 @@ import {
     type NodeState,
     type SubjectArea,
 } from './nodeThemeHelper';
+import {
+    SubjectSymbolSvg,
+    SuperMapChildNodeContent,
+    SuperMapLegendBadge,
+    SuperMapParentShapeSvg,
+    getSuperMapChildPalette,
+    resolveDomainSymbol,
+    resolveSuperMapTheme,
+} from './subjectMapThemes';
 
 interface SkillTreeViewProps {
     nodes: ArithmeticNode[];
@@ -117,7 +126,11 @@ export const SkillTreeView = React.memo(function SkillTreeView({
     }, [gradeLevel, nodes, title]);
 
     const isGeometria = useMemo(() => {
-        return Number(categoryId) === 22 || nodes.some(n => n.id.startsWith('geom-') || n.id.startsWith('geo-') || n.id.includes('-geo-')) || (Boolean(title) && title.toLowerCase().includes('geometr'));
+        const lowerTitle = (title || '').toLowerCase();
+        if (Number(categoryId) === 16 || lowerTitle.includes('analít') || lowerTitle.includes('analit')) {
+            return false;
+        }
+        return Number(categoryId) === 22 || nodes.some(n => n.id.startsWith('geom-') || n.id.startsWith('geo-') || n.id.includes('-geo-')) || lowerTitle.includes('geometr');
     }, [categoryId, nodes, title]);
 
     const isEstadistica = useMemo(() => {
@@ -128,6 +141,10 @@ export const SkillTreeView = React.memo(function SkillTreeView({
     const isKidsGrade = Boolean(currentGradeKey);
     const subjectArea: SubjectArea = isGeometria ? 'geometry' : isEstadistica ? 'statistics' : 'arithmetic';
     const subjectSpec = useMemo(() => getGradeSubjectSpec(subjectArea, currentGradeKey), [subjectArea, currentGradeKey]);
+    const superMapTheme = useMemo(() => {
+        if (isKidsGrade || isGeometria || isEstadistica) return null;
+        return resolveSuperMapTheme(Number(categoryId), title, isKidsGrade);
+    }, [categoryId, title, isKidsGrade, isGeometria, isEstadistica]);
     const containerIndexMap = useMemo(() => {
         const map = new Map<string, number>();
         let idx = 0;
@@ -136,6 +153,56 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                 map.set(n.id, idx++);
             }
         });
+        return map;
+    }, [nodes]);
+
+    const nodeDomainMap = useMemo(() => {
+        const map = new Map<string, { id: string; label: string }>();
+        const nodeById = new Map<string, ArithmeticNode>(nodes.map((n) => [n.id, n]));
+        const containers = nodes.filter((n) => n.behavior === 'container');
+
+        // Pass 1: downward BFS from each container, bounded by other containers / mastery nodes
+        containers.forEach((container) => {
+            const owner = { id: container.id, label: container.label };
+            map.set(container.id, owner);
+
+            const queue: string[] = [container.id];
+            const visited = new Set<string>([container.id]);
+            while (queue.length > 0) {
+                const currentId = queue.shift()!;
+                const children = nodes.filter((n) => n.requires.includes(currentId));
+                for (const child of children) {
+                    if (child.behavior === 'container' || child.id.endsWith('mastery')) continue;
+                    if (!visited.has(child.id)) {
+                        visited.add(child.id);
+                        if (!map.has(child.id)) {
+                            map.set(child.id, owner);
+                        }
+                        queue.push(child.id);
+                    }
+                }
+            }
+        });
+
+        // Pass 2: upward BFS fallback for any non-container, non-mastery node not yet mapped
+        nodes.forEach((n) => {
+            if (n.behavior === 'container' || n.id.endsWith('mastery') || map.has(n.id)) return;
+            const queue: string[] = [...n.requires];
+            const visited = new Set<string>();
+            while (queue.length > 0) {
+                const reqId = queue.shift()!;
+                if (visited.has(reqId)) continue;
+                visited.add(reqId);
+                const reqNode = nodeById.get(reqId);
+                if (!reqNode) continue;
+                if (reqNode.behavior === 'container') {
+                    map.set(n.id, { id: reqNode.id, label: reqNode.label });
+                    break;
+                }
+                reqNode.requires.forEach((parentReq) => queue.push(parentReq));
+            }
+        });
+
         return map;
     }, [nodes]);
     
@@ -1612,19 +1679,19 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                     ) : (
                         <div className={cn(
                             "pointer-events-auto relative z-20 mx-auto md:mx-0 w-fit md:w-full bg-slate-900/90 backdrop-blur border p-3.5 rounded-xl shadow-xl min-w-[200px] transition-all duration-200",
-                            isGeometria ? "border-teal-500/40" : isEstadistica ? "border-amber-500/40" : "border-slate-700"
+                            isGeometria ? "border-teal-500/40" : isEstadistica ? "border-amber-500/40" : superMapTheme ? superMapTheme.legendBorderClass : "border-slate-700"
                         )}>
                             <button
                                 type="button"
                                 onClick={() => setIsLegendCollapsed(!isLegendCollapsed)}
                                 className={cn(
                                     "w-full flex items-center justify-between font-bold text-xs uppercase tracking-wider select-none hover:text-white transition-colors",
-                                    isGeometria ? "text-teal-300" : isEstadistica ? "text-amber-300" : "text-slate-300",
+                                    isGeometria ? "text-teal-300" : isEstadistica ? "text-amber-300" : superMapTheme ? superMapTheme.legendTitleClass : "text-slate-300",
                                     !isLegendCollapsed && "border-b border-slate-700 pb-2 mb-3"
                                 )}
                                 title={isLegendCollapsed ? "Expandir leyenda" : "Minimizar leyenda"}
                             >
-                                <span>{isGeometria ? "Códice de Geometría" : isEstadistica ? "Códice de Estadística" : "Leyenda"}</span>
+                                <span>{isGeometria ? "Códice de Geometría" : isEstadistica ? "Códice de Estadística" : superMapTheme ? superMapTheme.codiceTitle : "Leyenda"}</span>
                                 <div className="text-slate-400 hover:text-white p-0.5 shrink-0">
                                     {isLegendCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
                                 </div>
@@ -1654,13 +1721,23 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                     className="w-7 h-6"
                                                 />
                                             </div>
+                                        ) : superMapTheme ? (
+                                            <div className="w-7 h-7 flex items-center justify-center shrink-0" style={{ filter: `drop-shadow(0 2px 0 ${superMapTheme.parentPalette.lip})` }}>
+                                                <SuperMapParentShapeSvg
+                                                    theme={superMapTheme}
+                                                    shape={superMapTheme.parentShapes[0]}
+                                                    state="available"
+                                                    strokeWidth={6}
+                                                    className="w-7 h-6"
+                                                />
+                                            </div>
                                         ) : (
                                             <div className="w-7 h-7 rounded-2xl rotate-45 border-2 border-orange-500 bg-gradient-to-br from-orange-800 to-orange-500 flex items-center justify-center shadow-[0_0_10px_rgba(251,146,60,0.4)] shrink-0">
                                                 <BookOpen className="w-3.5 h-3.5 -rotate-45 text-white" />
                                             </div>
                                         )}
-                                        <span className={cn("font-bold", isGeometria ? "text-orange-300" : isEstadistica ? "text-violet-300" : "text-orange-300")}>
-                                            {isGeometria ? "Macro-Dominios Geométricos" : isEstadistica ? "Macro-Dominios Estadísticos" : "Unidades / Temas Principales"}
+                                        <span className={cn("font-bold", isGeometria ? "text-orange-300" : isEstadistica ? "text-violet-300" : superMapTheme ? superMapTheme.legendParentTextClass : "text-orange-300")}>
+                                            {isGeometria ? "Macro-Dominios Geométricos" : isEstadistica ? "Macro-Dominios Estadísticos" : superMapTheme ? superMapTheme.macroDomainLabel : "Unidades / Temas Principales"}
                                         </span>
                                     </div>
 
@@ -1678,6 +1755,8 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                             <div className="w-7 h-7 rounded-lg border-2 border-amber-200 ring-1 ring-inset ring-white/25 flex items-center justify-center shadow-[0_2px_0_#78350f] shrink-0" style={{ background: 'linear-gradient(180deg, #fbbf24, #d97706)' }}>
                                                 <BarChart2 className="w-3.5 h-3.5 text-white" />
                                             </div>
+                                        ) : superMapTheme ? (
+                                            <SuperMapLegendBadge theme={superMapTheme} state="available" />
                                         ) : (
                                             <div className="w-7 h-7 rounded-full bg-slate-900 border-2 border-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.3)] flex items-center justify-center shrink-0">
                                                 <Play className="w-3.5 h-3.5 text-white fill-white ml-0.5" />
@@ -1700,6 +1779,8 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                             <div className="w-7 h-7 rounded-lg border-2 border-teal-200 ring-1 ring-inset ring-white/25 flex items-center justify-center shadow-[0_2px_0_#064e3b] shrink-0" style={{ background: 'linear-gradient(180deg, #2dd4bf, #0d9488)' }}>
                                                 <TrendingUp className="w-3.5 h-3.5 text-white" />
                                             </div>
+                                        ) : superMapTheme ? (
+                                            <SuperMapLegendBadge theme={superMapTheme} state="inProgress" />
                                         ) : (
                                             <div className="w-7 h-7 rounded-full bg-slate-900 border-2 border-[#5eead4] shadow-[0_0_10px_rgba(45,212,191,0.3)] flex items-center justify-center shrink-0">
                                                 <Play className="w-3.5 h-3.5 text-[#2dd4bf] fill-[#2dd4bf] ml-0.5" />
@@ -1722,6 +1803,8 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                             <div className="w-7 h-7 rounded-lg border-2 border-emerald-200 ring-1 ring-inset ring-white/25 flex items-center justify-center shadow-[0_2px_0_#14532d] shrink-0" style={{ background: 'linear-gradient(180deg, #34d399, #059669)' }}>
                                                 <Star className="w-3.5 h-3.5 text-yellow-300 fill-yellow-400" />
                                             </div>
+                                        ) : superMapTheme ? (
+                                            <SuperMapLegendBadge theme={superMapTheme} state="completed" />
                                         ) : (
                                             <div className="w-7 h-7 rounded-full bg-slate-900 border-2 border-green-500 shadow-[0_0_10px_rgba(34,197,94,0.3)] flex items-center justify-center shrink-0">
                                                 <CheckCircle className="w-4 h-4 text-green-500" />
@@ -1760,6 +1843,8 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                             <div className="w-7 h-7 rounded-lg border-2 border-slate-600 bg-gradient-to-b from-slate-700 to-slate-800 flex items-center justify-center shrink-0">
                                                 <Lock className="w-3.5 h-3.5 text-amber-400" />
                                             </div>
+                                        ) : superMapTheme ? (
+                                            <SuperMapLegendBadge theme={superMapTheme} state="locked" />
                                         ) : (
                                             <div className="w-7 h-7 rounded-full bg-slate-900 border-2 border-amber-500 shadow-[0_0_10px_rgba(245,158,11,0.3)] flex items-center justify-center shrink-0">
                                                 <Construction className="w-3.5 h-3.5 text-amber-500" />
@@ -2039,9 +2124,11 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                 isHighlighted ? "#fbbf24" :
                                                                 (isGeometria || isEstadistica)
                                                                     ? (isUnlocked ? (isGirlGrade ? "#ec4899" : (subjectSpec?.unlockedLineColor || (isGeometria ? "#2dd4bf" : "#f59e0b"))) : (isGirlGrade ? "rgba(244, 114, 182, 0.3)" : "rgba(100, 116, 139, 0.45)"))
-                                                                    : isKidsGrade
-                                                                        ? (isUnlocked ? (isGirlGrade ? "#ec4899" : isGrade9 ? "#6366f1" : isGrade8 ? "#06b6d4" : isGrade7 ? "#f59e0b" : isGrade6 ? "#8b5cf6" : isGrade4 ? "#10b981" : isGrade3 ? "#06b6d4" : isGrade2 ? "#818cf8" : "#38bdf8") : (isGirlGrade ? "rgba(244, 114, 182, 0.3)" : "rgba(100, 116, 139, 0.4)"))
-                                                                        : (isUnlocked ? "var(--node-line-unlocked, #3b82f6)" : "rgba(71, 85, 105, 0.5)")
+                                                                    : superMapTheme
+                                                                        ? (isUnlocked ? superMapTheme.unlockedLineColor : "rgba(100, 116, 139, 0.45)")
+                                                                        : isKidsGrade
+                                                                            ? (isUnlocked ? (isGirlGrade ? "#ec4899" : isGrade9 ? "#6366f1" : isGrade8 ? "#06b6d4" : isGrade7 ? "#f59e0b" : isGrade6 ? "#8b5cf6" : isGrade4 ? "#10b981" : isGrade3 ? "#06b6d4" : isGrade2 ? "#818cf8" : "#38bdf8") : (isGirlGrade ? "rgba(244, 114, 182, 0.3)" : "rgba(100, 116, 139, 0.4)"))
+                                                                            : (isUnlocked ? "var(--node-line-unlocked, #3b82f6)" : "rgba(71, 85, 105, 0.5)")
                                                             }
                                                             strokeWidth={isHighlighted ? "5" : isKidsGrade ? "4" : "3"}
                                                             strokeLinecap="round"
@@ -2316,6 +2403,85 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                             style={{ background: statStyle.background }}
                                                                         >
                                                                             {renderSubjectIcon('statistics')}
+                                                                        </motion.button>
+                                                                    );
+                                                                }
+
+                                                                if (superMapTheme && !isMasteryNode) {
+                                                                    const ownerDomain = nodeDomainMap.get(node.id);
+                                                                    const symbolId = resolveDomainSymbol(
+                                                                        superMapTheme.id,
+                                                                        ownerDomain?.id ?? node.id,
+                                                                        ownerDomain?.label ?? node.label
+                                                                    );
+
+                                                                    if (isContainerNode) {
+                                                                        const cIdx = containerIndexMap.get(node.id) ?? 0;
+                                                                        const parentShape = superMapTheme.parentShapes[cIdx % superMapTheme.parentShapes.length];
+                                                                        const lip = superMapTheme.parentPalette.lip;
+                                                                        const glow = isHighlighted
+                                                                            ? 'rgba(251, 191, 36, 0.7)'
+                                                                            : superMapTheme.parentPalette.glow;
+                                                                        return (
+                                                                            <motion.button
+                                                                                layoutId={`node-${node.id}`}
+                                                                                whileHover={{ scale: 1.1 }}
+                                                                                whileTap={{ scale: 0.95 }}
+                                                                                onClick={(e) => handleNodeInteraction(e, node, isLocked)}
+                                                                                className={cn(
+                                                                                    "relative w-[104px] h-[92px] flex items-center justify-center transition-all duration-300 hover:brightness-115 active:translate-y-1 cursor-pointer",
+                                                                                    isHighlighted && "scale-110"
+                                                                                )}
+                                                                                style={{
+                                                                                    filter: `drop-shadow(0 5px 0 ${lip}) drop-shadow(0 10px 18px ${glow})`,
+                                                                                }}
+                                                                            >
+                                                                                <SuperMapParentShapeSvg
+                                                                                    theme={superMapTheme}
+                                                                                    shape={parentShape}
+                                                                                    state={nodeState}
+                                                                                    isHighlighted={isHighlighted}
+                                                                                />
+                                                                                <div className={cn("absolute inset-0 flex items-center justify-center pointer-events-none", superMapTheme.parentIconOffsetClass)}>
+                                                                                    {isCompleted ? (
+                                                                                        <motion.div animate={{ rotate: [0, 8, -8, 0] }} transition={{ repeat: Infinity, duration: 3.5 }}>
+                                                                                            <Star className="w-8 h-8 text-yellow-300 fill-yellow-400 drop-shadow-[0_0_8px_rgba(253,224,71,0.9)]" />
+                                                                                        </motion.div>
+                                                                                    ) : (
+                                                                                        <SubjectSymbolSvg symbol={symbolId} className="w-8 h-8 text-white drop-shadow-md" />
+                                                                                    )}
+                                                                                </div>
+                                                                            </motion.button>
+                                                                        );
+                                                                    }
+
+                                                                    const palette = getSuperMapChildPalette(superMapTheme, {
+                                                                        state: nodeState,
+                                                                        isSpecial,
+                                                                        isHighlighted,
+                                                                    });
+                                                                    return (
+                                                                        <motion.button
+                                                                            layoutId={`node-${node.id}`}
+                                                                            whileHover={isAvailable || isInProgress || isCompleted ? { scale: 1.12 } : {}}
+                                                                            whileTap={isAvailable || isInProgress || isCompleted ? { scale: 0.95 } : {}}
+                                                                            onClick={(e) => handleNodeInteraction(e, node, isLocked)}
+                                                                            disabled={isLocked && !isAdmin}
+                                                                            className={cn(
+                                                                                "relative w-20 h-20 flex items-center justify-center transition-all duration-300 hover:brightness-120 active:translate-y-1",
+                                                                                isLocked ? "opacity-85 cursor-not-allowed" : "cursor-pointer",
+                                                                                isHighlighted && "scale-110"
+                                                                            )}
+                                                                            style={{
+                                                                                filter: `drop-shadow(0 5px 0 ${palette.lip}) drop-shadow(0 10px 18px ${palette.glow})`,
+                                                                            }}
+                                                                        >
+                                                                            <SuperMapChildNodeContent
+                                                                                theme={superMapTheme}
+                                                                                palette={palette}
+                                                                                state={nodeState}
+                                                                                symbolId={symbolId}
+                                                                            />
                                                                         </motion.button>
                                                                     );
                                                                 }
@@ -2731,6 +2897,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                             isHighlighted ? "bg-yellow-950/60 border-yellow-500/60 text-yellow-200" :
                                                                             isGeometria ? "bg-orange-950/80 border-orange-400/75 text-orange-100" :
                                                                             isEstadistica ? "bg-violet-950/80 border-violet-400/75 text-violet-100" :
+                                                                            superMapTheme ? superMapTheme.containerLabelClass :
                                                                             isCompleted ? "bg-orange-950/60 border-orange-500/60 text-orange-200" :
                                                                             isAvailable || isInProgress ? "bg-orange-950/70 border-orange-500/70 text-orange-300" :
                                                                             "bg-amber-950/50 border-amber-600/50 text-amber-400"
@@ -2742,10 +2909,12 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                             isAvailable ? (
                                                                                 isGeometria ? "bg-teal-950/60 border-teal-400/60 text-teal-200" :
                                                                                 isEstadistica ? "bg-amber-950/60 border-amber-400/60 text-amber-200" :
+                                                                                superMapTheme ? superMapTheme.availableLabelClass :
                                                                                 "bg-blue-950/50 border-blue-500/50 text-blue-200"
                                                                             ) :
                                                                             isInProgress ? (
                                                                                 isGeometria ? "bg-violet-950/60 border-violet-400/60 text-violet-200" :
+                                                                                superMapTheme ? superMapTheme.inProgressLabelClass :
                                                                                 "bg-teal-950/60 border-teal-400/60 text-teal-200"
                                                                             ) :
                                                                             isLocked ? "bg-amber-950/50 border-amber-600/50 text-amber-400" :
@@ -2794,9 +2963,9 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                     node.behavior === 'container' && (
                                                                         <span className={cn(
                                                                             "text-[8px] font-black uppercase tracking-widest mb-0.5 block",
-                                                                            isGeometria ? "text-orange-300" : isEstadistica ? "text-violet-300" : "text-orange-400/80"
+                                                                            isGeometria ? "text-orange-300" : isEstadistica ? "text-violet-300" : superMapTheme ? superMapTheme.domainBadgeClass : "text-orange-400/80"
                                                                         )}>
-                                                                            {isGeometria ? "📐 Dominio Geométrico" : isEstadistica ? "📊 Dominio Estadístico" : "📚 Unidad"}
+                                                                            {isGeometria ? "📐 Dominio Geométrico" : isEstadistica ? "📊 Dominio Estadístico" : superMapTheme ? superMapTheme.domainBadgeLabel : "📚 Unidad"}
                                                                         </span>
                                                                     )
                                                                 )}
