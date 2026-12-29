@@ -288,6 +288,13 @@ export default function LandingPage() {
                             </motion.div>
                         ))}
                     </div>
+                    <p className="text-center text-sm text-slate-400 mt-10 max-w-2xl mx-auto">
+                        ¿Buscas <strong>Geometría General</strong>, <strong>Geometría Analítica</strong>, <strong>Álgebra Lineal</strong>, <strong>Cálculo Multivariado</strong>, <strong>Circuitos Eléctricos</strong> o <strong>Análisis de Fourier</strong>?{' '}
+                        <Link href="/auth?mode=register">
+                            <span className="text-purple-400 hover:text-purple-300 underline cursor-pointer">Regístrate gratis</span>
+                        </Link>{' '}
+                        para explorar sus mapas completos dentro de la plataforma.
+                    </p>
                 </div>
             </section>
 

@@ -35,9 +35,7 @@ export default function AuthPage() {
   const [showLoginForm, setShowLoginForm] = useState(initialMode !== 'register');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
@@ -107,16 +105,6 @@ export default function AuthPage() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (password !== confirmPassword) {
-      toast({
-        title: 'Error de validación',
-        description: 'Las contraseñas no coinciden.',
-        variant: 'destructive',
-      });
-      return;
-    }
-
     setLoading(true);
 
     try {
@@ -135,11 +123,11 @@ export default function AuthPage() {
       setRegisteredName(name);
       setUsername('');
       setPassword('');
-      setConfirmPassword('');
       setName('');
       setEmail('');
       setChildName('');
       setIsParent(false);
+      sessionStorage.removeItem('registerIntentRole');
 
       toast({
         title: 'Registro exitoso',
@@ -329,52 +317,28 @@ export default function AuthPage() {
                   💡 Usa tu correo personal principal para recibir tus reportes.
                 </p>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-slate-300 text-sm font-medium mb-2" htmlFor="register-password">
-                    Contraseña
-                  </label>
-                  <div className="relative">
-                    <input
-                      className="w-full bg-slate-950/50 border border-slate-800 rounded-lg py-2.5 px-4 text-slate-200 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition-all"
-                      id="register-password"
-                      type={showPassword ? "text" : "password"}
-                      placeholder="••••••••"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-slate-300 text-sm font-medium mb-2" htmlFor="confirm-password">
-                    Confirmar Contraseña
-                  </label>
-                  <div className="relative">
-                    <input
-                      className="w-full bg-slate-950/50 border border-slate-800 rounded-lg py-2.5 px-4 text-slate-200 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition-all"
-                      id="confirm-password"
-                      type={showConfirmPassword ? "text" : "password"}
-                      placeholder="••••••••"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
-                    >
-                      {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
+              <div>
+                <label className="block text-slate-300 text-sm font-medium mb-2" htmlFor="register-password">
+                  Contraseña
+                </label>
+                <div className="relative">
+                  <input
+                    className="w-full bg-slate-950/50 border border-slate-800 rounded-lg py-2.5 px-4 pr-10 text-slate-200 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition-all"
+                    id="register-password"
+                    type={showPassword ? "text" : "password"}
+                    placeholder="Mínimo 6 caracteres"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    minLength={6}
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
               </div>
 
@@ -447,6 +411,11 @@ export default function AuthPage() {
               className="w-full mt-4 bg-white text-black hover:bg-slate-200 border-transparent font-bold relative group overflow-hidden"
               onClick={() => {
                 const intent = showLoginForm ? 'login' : 'register';
+                if (!showLoginForm && isParent) {
+                  sessionStorage.setItem('registerIntentRole', 'parent');
+                } else {
+                  sessionStorage.removeItem('registerIntentRole');
+                }
                 window.location.href = `/auth/google?intent=${intent}`;
               }}
             >
@@ -456,7 +425,7 @@ export default function AuthPage() {
             </Button>
             {!showLoginForm && (
               <p className="text-[10px] text-slate-500 text-center mt-2 italic">
-                ¡Acceso instantáneo y más seguro con Google!
+                ¡Acceso instantáneo y más seguro con Google! Si eres padre, activa la opción de arriba o elígelo en el siguiente paso.
               </p>
             )}
           </div>

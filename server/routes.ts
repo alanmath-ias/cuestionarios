@@ -1233,7 +1233,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (username) updateData.username = username;
       if (email) updateData.email = email;
       if (newPassword) updateData.password = newPassword;
-      if (tourStatus) updateData.tourStatus = tourStatus;
+      if (tourStatus && typeof tourStatus === 'object') {
+        const currentTour = (user.tourStatus && typeof user.tourStatus === 'object')
+          ? (user.tourStatus as Record<string, any>)
+          : {};
+        updateData.tourStatus = { ...currentTour, ...tourStatus };
+      }
       if (req.body.avatar !== undefined) updateData.avatar = req.body.avatar;
 
       const updatedUser = await storage.updateUser(userId, updateData);

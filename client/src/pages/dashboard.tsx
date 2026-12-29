@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
 import { FloatingWhatsApp } from "@/components/ui/FloatingWhatsApp";
 import {
   Card,
@@ -374,6 +375,7 @@ export default function UserDashboard() {
   // Welcome Dialog State
   const [showWelcomeDialog, setShowWelcomeDialog] = useState(false);
   const [showBonusDialog, setShowBonusDialog] = useState(false);
+  const [recommendationDismissed, setRecommendationDismissed] = useState(false);
   const [lastActivity, setLastActivity] = useState<UserQuiz | null>(null);
   const [motivationalMessage, setMotivationalMessage] = useState("");
 
@@ -688,6 +690,33 @@ export default function UserDashboard() {
 
     const newUrl = `${window.location.pathname}?${params.toString()}`;
     window.history.pushState({}, '', newUrl);
+  };
+
+  const activeRecommendation = useMemo<{ diagnosis: any; categoryId: number | null; timestamp?: number } | null>(() => {
+    if (recommendationDismissed) return null;
+    const dbRec = currentUser?.tourStatus?.pendingRecommendations;
+    if (dbRec && typeof dbRec === 'object' && dbRec.diagnosis) {
+      return dbRec;
+    }
+    try {
+      const localRec = localStorage.getItem('pendingRecommendations');
+      if (localRec) {
+        const parsed = JSON.parse(localRec);
+        if (parsed && parsed.diagnosis) return parsed;
+      }
+    } catch { }
+    return null;
+  }, [currentUser?.tourStatus?.pendingRecommendations, recommendationDismissed]);
+
+  const dismissRecommendation = async () => {
+    setRecommendationDismissed(true);
+    try { localStorage.removeItem('pendingRecommendations'); } catch { }
+    try {
+      await apiRequest('PATCH', '/api/user', {
+        tourStatus: { pendingRecommendations: null }
+      });
+      queryClient.invalidateQueries({ queryKey: ['/api/user'] });
+    } catch { }
   };
 
   // Wrap state setters to sync URL
@@ -1413,26 +1442,47 @@ export default function UserDashboard() {
                 </h3>
               </div>
 
+              {activeRecommendation && (() => {
+                const recCat = sortedCategories.find(c => c.id === activeRecommendation.categoryId);
+                return (
+                  <div className="mb-3 p-3 rounded-xl bg-gradient-to-r from-purple-900/40 to-blue-900/30 border border-purple-500/30 flex items-start justify-between gap-2 relative z-10">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-purple-200 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                        Recomendación de tu diagnóstico
+                      </p>
+                      <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">
+                        {recCat
+                          ? <>Preparamos tu ruta sugerida en <strong>{recCat.name}</strong> según tus resultados.</>
+                          : "Guardamos el análisis de tu diagnóstico para guiar tu estudio."}
+                      </p>
+                      {recCat && (
+                        <button
+                          type="button"
+                          onClick={() => handleCategorySelect(recCat)}
+                          className="text-[11px] font-semibold text-purple-300 hover:text-white underline mt-1"
+                        >
+                          Ver temas recomendados →
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={dismissRecommendation}
+                      aria-label="Cerrar recomendación"
+                      className="text-slate-400 hover:text-white p-0.5 shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })()}
+
               <ScrollArea className="flex-1 -mr-3 pr-3">
                 <div className="space-y-3">
                   {sortedCategories.map((category) => {
-                    const isRecommended = (() => {
-                      const rec = localStorage.getItem('pendingRecommendations');
-                      if (rec) {
-                        try {
-                          const parsed = JSON.parse(rec);
-                          return parsed && parsed.categoryId === category.id;
-                        } catch (e) { return false; }
-                      }
-                      return false;
-                    })();
-
-                    const recommendationData = isRecommended ? (() => {
-                      try {
-                        const data = JSON.parse(localStorage.getItem('pendingRecommendations') || '{}');
-                        return data || {};
-                      } catch (e) { return {}; }
-                    })() : {};
+                    const isRecommended = !!(activeRecommendation && activeRecommendation.categoryId === category.id);
+                    const recommendationData: any = isRecommended ? activeRecommendation : {};
 
                     return (
                       <div
@@ -2146,10 +2196,9 @@ export default function UserDashboard() {
                 <div className="space-y-3 pb-4">
                   {/* Recommendation Alert inside Dialog */}
                   {(() => {
-                    const rec = localStorage.getItem('pendingRecommendations');
-                    if (rec) {
-                      try {
-                        const parsed = JSON.parse(rec);
+                    if (activeRecommendation) {
+                      const parsed = activeRecommendation;
+                      {
                         // Verify matches category
                         if (parsed.categoryId === selectedCategoryForDetails?.id && parsed.diagnosis) {
                           return (
@@ -2194,8 +2243,6 @@ export default function UserDashboard() {
                             </div>
                           );
                         }
-                      } catch (e) {
-                        console.error("Error parsing recommendation", e);
                       }
                     }
                     return null;

@@ -8,7 +8,7 @@ export interface User {
   email?: string | null;
   role?: string;
   createdAt?: Date;
-  tourStatus?: Record<string, boolean>;
+  tourStatus?: Record<string, any>;
   hintCredits?: number;
   isImpersonating?: boolean;
 }

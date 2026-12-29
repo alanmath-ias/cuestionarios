@@ -21,6 +21,7 @@ export default function WelcomePage() {
     const { toast } = useToast();
     const [step, setStep] = useState<'subjects'>('subjects');
     const [selectedCategories, setSelectedCategories] = useState<number[]>([]);
+    const [studyLevel, setStudyLevel] = useState<'primaria' | 'bachillerato' | 'universidad' | null>(null);
 
     // Lazy initialization for auto-assigning state to prevent flash
     const [isAutoAssigning, setIsAutoAssigning] = useState(() => {
@@ -137,14 +138,21 @@ export default function WelcomePage() {
                         }
                     }
 
-                    // Save recommendations for dashboard if available
-                    // We do this inside here because targetCategoryId is available in this scope
+                    // Save recommendations for dashboard (both DB tourStatus and localStorage fallback)
                     if (results.aiDiagnosis) {
-                        localStorage.setItem('pendingRecommendations', JSON.stringify({
+                        const recPayload = {
                             diagnosis: results.aiDiagnosis,
                             categoryId: targetCategoryId,
                             timestamp: Date.now()
-                        }));
+                        };
+                        localStorage.setItem('pendingRecommendations', JSON.stringify(recPayload));
+                        try {
+                            await apiRequest('PATCH', '/api/user', {
+                                tourStatus: { pendingRecommendations: recPayload }
+                            });
+                        } catch (e) {
+                            console.error("Failed to persist pendingRecommendations in DB", e);
+                        }
                     }
 
                     // Clear after import
@@ -167,9 +175,9 @@ export default function WelcomePage() {
                 }
             }
 
-            // Ensure minimum display time for the welcome/loading screen (3 seconds)
+            // Ensure minimum display time for the welcome/loading screen (1 second)
             const elapsedTime = Date.now() - startTime;
-            const minTime = 3000;
+            const minTime = 1000;
             const remainingTime = Math.max(0, minTime - elapsedTime);
 
             if (categoryAssigned) {
@@ -204,6 +212,13 @@ export default function WelcomePage() {
     const saveCategoriesMutation = useMutation({
         mutationFn: async (categoryIds: number[]) => {
             await apiRequest('POST', '/api/user/categories', { categoryIds });
+            if (studyLevel) {
+                try {
+                    await apiRequest('PATCH', '/api/user', { tourStatus: { studyLevel } });
+                } catch (e) {
+                    console.error("Failed to save studyLevel", e);
+                }
+            }
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['/api/user'] });
@@ -301,6 +316,31 @@ export default function WelcomePage() {
                                 </div>
                             </div>
                         )}
+
+                        {/* Optional Study Level Picker */}
+                        <div className="space-y-2">
+                            <p className="text-xs font-medium text-slate-400">¿En qué nivel estudias? <span className="text-slate-600">(opcional)</span></p>
+                            <div className="flex flex-wrap gap-2">
+                                {([
+                                    { id: 'primaria', label: 'Primaria (1°–5°)' },
+                                    { id: 'bachillerato', label: 'Bachillerato (6°–11°)' },
+                                    { id: 'universidad', label: 'Universidad' },
+                                ] as const).map((lvl) => (
+                                    <button
+                                        key={lvl.id}
+                                        type="button"
+                                        onClick={() => setStudyLevel(prev => prev === lvl.id ? null : lvl.id)}
+                                        className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all ${
+                                            studyLevel === lvl.id
+                                                ? 'bg-purple-600/30 border-purple-400 text-white'
+                                                : 'bg-slate-800/50 border-slate-700 text-slate-300 hover:border-slate-500'
+                                        }`}
+                                    >
+                                        {lvl.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 max-h-[50vh] overflow-y-auto pr-2 custom-scrollbar">
                             {availableCategories.map((cat) => {

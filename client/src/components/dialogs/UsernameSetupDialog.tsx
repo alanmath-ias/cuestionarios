@@ -16,7 +16,13 @@ interface UsernameSetupDialogProps {
 }
 
 export function UsernameSetupDialog({ isOpen, user, onSuccess }: UsernameSetupDialogProps) {
-    const [isParentMode, setIsParentMode] = useState(false);
+    const [isParentMode, setIsParentMode] = useState(() => {
+        try {
+            return sessionStorage.getItem('registerIntentRole') === 'parent';
+        } catch {
+            return false;
+        }
+    });
     const [parentName, setParentName] = useState(user?.name || "");
     const [childName, setChildName] = useState("");
     const [username, setUsername] = useState("");
@@ -39,6 +45,7 @@ export function UsernameSetupDialog({ isOpen, user, onSuccess }: UsernameSetupDi
             await apiRequest('POST', '/api/parent/request-registration', data);
         },
         onSuccess: () => {
+            sessionStorage.removeItem('registerIntentRole');
             queryClient.invalidateQueries({ queryKey: ['/api/user'] });
             toast({
                 title: "¡Solicitud Recibida!",
@@ -62,6 +69,7 @@ export function UsernameSetupDialog({ isOpen, user, onSuccess }: UsernameSetupDi
             await apiRequest('PATCH', '/api/user', { username: newUsername });
         },
         onSuccess: () => {
+            sessionStorage.removeItem('registerIntentRole');
             queryClient.invalidateQueries({ queryKey: ['/api/user'] });
             toast({
                 title: "¡Bienvenido!",
