@@ -43,6 +43,7 @@ import { AIMarkdown } from "@/components/ui/ai-markdown";
 import { ZoomableImage } from "@/components/ui/ZoomableImage";
 import { ExplanationModal } from "./explicacion";
 import { PremiumUpgradeModal } from "@/components/dialogs/PremiumUpgradeModal";
+import { SmartVideoButton } from "@/components/video/SmartVideoButton";
 import { MathDisplay } from "@/components/ui/math-display";
 import MathKeyboard from "@/components/MathKeyboard";
 import { Input } from "@/components/ui/input";
@@ -66,6 +67,10 @@ interface Quiz {
   categoryId: number;
   isPublic?: boolean;
   theoryNotes?: string | null;
+  youtubeLink?: string | null;
+  subcategoryYoutubeLink?: string | null;
+  effectiveYoutubeLink?: string | null;
+  effectiveYoutubeSource?: 'quiz' | 'subcategory' | null;
 }
 
 interface Question {
@@ -2414,6 +2419,22 @@ const ActiveQuiz = () => {
               )}
             </Button>
             <div className="h-4 w-px bg-white/10" />
+            {!isChiqui && quiz && (isAdmin || quiz.youtubeLink || quiz.subcategoryYoutubeLink) && (
+              <>
+                <SmartVideoButton
+                  targetType="quiz"
+                  targetId={quiz.id}
+                  targetTitle={quiz.title}
+                  ownUrl={quiz.youtubeLink}
+                  inheritedUrl={quiz.subcategoryYoutubeLink}
+                  categoryId={quiz.categoryId}
+                  isAdmin={isAdmin}
+                  showOnlyOwnForAdmin={true}
+                  label="Video"
+                />
+                <div className="h-4 w-px bg-white/10" />
+              </>
+            )}
             <Button
               variant="ghost"
               size="sm"

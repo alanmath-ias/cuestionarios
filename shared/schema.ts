@@ -80,6 +80,7 @@ export const quizzes = pgTable("quizzes", {
 	isAiGenerated: boolean("is_ai_generated").default(false),
 	createdByUserId: integer("created_by_user_id"),
 	theoryNotes: text("theory_notes"),
+	youtubeLink: text("youtube_link"),
 }, (table) => [
 	foreignKey({
 		columns: [table.subcategoryId],
@@ -275,6 +276,7 @@ export const insertQuizSchema = createInsertSchema(quizzes).pick({
 	sortOrder: true,
 	isAiGenerated: true,
 	createdByUserId: true,
+	youtubeLink: true,
 });
 
 export const insertQuestionSchema = createInsertSchema(questions).pick({

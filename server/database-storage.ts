@@ -252,6 +252,7 @@ export class DatabaseStorage implements IStorage {
       isAiGenerated: quizzes.isAiGenerated,
       createdByUserId: quizzes.createdByUserId,
       theoryNotes: quizzes.theoryNotes,
+      youtubeLink: quizzes.youtubeLink,
     })
       .from(quizzes)
       .leftJoin(categories, eq(quizzes.categoryId, categories.id))

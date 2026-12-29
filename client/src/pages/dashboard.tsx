@@ -59,7 +59,9 @@ import { cn } from "@/lib/utils";
 import { startDashboardTour } from "@/lib/tour";
 import { Link, useLocation } from "wouter";
 import { useEffect, useRef, useState, useMemo } from "react";
-import VideoEmbed from './VideoEmbed';
+import { RecommendedVideoCard } from "@/components/video/RecommendedVideoCard";
+import { useVideoPlayer } from "@/components/video/FloatingVideoPlayer";
+import { cleanYoutubeUrl } from "@/lib/youtube";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
@@ -333,7 +335,7 @@ function ActivityItem({ quiz, onClick }: { quiz: QuizWithFeedback, onClick: (qui
 
 export default function UserDashboard() {
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const [selectedVideo, setSelectedVideo] = useState<string | null>(null);
+  const { openVideo } = useVideoPlayer();
   const [selectedQuiz, setSelectedQuiz] = useState<QuizWithFeedback | RepasistoQuiz | null>(null);
   const [selectedTraining, setSelectedTraining] = useState<any>(null);
   const [isTrainingDialogOpen, setIsTrainingDialogOpen] = useState(false);
@@ -387,12 +389,14 @@ export default function UserDashboard() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const playVideo = (youtubeLink: string) => {
-    if (!youtubeLink) return;
-    setSelectedVideo(youtubeLink);
-    setTimeout(() => {
-      videoSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 80);
+  const playVideo = (youtubeLink: string, title?: string, sourceLabel?: string) => {
+    const cleaned = cleanYoutubeUrl(youtubeLink);
+    if (!cleaned) return;
+    openVideo({
+      url: cleaned,
+      title: title || "Videos de AlanMath",
+      sourceLabel: sourceLabel || "Lista de reproducción",
+    });
   };
 
   const queryOptions = {
@@ -802,19 +806,6 @@ export default function UserDashboard() {
     }
   }, [categories, showOnboarding, currentUser, isLoading, setLocation]);
 
-  useEffect(() => {
-    if (categories && categories.length > 0 && !selectedVideo) {
-      const categoriesWithVideo = categories.filter(cat =>
-        cat.youtubeLink &&
-        cat.youtubeLink !== 'NULL' &&
-        cat.youtubeLink.trim() !== ''
-      );
-      if (categoriesWithVideo.length > 0) {
-        const randomCategory = categoriesWithVideo[Math.floor(Math.random() * categoriesWithVideo.length)];
-        setSelectedVideo(randomCategory.youtubeLink!);
-      }
-    }
-  }, [categories, selectedVideo]);
 
   // Determine last activity and show welcome dialog
   useEffect(() => {
@@ -1282,62 +1273,11 @@ export default function UserDashboard() {
 
 
         {/* Main Layout: 2 Columns (Content | Sidebar) */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
           {/* Left Column */}
           <div className="lg:col-span-2 space-y-6">
-            {/* 1. Recent Activity */}
-            <div className="rounded-3xl bg-slate-900/60 border border-white/5 shadow-2xl p-5 h-[320px] flex flex-col relative overflow-hidden group">
-              <div className="absolute top-0 right-0 w-40 h-40 bg-white/5 rounded-full blur-3xl -z-10 transition-all duration-700" />
-
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="font-bold text-lg text-emerald-100 flex items-center gap-2">
-                  <ListChecks className="w-5 h-5 text-emerald-400" /> <span className="text-slate-100">Actividad Reciente</span>
-                </h3>
-                <Link href="/history">
-                  <Button variant="ghost" size="sm" className="text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10">
-                    Ver todo
-                  </Button>
-                </Link>
-              </div>
-
-              <ScrollArea className="flex-1 -mr-3 pr-3">
-                <div className="space-y-2">
-                  {uniqueCompletedQuizzes.length > 0 ? (
-                    uniqueCompletedQuizzes.slice(0, 5).map((quiz) => (
-                      <ActivityItem key={quiz.id} quiz={quiz} onClick={handleSelectQuiz} />
-                    ))
-                  ) : (
-                    <div className="h-full flex flex-col items-center justify-center text-center p-4 text-slate-500">
-                      <ClipboardList className="w-12 h-12 mb-2 opacity-20" />
-                      <p className="text-sm">Aún no has completado cuestionarios</p>
-                      <Link href="/training">
-                        <Button variant="link" className="text-emerald-400 mt-2">Comenzar ahora</Button>
-                      </Link>
-                    </div>
-                  )}
-                </div>
-              </ScrollArea>
-            </div>
-
-            {/* 2. Video Section */}
-            {selectedVideo && (
-              <div ref={videoSectionRef} className="w-full bg-black rounded-3xl overflow-hidden shadow-2xl shadow-purple-900/20 relative animate-in fade-in slide-in-from-top-4 duration-500 border border-white/10">
-                <div className="absolute top-2 right-2 z-10">
-                  <Button
-                    size="icon"
-                    variant="secondary"
-                    className="h-6 w-6 rounded-full bg-black/50 hover:bg-black/70 text-white border-none"
-                    onClick={() => setSelectedVideo(null)}
-                  >
-                    <X className="w-3 h-3" />
-                  </Button>
-                </div>
-                <VideoEmbed youtubeLink={selectedVideo} />
-              </div>
-            )}
-
-            {/* 3. Pending Activities (Yellow, Play Icon) */}
-            <div id="tour-pending" className="rounded-3xl bg-slate-900/50 border border-yellow-500/20 backdrop-blur-sm p-5 h-[320px] flex flex-col relative overflow-hidden">
+            {/* 1. Pending Activities (Top) */}
+            <div id="tour-pending" className={cn("rounded-3xl bg-slate-900/50 backdrop-blur-sm p-5 flex flex-col relative overflow-hidden transition-all", pendingQuizzes.length > 0 ? "border border-yellow-500/25 h-[280px]" : "border border-emerald-500/15")}>
               <div className="absolute top-0 right-0 w-32 h-32 bg-yellow-500/5 rounded-full blur-3xl -z-10" />
               <div className="flex items-center justify-between mb-4">
                 <h3 className="font-bold text-lg text-yellow-500 flex items-center gap-2">
@@ -1352,7 +1292,7 @@ export default function UserDashboard() {
                   Ver todo
                 </Button>
               </div>
-              <ScrollArea className="flex-1 -mr-3 pr-3">
+              <ScrollArea className="flex-1 min-h-0 -mr-3 pr-3">
                 <div className="space-y-2">
                   {pendingQuizzes.length > 0 ? (
                     pendingQuizzes.map((quiz) => (
@@ -1421,8 +1361,8 @@ export default function UserDashboard() {
                       </div>
                     ))
                   ) : (
-                    <div className="h-full flex flex-col items-center justify-center text-center p-4 text-slate-500">
-                      <CheckCircle2 className="w-12 h-12 mb-2 opacity-20 text-green-500" />
+                    <div className="flex items-center gap-3 py-1 px-1 text-slate-400">
+                      <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
                       <p className="text-sm">¡Todo al día! No tienes actividades pendientes.</p>
                     </div>
                   )}
@@ -1430,7 +1370,41 @@ export default function UserDashboard() {
               </ScrollArea>
             </div>
 
-            {/* 4. Materias Disponibles (White) */}
+            {/* 2. Recent Activity */}
+            <div className="rounded-3xl bg-slate-900/60 border border-white/5 shadow-2xl p-5 max-h-[300px] flex flex-col relative overflow-hidden group">
+              <div className="absolute top-0 right-0 w-40 h-40 bg-white/5 rounded-full blur-3xl -z-10 transition-all duration-700" />
+
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="font-bold text-lg text-emerald-100 flex items-center gap-2">
+                  <ListChecks className="w-5 h-5 text-emerald-400" /> <span className="text-slate-100">Actividad Reciente</span>
+                </h3>
+                <Link href="/history">
+                  <Button variant="ghost" size="sm" className="text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10">
+                    Ver todo
+                  </Button>
+                </Link>
+              </div>
+
+              <ScrollArea className="flex-1 min-h-0 -mr-3 pr-3">
+                <div className="space-y-2">
+                  {uniqueCompletedQuizzes.length > 0 ? (
+                    uniqueCompletedQuizzes.slice(0, 5).map((quiz) => (
+                      <ActivityItem key={quiz.id} quiz={quiz} onClick={handleSelectQuiz} />
+                    ))
+                  ) : (
+                    <div className="h-full flex flex-col items-center justify-center text-center p-4 text-slate-500">
+                      <ClipboardList className="w-12 h-12 mb-2 opacity-20" />
+                      <p className="text-sm">Aún no has completado cuestionarios</p>
+                      <Link href="/training">
+                        <Button variant="link" className="text-emerald-400 mt-2">Comenzar ahora</Button>
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              </ScrollArea>
+            </div>
+
+            {/* 3. Materias Disponibles (Original compact height + scroll) */}
             <div id="tour-quiz-list" className="relative rounded-3xl bg-slate-900/50 border border-rose-500/20 backdrop-blur-sm shadow-lg shadow-rose-900/20 p-5 h-[320px] flex flex-col overflow-hidden">
               {/* Light from behind effect */}
               <div className="absolute -top-10 -right-10 w-60 h-60 bg-rose-600/20 rounded-full blur-[80px] -z-10 opacity-60" />
@@ -1478,7 +1452,7 @@ export default function UserDashboard() {
                 );
               })()}
 
-              <ScrollArea className="flex-1 -mr-3 pr-3">
+              <ScrollArea className="flex-1 min-h-0 -mr-3 pr-3">
                 <div className="space-y-3">
                   {sortedCategories.map((category) => {
                     const isRecommended = !!(activeRecommendation && activeRecommendation.categoryId === category.id);
@@ -1630,14 +1604,14 @@ export default function UserDashboard() {
                             </div>
 
                             {/* Video */}
-                            {category.youtubeLink && (
+                            {cleanYoutubeUrl(category.youtubeLink) && (
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  playVideo(category.youtubeLink!);
+                                  playVideo(category.youtubeLink!, `Videos de ${category.name}`, "Lista de la materia");
                                 }}
                                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20 border border-red-500/20 transition-all text-xs font-medium whitespace-nowrap"
-                                title="Ver Videos"
+                                title={`Ver videos de ${category.name}`}
                               >
                                 <Youtube className="w-3.5 h-3.5" />
                                 <span className="">Videos</span>
@@ -1705,14 +1679,19 @@ export default function UserDashboard() {
           </div>
 
           {/* Right Column: Sidebar */}
-          <div className="space-y-4">
-            {/* Math Tip Card - Protagonic Position */}
-            <div id="math-tip-card">
+          <div className="flex flex-col gap-4 h-full">
+            {/* Recommended Video Card (4-tier smart priority, lazy thumbnail facade) */}
+            <div className="shrink-0">
+              <RecommendedVideoCard userId={currentUser?.id} />
+            </div>
+
+            {/* Math Tip Card */}
+            <div id="math-tip-card" className="shrink-0">
               <MathTipCard userId={currentUser?.id || 0} />
             </div>
 
-            {/* Progress Card */}
-            <div id="tour-stats" className="h-auto min-h-[220px]">
+            {/* Progress Card - stretches flush with bottom of Tus Materias */}
+            <div id="tour-stats" className="flex-1 min-h-[260px] flex flex-col">
               <StatCard
                 title="Progreso General"
                 value={`${progressPercentage.toFixed(0)}%`}
@@ -1725,67 +1704,65 @@ export default function UserDashboard() {
                 breakdown={categoryBreakdown}
               />
             </div>
+          </div>
+        </div>
 
-            {/* Sidebar Extras Container for Tour */}
-            <div id="tour-sidebar-extras" className="space-y-4">
-              {/* Promo Banners */}
-              <div id="tour-promo-social" onClick={(e) => { e.preventDefault(); setShowSocialDialog(true); }} className="cursor-pointer">
-                <PromoBanner
-                  title="Síguenos en nuestras redes"
-                  subtitle="@alanmath.ias"
-                  icon={Instagram}
-                  colorClass="bg-gradient-to-br from-purple-600 to-pink-500 text-white"
-                  href="#"
-                  buttonText="Ver redes"
-                  compact={true}
-                />
-              </div>
+        {/* Bottom Ecosystem Shelf: 4 balanced equal-height cards */}
+        <div id="tour-sidebar-extras" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
+          <div id="tour-promo-social" onClick={(e) => { e.preventDefault(); setShowSocialDialog(true); }} className="cursor-pointer h-full [&>a]:h-full [&>div]:h-full">
+            <PromoBanner
+              title="Síguenos en redes"
+              subtitle="@alanmath.ias"
+              icon={Instagram}
+              colorClass="bg-gradient-to-br from-purple-600 to-pink-500 text-white h-full"
+              href="#"
+              buttonText="Ver redes"
+              compact={true}
+            />
+          </div>
 
-              <div id="tour-promo-ebook">
-                <PromoBanner
-                  title="eBook Exclusivo"
-                  subtitle="Movimiento Parabólico"
-                  icon={ShoppingBag}
-                  colorClass="bg-gradient-to-br from-[#8B4513] to-[#A0522D] text-white shadow-lg shadow-orange-900/40"
-                  href="https://alanmatiasvilla1000.hotmart.host/el-fascinante-movimiento-parabolico-guia-practica-de-alanmath-f1416e10-f1d2-49ac-aa29-2e8318b2fea4"
-                  buttonText="Ver eBook"
-                  compact={true}
-                />
-              </div>
+          <div id="tour-promo-ebook" className="h-full [&>a]:h-full [&>div]:h-full">
+            <PromoBanner
+              title="eBook Exclusivo"
+              subtitle="Movimiento Parabólico"
+              icon={ShoppingBag}
+              colorClass="bg-gradient-to-br from-[#8B4513] to-[#A0522D] text-white shadow-lg shadow-orange-900/40 h-full"
+              href="https://alanmatiasvilla1000.hotmart.host/el-fascinante-movimiento-parabolico-guia-practica-de-alanmath-f1416e10-f1d2-49ac-aa29-2e8318b2fea4"
+              buttonText="Ver eBook"
+              compact={true}
+            />
+          </div>
 
-              <div id="tour-promo-website">
-                <PromoBanner
-                  title="Sitio Web"
-                  subtitle="alanmath.com"
-                  icon={Globe}
-                  colorClass="bg-gradient-to-br from-blue-600 to-cyan-600 text-white"
-                  href="https://alanmath.com/"
-                  buttonText="Visitar"
-                  compact={true}
-                />
-              </div>
+          <div id="tour-promo-website" className="h-full [&>a]:h-full [&>div]:h-full">
+            <PromoBanner
+              title="Sitio Web"
+              subtitle="alanmath.com"
+              icon={Globe}
+              colorClass="bg-gradient-to-br from-blue-600 to-cyan-600 text-white h-full"
+              href="https://alanmath.com/"
+              buttonText="Visitar"
+              compact={true}
+            />
+          </div>
 
-              {/* Rest Zone Card */}
-              <div id="tour-rest-zone" className="rounded-3xl bg-gradient-to-br from-teal-500 to-emerald-600 p-6 text-white shadow-lg shadow-teal-900/40 cursor-pointer hover:scale-[1.02] transition-transform" onClick={() => setShowRestZone(true)}>
-                <div className="flex items-start justify-between mb-4">
-                  <div className="p-3 bg-white/10 rounded-2xl backdrop-blur-sm">
-                    <Gamepad2 className="w-6 h-6 text-white" />
-                  </div>
-                </div>
-                <h3 className="text-xl font-bold mb-2">Zona de Descanso</h3>
-                <p className="text-teal-100 text-sm mb-6">
-                  ¿Necesitas un respiro? Relájate con nuestra selección de juegos y puzzles.
-                </p>
-                <button
-                  className="flex items-center text-sm font-semibold hover:text-teal-100 transition-colors group"
-                >
-                  Entrar
-                  <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-1 transition-transform" />
-                </button>
+          <div id="tour-rest-zone" className="rounded-3xl bg-gradient-to-br from-teal-500 to-emerald-600 p-5 text-white shadow-lg shadow-teal-900/40 cursor-pointer hover:scale-[1.02] transition-transform flex flex-col justify-between h-full" onClick={() => setShowRestZone(true)}>
+            <div className="flex items-start justify-between mb-2">
+              <div className="p-2.5 bg-white/15 rounded-xl backdrop-blur-sm">
+                <Gamepad2 className="w-5 h-5 text-white" />
               </div>
+              <span className="text-[10px] font-bold uppercase tracking-wider bg-white/15 px-2 py-0.5 rounded-full">Pausa</span>
+            </div>
+            <div>
+              <h3 className="text-base font-bold mb-0.5">Zona de Descanso</h3>
+              <p className="text-teal-50/90 text-xs mb-3 leading-snug">
+                Juegos y puzzles para recargar energía.
+              </p>
+              <span className="inline-flex items-center text-xs font-bold group">
+                Entrar <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
+              </span>
             </div>
           </div>
-        </div >
+        </div>
 
         {/* Quiz Details Dialog */}
         < QuizDetailsDialog

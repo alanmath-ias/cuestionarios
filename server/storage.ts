@@ -704,7 +704,8 @@ export class MemStorage implements IStorage {
       sortOrder: quiz.sortOrder ?? 0,
       isAiGenerated: (quiz as any).isAiGenerated ?? false,
       createdByUserId: (quiz as any).createdByUserId ?? null,
-      theoryNotes: (quiz as any).theoryNotes ?? null
+      theoryNotes: (quiz as any).theoryNotes ?? null,
+      youtubeLink: (quiz as any).youtubeLink ?? null,
     };
 
     this.quizzes.set(id, newQuiz);

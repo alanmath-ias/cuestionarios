@@ -18,6 +18,7 @@ interface QuizCardProps {
   onRetry: () => void;
   onMiniStart?: () => void;
   onOpenTheory?: () => void;
+  videoAction?: React.ReactNode;
   isPremium?: boolean;
   className?: string; // Agregar esta propiedad opcional
 }
@@ -38,6 +39,7 @@ export function QuizCard({
   onRetry,
   onMiniStart,
   onOpenTheory,
+  videoAction,
   isPremium = false,
 }: QuizCardProps) {
 
@@ -110,7 +112,8 @@ export function QuizCard({
             </span>
           )}
         </div>
-        <div className="flex gap-1.5 sm:gap-2 items-center shrink-0">
+        <div className="flex gap-1.5 sm:gap-2 items-center flex-wrap justify-end shrink-0">
+          {videoAction}
           {onOpenTheory && (
             <Button
               size="sm"

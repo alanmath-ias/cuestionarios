@@ -19,7 +19,7 @@ import * as expressSession from "express-session";
 import { eq, sql, and, or, isNull, isNotNull } from "drizzle-orm";
 
 import { db } from "./db.js";
-import { userCategories, categories, quizzes, trainingHistory } from "../shared/schema.js";
+import { userCategories, categories, subcategories, quizzes, trainingHistory } from "../shared/schema.js";
 import { users } from "../shared/schema.js";
 import { getUsersAssignedToQuiz } from './storage.js'; // Ruta ajustada para usar .js
 import { getCreditConfig, normalizeGradeKey } from "../shared/credit-config.js";
@@ -3298,6 +3298,326 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
     }
   });
 
+  // Helper to sanitize/validate YouTube URLs
+  const normalizeYoutubeInput = (raw: unknown): { ok: true; value: string | null } | { ok: false; error: string } => {
+    if (raw === null || raw === undefined) return { ok: true, value: null };
+    if (typeof raw !== "string") return { ok: false, error: "Formato de enlace inválido" };
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.toUpperCase() === "NULL") return { ok: true, value: null };
+    if (!/^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(trimmed)) {
+      return { ok: false, error: "Ingresa un enlace válido de YouTube (youtube.com o youtu.be)" };
+    }
+    return { ok: true, value: trimmed };
+  };
+
+  // Fast admin endpoint: update only a subcategory's YouTube link
+  apiRouter.patch("/admin/subcategories/:id/youtube-link", requireAdmin, async (req: Request, res: Response) => {
+    const id = Number(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "ID de tema inválido" });
+
+    const parsed = normalizeYoutubeInput(req.body?.youtube_sublink ?? req.body?.youtubeLink);
+    if (!parsed.ok) return res.status(400).json({ message: parsed.error });
+
+    try {
+      const [updated] = await db
+        .update(subcategories)
+        .set({ youtube_sublink: parsed.value })
+        .where(eq(subcategories.id, id))
+        .returning({ id: subcategories.id, name: subcategories.name, youtube_sublink: subcategories.youtube_sublink });
+
+      if (!updated) return res.status(404).json({ message: "Tema no encontrado" });
+      res.json({ success: true, subcategory: updated });
+    } catch (err) {
+      console.error("Error updating subcategory youtube link:", err);
+      res.status(500).json({ message: "Error al guardar enlace de YouTube del tema" });
+    }
+  });
+
+  // Fast admin endpoint: update only a quiz's YouTube link
+  apiRouter.patch("/admin/quizzes/:id/youtube-link", requireAdmin, async (req: Request, res: Response) => {
+    const id = Number(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "ID de cuestionario inválido" });
+
+    const parsed = normalizeYoutubeInput(req.body?.youtubeLink ?? req.body?.youtube_link);
+    if (!parsed.ok) return res.status(400).json({ message: parsed.error });
+
+    try {
+      const [updated] = await db
+        .update(quizzes)
+        .set({ youtubeLink: parsed.value })
+        .where(eq(quizzes.id, id))
+        .returning({ id: quizzes.id, title: quizzes.title, youtubeLink: quizzes.youtubeLink, subcategoryId: quizzes.subcategoryId });
+
+      if (!updated) return res.status(404).json({ message: "Cuestionario no encontrado" });
+      res.json({ success: true, quiz: updated });
+    } catch (err) {
+      console.error("Error updating quiz youtube link:", err);
+      res.status(500).json({ message: "Error al guardar enlace de YouTube del cuestionario" });
+    }
+  });
+
+  // Smart recommended YouTube video for dashboard following exact 4-tier priority:
+  // 1) Pending activity quiz/sub video -> 2) Last completed quiz/sub video ->
+  // 3) Most recent wrong answer quiz/sub video -> 4) Any worked quiz/sub video in last worked subject ->
+  // (Fallback to category playlists in that same order, then enrolled/any category playlist)
+  const playlistThumbCache = new Map<string, { thumbnailUrl: string | null; title: string | null; expiresAt: number }>();
+
+  const resolveYoutubeThumbnail = async (url: string): Promise<{ thumbnailUrl: string | null; title: string | null }> => {
+    const vidMatch = url.match(/(?:v=|youtu\.be\/|\/embed\/|\/shorts\/|\/live\/)([a-zA-Z0-9_-]{11})/);
+    if (vidMatch) {
+      return { thumbnailUrl: `https://i.ytimg.com/vi/${vidMatch[1]}/hqdefault.jpg`, title: null };
+    }
+
+    const cached = playlistThumbCache.get(url);
+    if (cached && cached.expiresAt > Date.now()) {
+      return { thumbnailUrl: cached.thumbnailUrl, title: cached.title };
+    }
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 4000);
+      const oeRes = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`, {
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (oeRes.ok) {
+        const data = await oeRes.json() as any;
+        const result = {
+          thumbnailUrl: typeof data?.thumbnail_url === "string" ? data.thumbnail_url : null,
+          title: typeof data?.title === "string" ? data.title : null,
+        };
+        playlistThumbCache.set(url, { ...result, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
+        return result;
+      }
+    } catch {
+      // Cache brief negative result to avoid hammering on offline/blocked networks
+    }
+
+    playlistThumbCache.set(url, { thumbnailUrl: null, title: null, expiresAt: Date.now() + 10 * 60 * 1000 });
+    return { thumbnailUrl: null, title: null };
+  };
+
+  apiRouter.get("/user/recommended-video", async (req: Request, res: Response) => {
+    const userId = req.session.userId;
+    if (!userId) return res.status(401).json({ message: "Authentication required" });
+
+    const cleanYt = (v?: string | null): string | null => {
+      if (!v) return null;
+      const t = String(v).trim();
+      if (!t || t.toUpperCase() === "NULL") return null;
+      if (!/^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(t)) return null;
+      return t;
+    };
+
+    try {
+      type Candidate = {
+        reason: "pending" | "last_completed" | "last_error" | "last_category" | "enrolled" | "featured";
+        reasonLabel: string;
+        quizId: number | null;
+        quizTitle: string | null;
+        quizYt: string | null;
+        subcategoryId: number | null;
+        subcategoryName: string | null;
+        subYt: string | null;
+        categoryId: number | null;
+        categoryName: string | null;
+        catYt: string | null;
+      };
+
+      const fetchCandidateRows = async (rawSql: any, reason: Candidate["reason"], reasonLabel: string): Promise<Candidate[]> => {
+        const rows = Array.from(await db.execute(rawSql)) as any[];
+        return rows.map((r) => ({
+          reason,
+          reasonLabel,
+          quizId: r.quiz_id != null ? Number(r.quiz_id) : null,
+          quizTitle: r.quiz_title || null,
+          quizYt: cleanYt(r.quiz_yt),
+          subcategoryId: r.sub_id != null ? Number(r.sub_id) : null,
+          subcategoryName: r.sub_name || null,
+          subYt: cleanYt(r.sub_yt),
+          categoryId: r.cat_id != null ? Number(r.cat_id) : null,
+          categoryName: r.cat_name || null,
+          catYt: cleanYt(r.cat_yt),
+        }));
+      };
+
+      // 1) Pending activities
+      const pendingCandidates = await fetchCandidateRows(sql`
+        SELECT q.id AS quiz_id, q.title AS quiz_title, q.youtube_link AS quiz_yt,
+               s.id AS sub_id, s.name AS sub_name, s.youtube_sublink AS sub_yt,
+               c.id AS cat_id, c.name AS cat_name, c.youtube_link AS cat_yt
+        FROM student_progress sp
+        JOIN quizzes q ON q.id = sp.quiz_id
+        LEFT JOIN subcategories s ON s.id = q.subcategory_id
+        LEFT JOIN categories c ON c.id = q.category_id
+        WHERE sp.user_id = ${userId} AND sp.status = 'in_progress'
+        ORDER BY sp.id DESC
+        LIMIT 20
+      `, "pending", "Para tu actividad pendiente");
+
+      // 2) Last completed quiz/topic
+      const completedCandidates = await fetchCandidateRows(sql`
+        SELECT q.id AS quiz_id, q.title AS quiz_title, q.youtube_link AS quiz_yt,
+               s.id AS sub_id, s.name AS sub_name, s.youtube_sublink AS sub_yt,
+               c.id AS cat_id, c.name AS cat_name, c.youtube_link AS cat_yt
+        FROM student_progress sp
+        JOIN quizzes q ON q.id = sp.quiz_id
+        LEFT JOIN subcategories s ON s.id = q.subcategory_id
+        LEFT JOIN categories c ON c.id = q.category_id
+        WHERE sp.user_id = ${userId} AND sp.status = 'completed'
+        ORDER BY sp.completed_at DESC NULLS LAST, sp.id DESC
+        LIMIT 25
+      `, "last_completed", "De tu último tema trabajado");
+
+      // 3) Most recent wrong answer
+      const errorCandidates = await fetchCandidateRows(sql`
+        SELECT q.id AS quiz_id, q.title AS quiz_title, q.youtube_link AS quiz_yt,
+               s.id AS sub_id, s.name AS sub_name, s.youtube_sublink AS sub_yt,
+               c.id AS cat_id, c.name AS cat_name, c.youtube_link AS cat_yt
+        FROM student_answers sa
+        JOIN student_progress sp ON sp.id = sa.progress_id
+        JOIN quizzes q ON q.id = sp.quiz_id
+        LEFT JOIN subcategories s ON s.id = q.subcategory_id
+        LEFT JOIN categories c ON c.id = q.category_id
+        WHERE sp.user_id = ${userId} AND sa.is_correct = false
+        ORDER BY sa.id DESC
+        LIMIT 25
+      `, "last_error", "Para reforzar tu último error");
+
+      // 4) Last worked category: other reviewed/worked quizzes in that category
+      const lastCatId = pendingCandidates[0]?.categoryId || completedCandidates[0]?.categoryId || errorCandidates[0]?.categoryId || null;
+      const lastCatCandidates = lastCatId
+        ? await fetchCandidateRows(sql`
+            SELECT q.id AS quiz_id, q.title AS quiz_title, q.youtube_link AS quiz_yt,
+                   s.id AS sub_id, s.name AS sub_name, s.youtube_sublink AS sub_yt,
+                   c.id AS cat_id, c.name AS cat_name, c.youtube_link AS cat_yt
+            FROM student_progress sp
+            JOIN quizzes q ON q.id = sp.quiz_id
+            LEFT JOIN subcategories s ON s.id = q.subcategory_id
+            LEFT JOIN categories c ON c.id = q.category_id
+            WHERE sp.user_id = ${userId} AND q.category_id = ${lastCatId}
+              AND (
+                (q.youtube_link IS NOT NULL AND trim(q.youtube_link) <> '' AND upper(trim(q.youtube_link)) <> 'NULL')
+                OR (s.youtube_sublink IS NOT NULL AND trim(s.youtube_sublink) <> '' AND upper(trim(s.youtube_sublink)) <> 'NULL')
+              )
+            ORDER BY sp.completed_at DESC NULLS LAST, sp.id DESC
+            LIMIT 10
+          `, "last_category", "De tu última materia trabajada")
+        : [];
+
+      const formatPick = (c: Candidate, url: string, source: "quiz" | "subcategory" | "category") => ({
+        url,
+        source,
+        reason: c.reason,
+        reasonLabel: c.reasonLabel,
+        quizId: c.quizId,
+        quizTitle: c.quizTitle,
+        subcategoryId: c.subcategoryId,
+        subcategoryName: c.subcategoryName,
+        categoryId: c.categoryId,
+        categoryName: c.categoryName,
+        title:
+          source === "quiz"
+            ? c.quizTitle || c.subcategoryName || c.categoryName || "Video de la clase"
+            : source === "subcategory"
+              ? c.subcategoryName || c.quizTitle || c.categoryName || "Video del tema"
+              : c.categoryName ? `Videos de ${c.categoryName}` : "Videos de AlanMath",
+      });
+
+      const sendWithThumb = async (payload: any) => {
+        const meta = await resolveYoutubeThumbnail(payload.url);
+        return res.json({
+          ...payload,
+          thumbnailUrl: meta.thumbnailUrl,
+        });
+      };
+
+      // Pass 1: Specific lesson videos (quiz or subcategory) in exact priority order
+      for (const group of [pendingCandidates, completedCandidates, errorCandidates, lastCatCandidates]) {
+        for (const c of group) {
+          if (c.quizYt) return await sendWithThumb(formatPick(c, c.quizYt, "quiz"));
+          if (c.subYt) return await sendWithThumb(formatPick(c, c.subYt, "subcategory"));
+        }
+      }
+
+      // Pass 2: Category playlists in exact priority order
+      for (const group of [pendingCandidates, completedCandidates, errorCandidates]) {
+        for (const c of group) {
+          if (c.catYt) {
+            return await sendWithThumb(formatPick({ ...c, reason: c.reason === "last_completed" ? "last_category" : c.reason, reasonLabel: `Lista de ${c.categoryName || "tu materia"}` }, c.catYt, "category"));
+          }
+        }
+      }
+
+      // Pass 3: Any enrolled category playlist
+      const enrolledRows = Array.from(await db.execute(sql`
+        SELECT c.id AS cat_id, c.name AS cat_name, c.youtube_link AS cat_yt
+        FROM user_categories uc
+        JOIN categories c ON c.id = uc.category_id
+        WHERE uc.user_id = ${userId}
+          AND c.youtube_link IS NOT NULL
+          AND trim(c.youtube_link) <> ''
+          AND upper(trim(c.youtube_link)) <> 'NULL'
+        ORDER BY c.sort_order, c.id
+        LIMIT 5
+      `)) as any[];
+
+      for (const r of enrolledRows) {
+        const yt = cleanYt(r.cat_yt);
+        if (yt) {
+          return await sendWithThumb({
+            url: yt,
+            source: "category",
+            reason: "enrolled",
+            reasonLabel: "De tus materias",
+            quizId: null,
+            quizTitle: null,
+            subcategoryId: null,
+            subcategoryName: null,
+            categoryId: Number(r.cat_id),
+            categoryName: r.cat_name,
+            title: `Videos de ${r.cat_name}`,
+          });
+        }
+      }
+
+      // Pass 4: Any valid category playlist in platform
+      const anyCatRows = Array.from(await db.execute(sql`
+        SELECT id AS cat_id, name AS cat_name, youtube_link AS cat_yt
+        FROM categories
+        WHERE youtube_link IS NOT NULL
+          AND trim(youtube_link) <> ''
+          AND upper(trim(youtube_link)) <> 'NULL'
+        ORDER BY sort_order, id
+        LIMIT 5
+      `)) as any[];
+
+      for (const r of anyCatRows) {
+        const yt = cleanYt(r.cat_yt);
+        if (yt) {
+          return await sendWithThumb({
+            url: yt,
+            source: "category",
+            reason: "featured",
+            reasonLabel: "Destacado de AlanMath",
+            quizId: null,
+            quizTitle: null,
+            subcategoryId: null,
+            subcategoryName: null,
+            categoryId: Number(r.cat_id),
+            categoryName: r.cat_name,
+            title: `Videos de ${r.cat_name}`,
+          });
+        }
+      }
+
+      return res.json(null);
+    } catch (err) {
+      console.error("Error resolving recommended video:", err);
+      return res.status(500).json({ message: "Error al obtener video recomendado" });
+    }
+  });
+
   //Entrenamiento por Subcategorías:
   app.get('/api/training-subcategory/:categoryId/:subcategoryId', async (req, res) => {
     const categoryId = Number(req.params.categoryId);
@@ -3767,7 +4087,34 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
         return res.status(404).json({ message: "Quiz not found" });
       }
 
-      res.json(quiz);
+      const cleanUrl = (v?: string | null): string | null => {
+        if (!v) return null;
+        const trimmed = String(v).trim();
+        if (!trimmed || trimmed.toUpperCase() === "NULL") return null;
+        return trimmed;
+      };
+
+      const quizYoutube = cleanUrl((quiz as any).youtubeLink);
+      let subcategoryYoutube: string | null = null;
+      if (quiz.subcategoryId) {
+        const [subRow] = await db
+          .select({ youtube_sublink: subcategories.youtube_sublink })
+          .from(subcategories)
+          .where(eq(subcategories.id, quiz.subcategoryId))
+          .limit(1);
+        subcategoryYoutube = cleanUrl(subRow?.youtube_sublink);
+      }
+
+      const effectiveYoutubeLink = quizYoutube || subcategoryYoutube || null;
+      const effectiveYoutubeSource = quizYoutube ? "quiz" : subcategoryYoutube ? "subcategory" : null;
+
+      res.json({
+        ...quiz,
+        youtubeLink: quizYoutube,
+        subcategoryYoutubeLink: subcategoryYoutube,
+        effectiveYoutubeLink,
+        effectiveYoutubeSource,
+      });
     } catch (error) {
       console.error("Quiz fetch error:", error);
       res.status(500).json({ message: "Error fetching quiz" });
@@ -5132,6 +5479,7 @@ REGLAS ESTRICTAS:
           isAiGenerated: false,
           createdByUserId: null,
           theoryNotes: null,
+          youtubeLink: null,
         };
       }
       const answers = await storage.getStudentAnswersByProgress(progressId);
@@ -5927,7 +6275,6 @@ REGLAS ESTRICTAS:
               },
             });
 
-            const imageUrl = quiz.url ? `<img src="${quiz.url}" alt="Quiz Image" style="max-width: 100%; height: auto; margin-top: 10px; border-radius: 8px;">` : '';
             const bannerUrl = "https://imagenes.alanmath.com/nueva-actividad.jpg";
 
             await transporter.sendMail({
@@ -5956,8 +6303,6 @@ REGLAS ESTRICTAS:
                     <a href="https://alanmath.com/" style="background-color: #10B981; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold;">Visitar Sitio Web</a>
                   </div>
 
-                  ${imageUrl}
-                  
                   <p style="margin-top: 30px; font-size: 12px; color: #6B7280; text-align: center;">
                     Este es un mensaje automático de AlanMath.
                   </p>

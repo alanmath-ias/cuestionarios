@@ -19,6 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Category, Quiz, Subcategory, User } from "@/types/types";
+import { SmartVideoButton } from "@/components/video/SmartVideoButton";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -366,7 +367,9 @@ const DraggableDialogQuizItem = ({
   assignedUsers,
   toggleQuizAssignment,
   onOrderChange,
-  fullGroup
+  fullGroup,
+  inheritedYoutubeUrl,
+  mapCategoryId,
 }: {
   quiz: Quiz;
   isHighlighted: boolean;
@@ -386,6 +389,8 @@ const DraggableDialogQuizItem = ({
   toggleQuizAssignment: (quizId: number, userId: number, isAssigned: boolean, mode: string) => void;
   onOrderChange: (quizId: number, newOrder: number, group: Quiz[]) => void;
   fullGroup: Quiz[];
+  inheritedYoutubeUrl?: string | null;
+  mapCategoryId?: number | null;
 }) => {
   const controls = useDragControls();
   const [localOrder, setLocalOrder] = useState(quiz.sortOrder ?? 0);
@@ -484,6 +489,17 @@ const DraggableDialogQuizItem = ({
       <div className="flex flex-wrap items-center justify-between gap-y-3 gap-x-2 mt-auto pt-3 border-t border-white/5">
         <div className="flex items-center flex-wrap gap-2">
           <div className="flex items-center flex-wrap gap-1.5">
+            <SmartVideoButton
+              targetType="quiz"
+              targetId={quiz.id}
+              targetTitle={quiz.title}
+              ownUrl={(quiz as any).youtubeLink}
+              inheritedUrl={null}
+              categoryId={mapCategoryId || quiz.categoryId}
+              isAdmin={true}
+              label="Video"
+            />
+
             <Button
               size="sm"
               variant="ghost"
@@ -2095,15 +2111,36 @@ export default function QuizzesAdmin() {
         }
       }}>
         <DialogContent className="bg-slate-900 border-white/10 text-slate-200 max-w-2xl max-h-[85vh] flex flex-col p-0 overflow-hidden">
-          <DialogHeader className="px-6 pt-6 pb-2 shrink-0">
-            <div className="flex items-center gap-3 mb-2">
-              <div className="p-2 bg-blue-500/10 rounded-lg">
-                <BookOpen className="h-6 w-6 text-blue-400" />
-              </div>
-              <DialogTitle className="text-xl font-bold text-white">
-                {selectedNode?.label}
-              </DialogTitle>
-            </div>
+          <DialogHeader className="px-6 pt-6 pb-2 shrink-0 pr-12">
+            {(() => {
+              const headerMapping = selectedNode ? nodeMappings?.find(m => m.nodeId === selectedNode.id) : null;
+              const headerSubId = Number(headerMapping?.subcategoryId || selectedNode?.subcategoryId || 0);
+              const headerSub = headerSubId > 0 ? subcategoriesResponse?.find(s => Number(s.id) === headerSubId) : null;
+              const headerTitle = headerMapping?.overrideLabel || selectedNode?.label || "";
+              return (
+                <div className="flex items-start justify-between gap-3 mb-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="p-2 bg-blue-500/10 rounded-lg shrink-0">
+                      <BookOpen className="h-6 w-6 text-blue-400" />
+                    </div>
+                    <DialogTitle className="text-xl font-bold text-white leading-tight">
+                      {headerTitle}
+                    </DialogTitle>
+                  </div>
+                  {headerSubId > 0 && (
+                    <SmartVideoButton
+                      targetType="subcategory"
+                      targetId={headerSubId}
+                      targetTitle={headerTitle}
+                      ownUrl={headerSub?.youtube_sublink}
+                      categoryId={activeMapCategory}
+                      isAdmin={true}
+                      label="Video del tema"
+                    />
+                  )}
+                </div>
+              );
+            })()}
             <DialogDescription className="text-slate-400">
               {selectedNode?.description || "Contenido del módulo"}
             </DialogDescription>
@@ -2166,6 +2203,8 @@ export default function QuizzesAdmin() {
                         toggleQuizAssignment={toggleQuizAssignment}
                         onOrderChange={handleOrderChange}
                         fullGroup={nodeQuizzes}
+                        inheritedYoutubeUrl={subId ? subcategoriesResponse?.find(s => Number(s.id) === Number(subId))?.youtube_sublink : null}
+                        mapCategoryId={activeMapCategory}
                       />
                     ))}
                   </Reorder.Group>

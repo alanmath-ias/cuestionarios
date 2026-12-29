@@ -34,6 +34,7 @@ export interface Quiz {
   isPublic: boolean | null;
   sortOrder?: number;
   isVerified?: boolean | null;
+  youtubeLink?: string | null;
 }
 export interface Question {
   id: number;

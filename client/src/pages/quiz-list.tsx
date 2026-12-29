@@ -81,6 +81,8 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { useSession } from "@/hooks/useSession";
 import { MapCompletionCelebration } from '@/components/dashboard/MapCompletionCelebration';
+import { SmartVideoButton } from '@/components/video/SmartVideoButton';
+import { useVideoPlayer } from '@/components/video/FloatingVideoPlayer';
 import { getCreditConfig } from '@shared/credit-config';
 import { calculateMasteryStats, getGradeNodes } from '@/lib/mastery-utils';
 import { useTheme } from '@/lib/theme';
@@ -112,6 +114,7 @@ interface Quiz {
   totalQuestions: number;
   isPublic?: boolean;
   theoryNotes?: string | null;
+  youtubeLink?: string | null;
 }
 
 interface QuizProgress {
@@ -336,6 +339,7 @@ function QuizList() {
                         arithmeticMapNodes;
   const initialViewMode = searchParams.get('view') as 'roadmap' | 'grid' | null;
   const { toast } = useToast();
+  const { openVideo } = useVideoPlayer();
   const { session } = useSession();
   const isAdmin = session?.role === 'admin';
 
@@ -500,12 +504,13 @@ function QuizList() {
     }
   }, [category]);
 
-  const playVideo = (youtubeLink: string) => {
+  const playVideo = (youtubeLink: string, title?: string, sourceLabel?: string) => {
     if (!youtubeLink) return;
-    setSelectedVideo(youtubeLink);
-    setTimeout(() => {
-      videoSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 80);
+    openVideo({
+      url: youtubeLink,
+      title: title || category?.name || "Video de la clase",
+      sourceLabel: sourceLabel || "Video del tema",
+    });
   };
 
   const { data: subcategories, isLoading: loadingSubcategories } = useQuery<Subcategory[]>({
@@ -1306,10 +1311,10 @@ function QuizList() {
                                 <Button
                                   size="sm"
                                   className="w-full bg-red-600/10 hover:bg-red-600/20 text-red-400 border border-red-600/20 transition-all duration-300"
-                                  onClick={() => playVideo(subcategory.youtube_sublink!)}
+                                  onClick={() => playVideo(subcategory.youtube_sublink!, subcategory.name, "Video del tema")}
                                 >
                                   <Youtube className="h-4 w-4 mr-2" />
-                                  Ver Videos
+                                  Ver Video del Tema
                                 </Button>
                               )}
                             </div>
@@ -1368,6 +1373,18 @@ function QuizList() {
                               onRetry={() => handleQuizAction(quiz.id)}
                               onMiniStart={() => handleMiniStart(quiz.id)}
                               onOpenTheory={() => handleOpenTheory(quiz)}
+                              videoAction={
+                                <SmartVideoButton
+                                  targetType="quiz"
+                                  targetId={quiz.id}
+                                  targetTitle={quiz.title}
+                                  ownUrl={quiz.youtubeLink}
+                                  inheritedUrl={null}
+                                  categoryId={categoryId}
+                                  isAdmin={isAdmin}
+                                  label="Video"
+                                />
+                              }
                               isPremium={session?.isPremium}
                               className="bg-slate-800/40 border-white/5 hover:bg-slate-800/60 hover:border-blue-500/20 transition-all"
                             />
@@ -1397,16 +1414,38 @@ function QuizList() {
         }
       }}>
         <DialogContent className="theme-node-dialog bg-slate-900 border-white/10 text-slate-200 max-w-2xl max-h-[85vh] flex flex-col p-0 overflow-hidden w-[95vw] sm:w-full" onOpenAutoFocus={(e) => e.preventDefault()} tabIndex={-1}>
-          {activeDialogSubcategory && (
+          {activeDialogSubcategory && (() => {
+            const dialogMapping = activeDialogNode ? nodeMappingsData?.find(m => m.nodeId === activeDialogNode.id) : null;
+            const dialogSubId = Number(dialogMapping?.subcategoryId || activeDialogNode?.subcategoryId || activeDialogSubcategory?.id || 0);
+            const liveDialogSub = dialogSubId > 0 ? subcategories?.find((s: Subcategory) => Number(s.id) === dialogSubId) : null;
+            const dialogSubTitle = activeDialogNode
+              ? (dialogMapping?.overrideLabel || activeDialogNode.label)
+              : (liveDialogSub?.name || activeDialogSubcategory?.name || "");
+            const dialogSubYoutube = liveDialogSub?.youtube_sublink ?? activeDialogSubcategory?.youtube_sublink ?? null;
+
+            return (
             <>
-              <DialogHeader className="px-4 sm:px-6 pt-4 sm:pt-6 pb-2 shrink-0">
-                <div className="flex items-center gap-3 mb-2">
-                  <div className="p-2 bg-blue-500/10 rounded-lg theme-dialog-icon">
-                    <ListChecks className="h-6 w-6 text-blue-400 theme-dialog-icon-svg" />
+              <DialogHeader className="px-4 sm:px-6 pt-4 sm:pt-6 pb-2 shrink-0 pr-12">
+                <div className="flex items-start justify-between gap-3 mb-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="p-2 bg-blue-500/10 rounded-lg theme-dialog-icon shrink-0">
+                      <ListChecks className="h-6 w-6 text-blue-400 theme-dialog-icon-svg" />
+                    </div>
+                    <DialogTitle className="text-xl font-bold text-white leading-tight">
+                      {dialogSubTitle}
+                    </DialogTitle>
                   </div>
-                  <DialogTitle className="text-xl font-bold text-white">
-                    {activeDialogNode ? (nodeMappingsData?.find(m => m.nodeId === activeDialogNode.id)?.overrideLabel || activeDialogNode.label) : activeDialogSubcategory?.name}
-                  </DialogTitle>
+                  {dialogSubId > 0 && (
+                    <SmartVideoButton
+                      targetType="subcategory"
+                      targetId={dialogSubId}
+                      targetTitle={dialogSubTitle}
+                      ownUrl={dialogSubYoutube}
+                      categoryId={categoryId}
+                      isAdmin={isAdmin}
+                      label="Video del tema"
+                    />
+                  )}
                 </div>
                 <DialogDescription className="text-slate-400">
                   {activeDialogNode ? activeDialogNode.description : activeDialogSubcategory?.description}
@@ -1550,7 +1589,18 @@ function QuizList() {
                                     Progreso: {quizProgress?.completedQuestions}
                                   </span>
                                 )}
-                                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                                <div className="flex items-center flex-wrap justify-end gap-1.5 sm:gap-2 shrink-0">
+                                  {/* Botón de Video YouTube (hereda del tema si el quiz no tiene propio; visible vacío solo para admin) */}
+                                  <SmartVideoButton
+                                    targetType="quiz"
+                                    targetId={quiz.id}
+                                    targetTitle={quiz.title}
+                                    ownUrl={quiz.youtubeLink}
+                                    inheritedUrl={null}
+                                    categoryId={categoryId}
+                                    isAdmin={isAdmin}
+                                    label="Video"
+                                  />
                                   {/* Botón Fórmulas y Conceptos Clave */}
                                   <button
                                     type="button"
@@ -1634,7 +1684,8 @@ function QuizList() {
               </div>
             </div>
           </>
-        )}
+          );
+          })()}
       </DialogContent>
       </Dialog>
 

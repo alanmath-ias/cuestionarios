@@ -62,6 +62,7 @@ import SubscriptionPage from "@/pages/subscription";
 import PaymentSuccessPage from "@/pages/payment-success";
 import PaymentFailurePage from "@/pages/payment-failure";
 import { DuelProvider } from "@/hooks/use-duel";
+import { VideoProvider } from "@/components/video/FloatingVideoPlayer";
 import { DuelOverlay } from "@/components/social/DuelOverlay";
 import { ChallengeDialog } from "@/components/social/ChallengeDialog";
 import { FloatingChat } from "@/components/chat/FloatingChat";
@@ -446,6 +447,7 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <DuelProvider>
+        <VideoProvider>
         <Router />
         <ImpersonationBanner />
         <Toaster />
@@ -457,6 +459,7 @@ function App() {
           tooltip="Soporte y Clases"
         />
         <VersionMonitor />
+        </VideoProvider>
       </DuelProvider>
     </QueryClientProvider>
   );
