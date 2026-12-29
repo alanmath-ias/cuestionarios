@@ -1425,7 +1425,7 @@ function QuizList() {
 
             return (
             <>
-              <DialogHeader className="px-4 sm:px-6 pt-4 sm:pt-6 pb-2 shrink-0 pr-12">
+              <DialogHeader className="pl-4 sm:pl-6 pr-14 sm:pr-14 pt-4 sm:pt-6 pb-2 shrink-0">
                 <div className="flex items-start justify-between gap-3 mb-2">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="p-2 bg-blue-500/10 rounded-lg theme-dialog-icon shrink-0">

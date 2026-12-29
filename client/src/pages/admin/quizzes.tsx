@@ -2111,7 +2111,7 @@ export default function QuizzesAdmin() {
         }
       }}>
         <DialogContent className="bg-slate-900 border-white/10 text-slate-200 max-w-2xl max-h-[85vh] flex flex-col p-0 overflow-hidden">
-          <DialogHeader className="px-6 pt-6 pb-2 shrink-0 pr-12">
+          <DialogHeader className="pl-6 pr-14 pt-6 pb-2 shrink-0">
             {(() => {
               const headerMapping = selectedNode ? nodeMappings?.find(m => m.nodeId === selectedNode.id) : null;
               const headerSubId = Number(headerMapping?.subcategoryId || selectedNode?.subcategoryId || 0);
