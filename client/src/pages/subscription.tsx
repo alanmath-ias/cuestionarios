@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Check, Zap, Star, Shield } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { hasActiveSubscription } from "@shared/subscription-utils";
 
 export default function SubscriptionPage() {
     const { toast } = useToast();
@@ -22,9 +23,13 @@ export default function SubscriptionPage() {
             return res.json();
         },
         onSuccess: (data) => {
-            if (data.id) {
-                const url = `https://www.mercadopago.com.co/checkout/v1/redirect?pref_id=${data.id}`;
-                window.location.href = url;
+            const targetUrl =
+                data?.checkoutUrl ||
+                data?.init_point ||
+                data?.sandbox_init_point ||
+                (data?.id ? `https://www.mercadopago.com.co/checkout/v1/redirect?pref_id=${data.id}` : null);
+            if (targetUrl) {
+                window.location.href = targetUrl;
             } else {
                 setLoadingPlan(null);
                 toast({
@@ -60,7 +65,7 @@ export default function SubscriptionPage() {
         );
     }
 
-    if (user?.subscriptionStatus === 'active') {
+    if (hasActiveSubscription(user)) {
         return (
             <div className="min-h-screen bg-slate-950 py-20 px-4 flex items-center justify-center">
                 <div className="max-w-md w-full bg-slate-900 border border-purple-500/50 rounded-2xl p-8 text-center shadow-2xl shadow-purple-900/20">

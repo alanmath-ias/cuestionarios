@@ -10,6 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/hooks/use-toast';
+import { hasActiveSubscription } from '@shared/subscription-utils';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { useLocation } from 'wouter';
 import { User, Mail, Shield, GraduationCap, ArrowLeft, UserCircle, Pencil, Save, X, Zap, Check, Lock, AlertTriangle, Palette, Sparkles, Camera, Loader2, Trash2 } from 'lucide-react';
@@ -233,7 +234,7 @@ export default function ProfilePage() {
     return null;
   }
 
-  const isPremium = user.subscriptionStatus === 'active';
+  const isPremium = hasActiveSubscription(user);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-50 relative overflow-hidden">

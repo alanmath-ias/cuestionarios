@@ -36,7 +36,9 @@ import { requireAuth } from "./middleware/requireAuth.js";
 
 //chat gpt cuestionarios a usuarios
 import { DatabaseStorage } from './database-storage.js'; // Ruta ajustada para usar .js
-import { createSubscriptionPreference, getPayment } from './mercadopago.js';
+import { createSubscriptionPreference, getPayment, verifyMercadoPagoWebhookSignature } from './mercadopago.js';
+import { ensureFreshSubscriptionStatus } from './subscription-service.js';
+import { hasActiveSubscription, isUserPremium } from '../shared/subscription-utils.js';
 
 //fin chat gpt cuestionarios a usuarios
 
@@ -474,13 +476,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "User not found" });
       }
 
+      const freshUser = await ensureFreshSubscriptionStatus(user);
+
       // Return user without password but WITH role and tourStatus
-      const { password: _, ...userWithoutPassword } = user;
+      const { password: _, ...userWithoutPassword } = freshUser;
       res.json({
         ...userWithoutPassword,
-        role: user.role,
-        hintCredits: user.hintCredits,
-        tourStatus: user.tourStatus || {},
+        role: freshUser.role,
+        hintCredits: freshUser.hintCredits,
+        tourStatus: freshUser.tourStatus || {},
+        isPremium: isUserPremium(freshUser),
         isImpersonating: !!req.session.originalAdminId
       });
     } catch (error) {
@@ -499,12 +504,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await storage.getUser(userId);
       if (!user) return res.status(404).json({ message: "User not found" });
 
-      const { password: _, ...userWithoutPassword } = user;
+      const freshUser = await ensureFreshSubscriptionStatus(user);
+
+      const { password: _, ...userWithoutPassword } = freshUser;
       res.json({
         ...userWithoutPassword,
-        role: user.role,
-        hintCredits: user.hintCredits,
-        tourStatus: user.tourStatus || {},
+        role: freshUser.role,
+        hintCredits: freshUser.hintCredits,
+        tourStatus: freshUser.tourStatus || {},
+        isPremium: isUserPremium(freshUser),
         isImpersonating: !!req.session.originalAdminId
       });
     } catch (error) {
@@ -1038,11 +1046,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "User not found" });
       }
 
+      const freshUser = await ensureFreshSubscriptionStatus(user);
+
       // Return user without password
-      const { password: _, ...userWithoutPassword } = user;
+      const { password: _, ...userWithoutPassword } = freshUser;
       res.json({
         ...userWithoutPassword,
-        tourStatus: user.tourStatus || {},
+        tourStatus: freshUser.tourStatus || {},
+        isPremium: isUserPremium(freshUser),
         isImpersonating: !!req.session.originalAdminId
       });
     } catch (error) {
@@ -1100,7 +1111,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Check subscription limits logic
       // Free users: max 1 category
       // Subscribed users: unlimited
-      const isSubscribed = user.subscriptionStatus === 'active';
+      const freshUser = await ensureFreshSubscriptionStatus(user);
+      const isSubscribed = hasActiveSubscription(freshUser);
 
       if (!isSubscribed && categoryIds.length > 1) {
         return res.status(403).json({
@@ -2798,17 +2810,49 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
       }
 
       const preference = await createSubscriptionPreference(user, planName, planConfig.price);
-      res.json({ id: preference.id });
+      const isSandbox =
+        process.env.MP_SANDBOX === "true" ||
+        (process.env.MP_ACCESS_TOKEN || "").startsWith("TEST-");
+      const checkoutUrl =
+        (isSandbox ? preference.sandbox_init_point : preference.init_point) ||
+        preference.init_point ||
+        preference.sandbox_init_point ||
+        `https://www.mercadopago.com.co/checkout/v1/redirect?pref_id=${preference.id}`;
+
+      res.json({
+        id: preference.id,
+        init_point: preference.init_point || null,
+        sandbox_init_point: preference.sandbox_init_point || null,
+        checkoutUrl,
+        isSandbox,
+      });
     } catch (error) {
       console.error("Error creating preference:", error);
       res.status(500).json({ message: "Error creating preference" });
     }
   });
 
+  let loggedMissingMpWebhookSecret = false;
+
   apiRouter.post("/webhook/mercadopago", async (req: Request, res: Response) => {
-    const { type, data } = req.body;
+    const { type, data } = req.body || {};
     const topic = req.query.topic || type;
-    const id = req.query.id || data?.id;
+    const id = req.query["data.id"] || req.query.id || data?.id;
+
+    const sigCheck = verifyMercadoPagoWebhookSignature({
+      xSignature: req.headers["x-signature"] as string | undefined,
+      xRequestId: req.headers["x-request-id"] as string | undefined,
+      dataId: id ? String(id) : undefined,
+    });
+
+    if (!sigCheck.ok) {
+      console.warn(`[Webhook] Rejected Mercado Pago webhook (${sigCheck.reason}) for id=${id || "unknown"}.`);
+      return res.status(401).json({ message: "Invalid webhook signature" });
+    }
+    if (sigCheck.reason === "missing_secret" && !loggedMissingMpWebhookSecret) {
+      loggedMissingMpWebhookSecret = true;
+      console.warn("[Webhook] MP_WEBHOOK_SECRET no está definido; validando pagos únicamente vía API getPayment().");
+    }
 
     try {
       if (topic === 'payment' && id) {
@@ -4947,7 +4991,8 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
         return res.status(404).json({ message: "Usuario no encontrado" });
       }
 
-      const isPremium = user.role === 'admin' || user.role === 'teacher' || user.subscriptionStatus === 'active';
+      const freshUser = await ensureFreshSubscriptionStatus(user);
+      const isPremium = isUserPremium(freshUser);
       if (!isPremium) {
         return res.status(403).json({
           message: "Las explicaciones detalladas son exclusivas para usuarios con suscripción Premium activa",
@@ -5064,7 +5109,8 @@ Ejemplo de formato:
         return res.status(404).json({ message: "Usuario no encontrado" });
       }
 
-      const isPremium = user.role === "admin" || user.role === "teacher" || user.subscriptionStatus === "active";
+      const freshUser = await ensureFreshSubscriptionStatus(user);
+      const isPremium = isUserPremium(freshUser);
       if (!isPremium) {
         return res.status(403).json({
           message: "El Tutor IA contextual es exclusivo para usuarios con suscripción Premium activa.",

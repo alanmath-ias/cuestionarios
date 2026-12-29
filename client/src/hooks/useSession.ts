@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
+import { isUserPremium } from '@shared/subscription-utils';
 
 interface SessionData {
   userId?: number;
@@ -28,10 +29,7 @@ export function useSession() {
 
         if (response.ok) {
           const userData = await response.json();
-          const isUserPremium =
-            userData.role === 'admin' ||
-            userData.role === 'teacher' ||
-            userData.subscriptionStatus === 'active';
+          const isUserPremiumFlag = isUserPremium(userData);
 
           setSession({
             userId: userData.id,
@@ -45,7 +43,7 @@ export function useSession() {
             subscriptionStatus: userData.subscriptionStatus,
             subscriptionPlan: userData.subscriptionPlan,
             subscriptionEndDate: userData.subscriptionEndDate,
-            isPremium: isUserPremium,
+            isPremium: isUserPremiumFlag,
           });
         } else {
           setSession(null);

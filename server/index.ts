@@ -137,6 +137,7 @@ import { sql } from "drizzle-orm";
 import { storage } from "./storage.js";
 import { syncDatabaseSequences } from "./sync-sequences.js";
 import { startWeeklyReportScheduler } from "./weekly-report-service.js";
+import { startSubscriptionExpiryScheduler } from "./subscription-service.js";
 
 (async () => {
   try {
@@ -153,6 +154,13 @@ import { startWeeklyReportScheduler } from "./weekly-report-service.js";
     startWeeklyReportScheduler();
   } catch (err) {
     console.error("❌ [WeeklyReportScheduler] Failed to start:", err);
+  }
+
+  // Start automated subscription expiration scheduler (every 6h)
+  try {
+    startSubscriptionExpiryScheduler();
+  } catch (err) {
+    console.error("❌ [SubscriptionExpiryScheduler] Failed to start:", err);
   }
 
   const server = createServer(app);

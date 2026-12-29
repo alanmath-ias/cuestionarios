@@ -7,12 +7,14 @@ import { useState, useEffect } from 'react';
 import { apiRequest, queryClient } from '@/lib/queryClient';
 import { useToast } from '@/hooks/use-toast';
 import { Category } from '@shared/schema';
+import { hasActiveSubscription } from '@shared/subscription-utils';
 
 interface User {
     id: number;
     name: string;
     username: string;
     subscriptionStatus: string;
+    subscriptionEndDate?: string | null;
     role: string;
 }
 
@@ -237,7 +239,7 @@ export default function WelcomePage() {
 
     const toggleCategory = (id: number) => {
         const isSelected = selectedCategories.includes(id);
-        const isFreeUser = user?.subscriptionStatus !== 'active';
+        const isFreeUser = !hasActiveSubscription(user);
 
         if (isSelected) {
             setSelectedCategories(prev => prev.filter(c => c !== id));
@@ -307,7 +309,7 @@ export default function WelcomePage() {
                 {step === 'subjects' && (
                     <div className="space-y-8">
                         {/* Alert for Free Plan */}
-                        {user?.subscriptionStatus !== 'active' && (
+                        {!hasActiveSubscription(user) && (
                             <div className="flex items-start gap-3 bg-blue-500/10 border border-blue-500/20 p-4 rounded-xl">
                                 <AlertCircle className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
                                 <div>

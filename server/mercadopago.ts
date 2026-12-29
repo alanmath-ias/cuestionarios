@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { MercadoPagoConfig, Preference, Payment } from 'mercadopago';
 import { User } from '../shared/schema.js';
 
@@ -61,4 +62,64 @@ export const getPayment = async (paymentId: string) => {
         console.error('Error getting payment:', error);
         throw error;
     }
+};
+
+export interface WebhookSignatureResult {
+    ok: boolean;
+    reason?: 'missing_secret' | 'missing_headers' | 'invalid_format' | 'mismatch';
+}
+
+/**
+ * Verifies Mercado Pago's `x-signature` HMAC-SHA256 webhook header using the
+ * official manifest format: `id:<dataId>;request-id:<xRequestId>;ts:<ts>;`.
+ * Only enforced when `MP_WEBHOOK_SECRET` is configured in the environment.
+ */
+export const verifyMercadoPagoWebhookSignature = (params: {
+    xSignature?: string;
+    xRequestId?: string;
+    dataId?: string;
+}): WebhookSignatureResult => {
+    const secret = process.env.MP_WEBHOOK_SECRET?.trim();
+    if (!secret) {
+        return { ok: true, reason: 'missing_secret' };
+    }
+
+    const { xSignature, xRequestId, dataId } = params;
+    if (!xSignature) {
+        return { ok: false, reason: 'missing_headers' };
+    }
+
+    let ts = '';
+    let v1 = '';
+    for (const part of xSignature.split(',')) {
+        const [rawKey, rawVal] = part.split('=');
+        const key = rawKey?.trim();
+        const val = rawVal?.trim();
+        if (key === 'ts' && val) ts = val;
+        else if (key === 'v1' && val) v1 = val;
+    }
+
+    if (!ts || !v1) {
+        return { ok: false, reason: 'invalid_format' };
+    }
+
+    const manifestParts: string[] = [];
+    if (dataId) manifestParts.push(`id:${String(dataId).toLowerCase()};`);
+    if (xRequestId) manifestParts.push(`request-id:${xRequestId};`);
+    manifestParts.push(`ts:${ts};`);
+    const manifest = manifestParts.join('');
+
+    const expectedHex = crypto
+        .createHmac('sha256', secret)
+        .update(manifest)
+        .digest('hex');
+
+    const expectedBuf = Buffer.from(expectedHex, 'hex');
+    const receivedBuf = Buffer.from(v1, 'hex');
+    if (expectedBuf.length !== receivedBuf.length) {
+        return { ok: false, reason: 'mismatch' };
+    }
+
+    const matches = crypto.timingSafeEqual(expectedBuf, receivedBuf);
+    return matches ? { ok: true } : { ok: false, reason: 'mismatch' };
 };
