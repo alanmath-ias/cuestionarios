@@ -5985,7 +5985,7 @@ REGLAS ESTRICTAS:
 
   apiRouter.put("/users/:userId/categories", requireAdmin, async (req: Request, res: Response) => {
     const userId = parseInt(req.params.userId);
-    const { categoryIds } = req.body;
+    const { categoryIds, categoryGrades } = req.body;
     //console.log("🧪 userId recibido2:", req.params.userId, "➡️ convertido a:", userId);
     if (isNaN(userId)) {
       return res.status(400).json({ message: "Invalid user ID" });
@@ -5996,24 +5996,7 @@ REGLAS ESTRICTAS:
     }
 
     try {
-      // Transaction para asegurar consistencia
-      await db.transaction(async (tx) => {
-        // Eliminar relaciones existentes
-        await tx
-          .delete(userCategories)
-          .where(eq(userCategories.userId, userId));
-
-        // Insertar nuevas relaciones si hay categorías seleccionadas
-        if (categoryIds.length > 0) {
-          const inserts = categoryIds.map(categoryId => ({
-            userId,
-            categoryId
-          }));
-
-          await tx.insert(userCategories).values(inserts);
-        }
-      });
-
+      await storage.updateUserCategories(userId, categoryIds, categoryGrades);
       res.json({ success: true });
     } catch (error) {
       console.error("User categories update error:", error);
@@ -6732,15 +6715,27 @@ REGLAS ESTRICTAS:
       const userId = (req.user as any)?.id;
       if (!userId) return res.status(401).json({ error: "Usuario no autenticado" });
 
-      const { categoryOrder } = req.body as { categoryOrder?: number[] | null };
+      const { categoryOrder } = req.body as { categoryOrder?: Array<string | number> | null };
       const user = await storage.getUser(userId);
       if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
 
       const currentTourStatus = { ...((user.tourStatus as Record<string, any>) || {}) };
       if (Array.isArray(categoryOrder) && categoryOrder.length > 0) {
-        currentTourStatus.categoryOrder = categoryOrder
-          .map((id) => Number(id))
-          .filter((id) => Number.isInteger(id) && id > 0);
+        const keyPattern = /^[1-9]\d*(?::g(?:1[01]|[1-9]))?$/;
+        const seen = new Set<string>();
+        const cleaned: string[] = [];
+        for (const item of categoryOrder) {
+          const key = String(item ?? "").trim();
+          if (keyPattern.test(key) && !seen.has(key)) {
+            seen.add(key);
+            cleaned.push(key);
+          }
+        }
+        if (cleaned.length > 0) {
+          currentTourStatus.categoryOrder = cleaned;
+        } else {
+          delete currentTourStatus.categoryOrder;
+        }
       } else {
         delete currentTourStatus.categoryOrder;
       }
@@ -7940,10 +7935,10 @@ REGLAS ESTRICTAS:
   // Update user categories (matching frontend expectation)
   app.put("/api/users/:userId/categories", requireAdmin, async (req, res) => {
     const userId = parseInt(req.params.userId);
-    const { categoryIds } = req.body;
+    const { categoryIds, categoryGrades } = req.body;
     if (isNaN(userId) || !Array.isArray(categoryIds)) return res.status(400).json({ error: "Invalid input" });
     try {
-      await storage.updateUserCategories(userId, categoryIds);
+      await storage.updateUserCategories(userId, categoryIds, categoryGrades);
       res.json({ success: true });
     } catch (error) {
       console.error("Error updating user categories:", error);

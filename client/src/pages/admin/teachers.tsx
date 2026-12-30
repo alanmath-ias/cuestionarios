@@ -204,7 +204,7 @@ export default function AdminTeachersPage() {
           </div>
           <div className="flex gap-2">
             <Link href="/admin/schools">
-              <Button variant="outline" className="border-white/10 text-slate-200 hover:bg-white/5">
+              <Button variant="outline" className="border-white/10 text-slate-200 hover:bg-slate-800 hover:text-white">
                 <Building2 className="h-4 w-4 mr-2 text-indigo-400" />
                 Colegios
               </Button>

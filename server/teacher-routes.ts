@@ -49,6 +49,7 @@ import { DuelServer } from "./duel-server.js";
 import { sendTeacherSignupAdminEmail } from "./email-utils.js";
 import { generateAiQuizData, generateTeacherLessonPlan } from "./ai-utils.js";
 import { hashPassword } from "./password-utils.js";
+import { sanitizeGradesForCategory } from "../shared/subject-grades.js";
 
 function sanitizeSlug(name: string): string {
   return name
@@ -72,6 +73,9 @@ export function registerTeacherRoutes(
 ) {
   ensureClassroomChatColumns().catch((err) =>
     console.error("[teacher-routes] Error ensuring classroom chat columns:", err)
+  );
+  db.execute(sql`ALTER TABLE user_categories ADD COLUMN IF NOT EXISTS assigned_grades jsonb NOT NULL DEFAULT '[]'::jsonb`).catch(
+    (err) => console.error("[teacher-routes] Error ensuring user_categories.assigned_grades:", err)
   );
 
   // Middleware: Teacher or Admin
@@ -1330,16 +1334,36 @@ export function registerTeacherRoutes(
       const catRows =
         memberIds.length > 0
           ? await db
-              .select({ userId: userCategories.userId, categoryId: userCategories.categoryId })
+              .select({
+                userId: userCategories.userId,
+                categoryId: userCategories.categoryId,
+                assignedGrades: userCategories.assignedGrades,
+              })
               .from(userCategories)
               .where(inArray(userCategories.userId, memberIds))
           : [];
       const catsByUser = new Map<number, number[]>();
+      const gradesByUser = new Map<number, Record<number, string[]>>();
       for (const r of catRows) {
         const list = catsByUser.get(r.userId) || [];
         list.push(r.categoryId);
         catsByUser.set(r.userId, list);
+        const gMap = gradesByUser.get(r.userId) || {};
+        gMap[r.categoryId] = Array.isArray(r.assignedGrades) ? r.assignedGrades : [];
+        gradesByUser.set(r.userId, gMap);
       }
+
+      const teacherCategoryAccess =
+        actor.role === "teacher"
+          ? await (async () => {
+              const access = await getTeacherEffectiveCategoryAccess(actor.id);
+              return {
+                allowedCategoryIds: access.allowedCategoryIds,
+                maxCategories: access.maxCategories,
+                usedCategoryIds: Array.from(access.usedCategoryIds || []),
+              };
+            })()
+          : { allowedCategoryIds: null, maxCategories: null, usedCategoryIds: [] };
 
       const activeMemberIds = memberRows.filter((m) => m.status === "active").map((m) => Number(m.student_id));
 
@@ -1375,6 +1399,7 @@ export function registerTeacherRoutes(
 
       res.json({
         classroom: cls,
+        teacherCategoryAccess,
         members: memberRows.map((m) => {
           const streak = (m.tour_status && typeof m.tour_status === "object") ? (m.tour_status as any).globalStreak?.current || 0 : 0;
           return {
@@ -1390,6 +1415,7 @@ export function registerTeacherRoutes(
             lastActivityAt: m.last_activity_at || null,
             streak: Number(streak || 0),
             categoryIds: catsByUser.get(Number(m.student_id)) || [],
+            categoryGrades: gradesByUser.get(Number(m.student_id)) || {},
             isOnline: DuelServer.instance?.isUserOnline(Number(m.student_id)) || false,
           };
         }),
@@ -1461,19 +1487,34 @@ export function registerTeacherRoutes(
     const actor = (req as any).actor;
     const classroomId = Number(req.params.id);
     const studentId = Number(req.params.studentId);
-    const addIds: number[] = Array.isArray(req.body?.addCategoryIds) ? req.body.addCategoryIds.map(Number) : [];
-    const removeIds: number[] = Array.isArray(req.body?.removeCategoryIds) ? req.body.removeCategoryIds.map(Number) : [];
+    const addIds: number[] = Array.isArray(req.body?.addCategoryIds)
+      ? Array.from(new Set(req.body.addCategoryIds.map(Number).filter((n: number) => Number.isFinite(n) && n > 0)))
+      : [];
+    const removeIds: number[] = Array.isArray(req.body?.removeCategoryIds)
+      ? Array.from(new Set(req.body.removeCategoryIds.map(Number).filter((n: number) => Number.isFinite(n) && n > 0)))
+      : [];
+    const rawCategoryGrades =
+      req.body?.categoryGrades && typeof req.body.categoryGrades === "object" ? req.body.categoryGrades : null;
 
     try {
       const cls = await getOwnedClassroom({ id: actor.id, role: actor.role }, classroomId);
       if (!cls) return res.status(403).json({ message: "No tienes permiso sobre este grupo." });
 
-      if (actor.role === "teacher" && addIds.length > 0) {
+      if (actor.role === "teacher") {
         const access = await getTeacherEffectiveCategoryAccess(actor.id);
-        if (access.allowedCategoryIds) {
-          const disallowed = addIds.filter((cid) => !access.allowedCategoryIds!.includes(cid));
+        if (addIds.length > 0) {
+          const validation = access.validateCategorySelection(addIds);
+          if (!validation.ok) {
+            return res.status(403).json({ message: validation.message || "Una o más materias exceden tu plan." });
+          }
+        }
+        if (rawCategoryGrades && access.allowedCategoryIds) {
+          const gradeCatIds = Object.keys(rawCategoryGrades)
+            .map(Number)
+            .filter((n) => Number.isFinite(n) && n > 0 && !removeIds.includes(n));
+          const disallowed = gradeCatIds.filter((cid) => !access.allowedCategoryIds!.includes(cid));
           if (disallowed.length > 0) {
-            return res.status(403).json({ message: "Una o más materias no están autorizadas en tu plan." });
+            return res.status(403).json({ message: "No puedes modificar grados de materias fuera de tu plan." });
           }
         }
       }
@@ -1487,12 +1528,43 @@ export function registerTeacherRoutes(
           .where(and(eq(userCategories.userId, studentId), inArray(userCategories.categoryId, removeIds)));
       }
 
+      // Persist sanitized assigned_grades for remaining categories when provided
+      if (rawCategoryGrades) {
+        const existingRows = await db
+          .select({ categoryId: userCategories.categoryId })
+          .from(userCategories)
+          .where(eq(userCategories.userId, studentId));
+        const existingSet = new Set(existingRows.map((r) => r.categoryId));
+
+        for (const [key, val] of Object.entries(rawCategoryGrades)) {
+          const cid = Number(key);
+          if (!Number.isFinite(cid) || cid <= 0 || !existingSet.has(cid) || removeIds.includes(cid)) continue;
+          const sanitized = sanitizeGradesForCategory(cid, val);
+          await db
+            .update(userCategories)
+            .set({ assignedGrades: sanitized })
+            .where(and(eq(userCategories.userId, studentId), eq(userCategories.categoryId, cid)));
+        }
+      }
+
       const updated = await db
-        .select({ categoryId: userCategories.categoryId })
+        .select({
+          categoryId: userCategories.categoryId,
+          assignedGrades: userCategories.assignedGrades,
+        })
         .from(userCategories)
         .where(eq(userCategories.userId, studentId));
 
-      res.json({ success: true, categoryIds: updated.map((r) => r.categoryId) });
+      const updatedGrades: Record<number, string[]> = {};
+      for (const r of updated) {
+        updatedGrades[r.categoryId] = Array.isArray(r.assignedGrades) ? r.assignedGrades : [];
+      }
+
+      res.json({
+        success: true,
+        categoryIds: updated.map((r) => r.categoryId),
+        categoryGrades: updatedGrades,
+      });
     } catch (err) {
       console.error("[teacher student categories POST]", err);
       res.status(500).json({ message: "Error actualizando materias del estudiante." });

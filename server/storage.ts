@@ -68,7 +68,7 @@ export interface IStorage {
   getUsersAssignedToQuiz(quizId: number): Promise<any[]>;
   getCategoriesByUserId(userId: number): Promise<any[]>;
   getQuizzesByUserId(userId: number): Promise<any[]>;
-  updateUserCategories(userId: number, categoryIds: number[]): Promise<void>;
+  updateUserCategories(userId: number, categoryIds: number[], categoryGrades?: Record<string | number, string[]>): Promise<void>;
   updateUserQuizMode(userId: number, quizId: number, mode: string): Promise<void>;
   assignQuizToUser(userId: number, quizId: number, responseMode?: string): Promise<void>;
   removeQuizFromUser(userId: number, quizId: number): Promise<void>;
@@ -302,7 +302,7 @@ export class MemStorage implements IStorage {
   async getUsersAssignedToQuiz(quizId: number): Promise<any[]> { return []; }
   async getCategoriesByUserId(userId: number): Promise<any[]> { return []; }
   async getQuizzesByUserId(userId: number): Promise<any[]> { return []; }
-  async updateUserCategories(userId: number, categoryIds: number[]): Promise<void> { }
+  async updateUserCategories(userId: number, categoryIds: number[], categoryGrades?: Record<string | number, string[]>): Promise<void> { }
   async updateUserQuizMode(userId: number, quizId: number, mode: string): Promise<void> { }
   async getUserByGoogleId(googleId: string): Promise<User | undefined> { return undefined; }
   async updateUserGoogleId(userId: number, googleId: string): Promise<void> { }

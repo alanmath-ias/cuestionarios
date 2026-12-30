@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { Trophy, Medal, Award } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { calculateMasteryStats, MasteryStats } from '@/lib/mastery-utils';
+import { calculateMasteryStats, CATEGORY_GRADES, MasteryStats } from '@/lib/mastery-utils';
 import { useQuery } from '@tanstack/react-query';
 import { Quiz } from '@/types/types';
 
@@ -11,6 +11,7 @@ export type MasteryLevel = 'none' | 'silver_medal' | 'gold_medal' | 'silver_trop
 
 interface MasteryInsigniaProps {
     categoryId: number;
+    grade?: string | null; // Optional: e.g. '9' for a specific grade star
     quizzes: any[]; // User-quizzes with status
     tourStatus?: any; // tourStatus del usuario (para detectar copa ganada previamente)
     onClick?: (categoryId: number) => void;
@@ -19,6 +20,7 @@ interface MasteryInsigniaProps {
 
 export const MasteryInsignia: React.FC<MasteryInsigniaProps> = ({
     categoryId,
+    grade = null,
     quizzes,
     tourStatus,
     onClick,
@@ -57,12 +59,21 @@ export const MasteryInsignia: React.FC<MasteryInsigniaProps> = ({
     });
 
     const mastery = useMemo(() => {
-        const wasPreviouslyCompleted = !!(
-            tourStatus?.completedMaps?.[categoryId] ||
-            tourStatus?.completedMaps?.[String(categoryId)]
-        );
+        const gradeKey = grade ? `grade-${grade}` : null;
+        const customNodes = gradeKey
+            ? (CATEGORY_GRADES[categoryId] || []).find((g) => g.key === gradeKey)?.nodes
+            : undefined;
+        const wasPreviouslyCompleted = gradeKey
+            ? !!(
+                tourStatus?.completedMaps?.[gradeKey] ||
+                tourStatus?.completedMaps?.[`${categoryId}_${gradeKey}`]
+            )
+            : !!(
+                tourStatus?.completedMaps?.[categoryId] ||
+                tourStatus?.completedMaps?.[String(categoryId)]
+            );
         const mergedPool = [...(allQuizzesPool || []), ...(allCategoryQuizzes || [])];
-        const stats = calculateMasteryStats(categoryId, quizzes, mergedPool, nodeMappings, wasPreviouslyCompleted);
+        const stats = calculateMasteryStats(categoryId, quizzes, mergedPool, nodeMappings, wasPreviouslyCompleted, customNodes);
 
         if (stats.earnedGoldTrophy) return { level: 'gold_trophy' as MasteryLevel, hasPendingNewContent: stats.hasPendingNewContent };
         if (stats.silverTrophies >= 1) return { level: 'silver_trophy' as MasteryLevel, hasPendingNewContent: false };
@@ -70,7 +81,7 @@ export const MasteryInsignia: React.FC<MasteryInsigniaProps> = ({
         if (stats.silverMedals >= 1) return { level: 'silver_medal' as MasteryLevel, hasPendingNewContent: false };
 
         return { level: 'none' as MasteryLevel, hasPendingNewContent: false };
-    }, [categoryId, quizzes, allCategoryQuizzes, allQuizzesPool, nodeMappings, tourStatus]);
+    }, [categoryId, grade, quizzes, allCategoryQuizzes, allQuizzesPool, nodeMappings, tourStatus]);
 
     if (mastery.level === 'none') return null;
 
@@ -96,7 +107,7 @@ export const MasteryInsignia: React.FC<MasteryInsigniaProps> = ({
         gold_trophy: {
             icon: Trophy,
             color: "text-yellow-500",
-            label: "Materia Completa",
+            label: grade ? `Grado ${grade}° Completo` : "Materia Completa",
             type: "Copa de Oro"
         }
     }[mastery.level as Exclude<MasteryLevel, 'none'>];

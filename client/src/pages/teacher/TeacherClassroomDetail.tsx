@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useDuel } from "@/hooks/use-duel";
+import { UserCategoriesDialog } from "@/components/admin/UserCategoriesDialog";
 import {
   Dialog,
   DialogContent,
@@ -85,9 +86,8 @@ export default function TeacherClassroomDetail() {
   const [bulkNamesText, setBulkNamesText] = useState("");
   const [createdCredentials, setCreatedCredentials] = useState<any[]>([]);
 
-  // Per-student categories dialog
+  // Per-student categories & grades dialog
   const [catStudent, setCatStudent] = useState<any>(null);
-  const [studentCatIds, setStudentCatIds] = useState<number[]>([]);
 
   // Map overlay state (Fase 5)
   const [mapCatId, setMapCatId] = useState<string>("");
@@ -247,25 +247,9 @@ export default function TeacherClassroomDetail() {
     },
   });
 
-  const updateStudentCatsMutation = useMutation({
-    mutationFn: async () => {
-      const prev: number[] = catStudent?.categoryIds || [];
-      const addCategoryIds = studentCatIds.filter((id) => !prev.includes(id));
-      const removeCategoryIds = prev.filter((id) => !studentCatIds.includes(id));
-      return apiRequest("POST", `/api/teacher/classrooms/${classroomId}/members/${catStudent.studentId}/categories`, {
-        addCategoryIds,
-        removeCategoryIds,
-      });
-    },
-    onSuccess: () => {
-      refetchDetail();
-      setCatStudent(null);
-      toast({ title: "Materias del estudiante actualizadas" });
-    },
-    onError: (err: any) => {
-      toast({ title: "Error", description: err?.message || "No se pudieron actualizar las materias.", variant: "destructive" });
-    },
-  });
+  const handleMemberSavedCategories = () => {
+    refetchDetail();
+  };
 
   const saveMapConfigMutation = useMutation({
     mutationFn: async () =>
@@ -615,7 +599,6 @@ export default function TeacherClassroomDetail() {
                               className="h-7 border-white/15 text-xs"
                               onClick={() => {
                                 setCatStudent(m);
-                                setStudentCatIds(Array.isArray(m.categoryIds) ? m.categoryIds : []);
                               }}
                             >
                               Materias
@@ -1131,44 +1114,19 @@ export default function TeacherClassroomDetail() {
           </DialogContent>
         </Dialog>
 
-        {/* STUDENT CATEGORIES DIALOG */}
-        <Dialog open={!!catStudent} onOpenChange={(o) => !o && setCatStudent(null)}>
-          <DialogContent className="bg-slate-900 border-white/10 text-white max-w-md">
-            <DialogHeader className="pr-10">
-              <DialogTitle>Materias de {catStudent?.name}</DialogTitle>
-              <DialogDescription className="text-slate-400">
-                Ajusta las materias asignadas dentro de tu plan.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="grid grid-cols-2 gap-2 max-h-60 overflow-y-auto py-2">
-              {categories.map((cat: any) => {
-                const active = studentCatIds.includes(cat.id);
-                return (
-                  <button
-                    type="button"
-                    key={cat.id}
-                    onClick={() =>
-                      setStudentCatIds((prev) =>
-                        active ? prev.filter((x) => x !== cat.id) : [...prev, cat.id]
-                      )
-                    }
-                    className={`text-left text-xs px-2.5 py-2 rounded border transition ${
-                      active ? "bg-cyan-500/20 border-cyan-500/50 text-cyan-200 font-semibold" : "bg-slate-950 border-white/10 text-slate-300"
-                    }`}
-                  >
-                    {active ? "✓ " : ""}{cat.name}
-                  </button>
-                );
-              })}
-            </div>
-            <DialogFooter>
-              <Button variant="ghost" onClick={() => setCatStudent(null)}>Cancelar</Button>
-              <Button onClick={() => updateStudentCatsMutation.mutate()} disabled={updateStudentCatsMutation.isPending} className="bg-cyan-600 hover:bg-cyan-500">
-                Guardar
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {/* STUDENT CATEGORIES & GRADES DIALOG */}
+        <UserCategoriesDialog
+          mode="teacher"
+          classroomId={classroomId}
+          userId={catStudent?.studentId ?? null}
+          username={catStudent?.name ?? null}
+          isOpen={!!catStudent}
+          onClose={() => setCatStudent(null)}
+          initialCategoryIds={Array.isArray(catStudent?.categoryIds) ? catStudent.categoryIds : []}
+          initialCategoryGrades={catStudent?.categoryGrades || {}}
+          planAccess={detail?.teacherCategoryAccess || null}
+          onSaved={handleMemberSavedCategories}
+        />
 
         {/* ANUNCIO AL GRUPO DIALOG */}
         <Dialog open={announceOpen} onOpenChange={setAnnounceOpen}>

@@ -1,15 +1,35 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, useEffect } from "react";
-import { Loader2, CheckCircle2, BookOpen } from "lucide-react";
+import { useState, useEffect, useMemo } from "react";
+import { Loader2, CheckCircle2, BookOpen, ChevronDown, ChevronUp, Lock, GraduationCap, Sparkles } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { cn } from "@/lib/utils";
+import {
+    ALL_SCHOOL_GRADES,
+    FULL_MAP_TOKEN,
+    GRADE_BUNDLES,
+    getAllowedGradesForCategory,
+    getCategoryGradeRangeLabel,
+    hasFullMapAssigned,
+    getNumericAssignedGrades,
+    sanitizeGradesForCategory,
+    formatAssignedGradesLabel,
+} from "@shared/subject-grades";
 
 interface Category {
     id: number;
     name: string;
     description: string;
     colorClass: string;
+    assignedGrades?: string[];
+}
+
+export interface TeacherPlanCategoryAccess {
+    allowedCategoryIds: number[] | null;
+    maxCategories: number | null;
+    usedCategoryIds: number[];
 }
 
 interface UserCategoriesDialogProps {
@@ -17,148 +37,602 @@ interface UserCategoriesDialogProps {
     username: string | null;
     isOpen: boolean;
     onClose: () => void;
+    mode?: "admin" | "teacher";
+    classroomId?: number;
+    initialCategoryIds?: number[];
+    initialCategoryGrades?: Record<number, string[]>;
+    planAccess?: TeacherPlanCategoryAccess | null;
+    onSaved?: () => void;
 }
 
-export function UserCategoriesDialog({ userId, username, isOpen, onClose }: UserCategoriesDialogProps) {
+export function UserCategoriesDialog({
+    userId,
+    username,
+    isOpen,
+    onClose,
+    mode = "admin",
+    classroomId,
+    initialCategoryIds,
+    initialCategoryGrades,
+    planAccess,
+    onSaved,
+}: UserCategoriesDialogProps) {
     const { toast } = useToast();
     const queryClient = useQueryClient();
     const [selectedCategories, setSelectedCategories] = useState<number[]>([]);
+    const [selectedGrades, setSelectedGrades] = useState<Record<number, string[]>>({});
+    const [expandedCategoryId, setExpandedCategoryId] = useState<number | null>(null);
+
+    const isTeacherMode = mode === "teacher";
 
     // Fetch all categories
-    const { data: allCategories, isLoading: isLoadingCategories } = useQuery<Category[]>({
+    const { data: allCategories = [], isLoading: isLoadingCategories } = useQuery<Category[]>({
         queryKey: ["/api/categories"],
         enabled: isOpen,
     });
 
-    // Fetch user categories
-    const { data: userCategories, isLoading: isLoadingUserCategories } = useQuery<Category[]>({
+    // Fetch user categories (admin mode only — teacher passes initial state from classroom detail)
+    const { data: userCategories, isLoading: isLoadingUserCategories } = useQuery<any[]>({
         queryKey: [`/api/users/${userId}/categories`],
-        enabled: !!userId && isOpen,
+        enabled: !isTeacherMode && !!userId && isOpen,
     });
 
-    // Sync state when data loads
-    useEffect(() => {
-        if (userCategories) {
-            // Handle potential nested structure from Drizzle join
-            const ids = userCategories.map((c: any) => c.categories?.id ?? c.id);
-            setSelectedCategories(ids);
+    const normalizeGradesForUi = (categoryId: number, rawGrades: unknown): string[] => {
+        if (getAllowedGradesForCategory(categoryId).length === 0) return [];
+        const sanitized = sanitizeGradesForCategory(categoryId, rawGrades);
+        const numeric = getNumericAssignedGrades(categoryId, sanitized);
+        if (hasFullMapAssigned(categoryId, sanitized) && numeric.length === 0) {
+            return [FULL_MAP_TOKEN];
         }
-    }, [userCategories, isOpen]);
+        return sanitized;
+    };
+
+    // Sync state when modal opens or data loads
+    useEffect(() => {
+        if (!isOpen) {
+            setExpandedCategoryId(null);
+            return;
+        }
+        if (isTeacherMode) {
+            const ids = Array.isArray(initialCategoryIds) ? initialCategoryIds.map(Number) : [];
+            const gradeMap: Record<number, string[]> = {};
+            for (const cid of ids) {
+                const raw =
+                    initialCategoryGrades && typeof initialCategoryGrades === "object"
+                        ? (initialCategoryGrades[cid] ?? [])
+                        : [];
+                gradeMap[cid] = normalizeGradesForUi(cid, raw);
+            }
+            setSelectedCategories(Array.from(new Set(ids)));
+            setSelectedGrades(gradeMap);
+            return;
+        }
+        if (userCategories) {
+            const ids: number[] = [];
+            const gradeMap: Record<number, string[]> = {};
+            for (const c of userCategories) {
+                const cid = Number(c.user_categories?.categoryId ?? c.categories?.id ?? c.id);
+                if (!Number.isFinite(cid) || cid <= 0) continue;
+                ids.push(cid);
+                const rawGrades = c.user_categories?.assignedGrades ?? c.assignedGrades ?? [];
+                gradeMap[cid] = normalizeGradesForUi(cid, rawGrades);
+            }
+            setSelectedCategories(Array.from(new Set(ids)));
+            setSelectedGrades(gradeMap);
+        }
+    }, [userCategories, isOpen, isTeacherMode, initialCategoryIds, initialCategoryGrades]);
+
+    // Check whether a teacher can enable a given category under their plan
+    const getCategoryPlanBlockReason = (categoryId: number): string | null => {
+        if (!isTeacherMode || !planAccess) return null;
+        if (planAccess.allowedCategoryIds && !planAccess.allowedCategoryIds.includes(categoryId)) {
+            return "Fuera de tu plan";
+        }
+        const alreadyAssignedInitially = (initialCategoryIds || []).includes(categoryId);
+        const alreadyUsedByTeacher = (planAccess.usedCategoryIds || []).includes(categoryId);
+        if (planAccess.maxCategories !== null && !alreadyAssignedInitially && !alreadyUsedByTeacher) {
+            const currentPool = new Set<number>([
+                ...(planAccess.usedCategoryIds || []),
+                ...selectedCategories.filter((id) => !planAccess.allowedCategoryIds || planAccess.allowedCategoryIds.includes(id)),
+            ]);
+            if (!currentPool.has(categoryId) && currentPool.size >= planAccess.maxCategories) {
+                return "Cupo lleno";
+            }
+        }
+        return null;
+    };
+
+    const teacherUsedCount = useMemo(() => {
+        if (!isTeacherMode || !planAccess) return 0;
+        const pool = new Set<number>([
+            ...(planAccess.usedCategoryIds || []),
+            ...selectedCategories.filter((id) => !planAccess.allowedCategoryIds || planAccess.allowedCategoryIds.includes(id)),
+        ]);
+        return pool.size;
+    }, [isTeacherMode, planAccess, selectedCategories]);
 
     const updateCategoriesMutation = useMutation({
-        mutationFn: async (categoryIds: number[]) => {
+        mutationFn: async () => {
             if (!userId) throw new Error("No user selected");
+            const payloadGrades: Record<number, string[]> = {};
+            for (const cid of selectedCategories) {
+                payloadGrades[cid] = sanitizeGradesForCategory(cid, selectedGrades[cid] || []);
+            }
+
+            if (isTeacherMode) {
+                if (!classroomId) throw new Error("Grupo no especificado");
+                const prev = Array.isArray(initialCategoryIds) ? initialCategoryIds.map(Number) : [];
+                const addCategoryIds = selectedCategories.filter((id) => !prev.includes(id));
+                const removeCategoryIds = prev.filter((id) => !selectedCategories.includes(id));
+                const response = await fetch(`/api/teacher/classrooms/${classroomId}/members/${userId}/categories`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    credentials: "include",
+                    body: JSON.stringify({
+                        addCategoryIds,
+                        removeCategoryIds,
+                        categoryGrades: payloadGrades,
+                    }),
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data?.message || "No se pudieron actualizar las materias.");
+                return data;
+            }
+
             const response = await fetch(`/api/users/${userId}/categories`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ categoryIds }),
+                credentials: "include",
+                body: JSON.stringify({
+                    categoryIds: selectedCategories,
+                    categoryGrades: payloadGrades,
+                }),
             });
-            if (!response.ok) throw new Error("Failed to update categories");
-            return response.json();
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data?.message || "Failed to update categories");
+            return data;
         },
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: [`/api/users/${userId}/categories`] });
+            if (!isTeacherMode) {
+                queryClient.invalidateQueries({ queryKey: [`/api/users/${userId}/categories`] });
+            }
+            onSaved?.();
             toast({
-                title: "Materias actualizadas",
-                description: `Las materias de ${username} han sido actualizadas.`,
+                title: "Materias y grados actualizados",
+                description: `Se guardó la asignación de ${username}.`,
             });
             onClose();
         },
-        onError: (error) => {
+        onError: (error: any) => {
             toast({
                 title: "Error",
-                description: "No se pudieron actualizar las materias.",
+                description: error?.message || "No se pudieron actualizar las materias.",
                 variant: "destructive",
             });
         },
     });
 
-    const handleToggle = (categoryId: number) => {
-        setSelectedCategories(prev => {
-            if (prev.includes(categoryId)) {
-                return prev.filter(id => id !== categoryId);
-            } else {
-                return [...prev, categoryId];
+    const handleToggleCategory = (categoryId: number) => {
+        const isSelected = selectedCategories.includes(categoryId);
+        if (!isSelected) {
+            const blockReason = getCategoryPlanBlockReason(categoryId);
+            if (blockReason) {
+                toast({
+                    title: blockReason === "Cupo lleno" ? "Cupo de materias alcanzado" : "Materia no incluida en tu plan",
+                    description:
+                        blockReason === "Cupo lleno"
+                            ? `Tu plan permite hasta ${planAccess?.maxCategories} materia(s).`
+                            : "Esta materia no está autorizada en tu suscripción actual.",
+                    variant: "destructive",
+                });
+                return;
             }
+            setSelectedCategories((prev) => [...prev, categoryId]);
+            if (getAllowedGradesForCategory(categoryId).length > 0) {
+                setSelectedGrades((prev) => {
+                    const existing = prev[categoryId];
+                    if (Array.isArray(existing) && existing.length > 0) return prev;
+                    return { ...prev, [categoryId]: [FULL_MAP_TOKEN] };
+                });
+            }
+            return;
+        }
+        setSelectedCategories((prev) => prev.filter((id) => id !== categoryId));
+        if (expandedCategoryId === categoryId) setExpandedCategoryId(null);
+    };
+
+    const sortCategoryTokens = (tokens: string[]): string[] => {
+        const hasFull = tokens.includes(FULL_MAP_TOKEN);
+        const nums = Array.from(new Set(tokens.filter((t) => t !== FULL_MAP_TOKEN))).sort(
+            (a, b) => Number(a) - Number(b)
+        );
+        return hasFull ? [FULL_MAP_TOKEN, ...nums] : nums;
+    };
+
+    const handleToggleGradeInCategory = (categoryId: number, grade: string) => {
+        const current = selectedGrades[categoryId] || [];
+        const nextTokens = current.includes(grade)
+            ? current.filter((g) => g !== grade)
+            : sortCategoryTokens([...current, grade]);
+
+        if (nextTokens.length === 0) {
+            setSelectedGrades((prev) => ({ ...prev, [categoryId]: [] }));
+            setSelectedCategories((prev) => prev.filter((id) => id !== categoryId));
+            if (expandedCategoryId === categoryId) setExpandedCategoryId(null);
+            return;
+        }
+
+        setSelectedGrades((prev) => ({ ...prev, [categoryId]: nextTokens }));
+    };
+
+    const handleToggleFullMapForCategory = (categoryId: number) => {
+        const current = selectedGrades[categoryId] || [];
+        const nextTokens = current.includes(FULL_MAP_TOKEN)
+            ? current.filter((t) => t !== FULL_MAP_TOKEN)
+            : sortCategoryTokens([FULL_MAP_TOKEN, ...current]);
+
+        if (nextTokens.length === 0) {
+            setSelectedGrades((prev) => ({ ...prev, [categoryId]: [] }));
+            setSelectedCategories((prev) => prev.filter((id) => id !== categoryId));
+            if (expandedCategoryId === categoryId) setExpandedCategoryId(null);
+            return;
+        }
+
+        setSelectedGrades((prev) => ({ ...prev, [categoryId]: nextTokens }));
+    };
+
+    const isGradeBundleActive = (grade: string): boolean => {
+        const bundle = GRADE_BUNDLES[grade];
+        if (!bundle || bundle.length === 0) return false;
+        return bundle.every((item) => {
+            if (!selectedCategories.includes(item.categoryId)) return false;
+            if (item.grade === null) return true;
+            return (selectedGrades[item.categoryId] || []).includes(item.grade);
         });
     };
 
-    const handleSave = () => {
-        updateCategoriesMutation.mutate(selectedCategories);
+    const handleQuickToggleGradeBundle = (grade: string) => {
+        const bundle = GRADE_BUNDLES[grade];
+        if (!bundle) return;
+
+        const alreadyFullyActive = isGradeBundleActive(grade);
+
+        if (alreadyFullyActive) {
+            // Remove this grade from each bundled category while preserving FULL_MAP_TOKEN and other grades
+            const nextGrades: Record<number, string[]> = { ...selectedGrades };
+            for (const item of bundle) {
+                if (item.grade !== null) {
+                    nextGrades[item.categoryId] = (nextGrades[item.categoryId] || []).filter((g) => g !== item.grade);
+                }
+            }
+            setSelectedGrades(nextGrades);
+            setSelectedCategories((prev) =>
+                prev.filter((cid) => {
+                    const entry = bundle.find((b) => b.categoryId === cid);
+                    if (!entry) return true;
+                    if (entry.grade === null) return false;
+                    return (nextGrades[cid] || []).length > 0;
+                })
+            );
+            return;
+        }
+
+        // Activate bundle respecting teacher plan limits (grade-only when category wasn't already selected)
+        const nextCats = new Set(selectedCategories);
+        const nextGrades: Record<number, string[]> = { ...selectedGrades };
+        const skipped: string[] = [];
+
+        for (const item of bundle) {
+            const existsInCatalog = allCategories.some((c) => c.id === item.categoryId);
+            if (!existsInCatalog) continue;
+
+            const wasAlreadySelected = nextCats.has(item.categoryId);
+            if (!wasAlreadySelected) {
+                if (isTeacherMode && planAccess) {
+                    if (planAccess.allowedCategoryIds && !planAccess.allowedCategoryIds.includes(item.categoryId)) {
+                        skipped.push(allCategories.find((c) => c.id === item.categoryId)?.name || String(item.categoryId));
+                        continue;
+                    }
+                    const alreadyAssignedInitially = (initialCategoryIds || []).includes(item.categoryId);
+                    const alreadyUsed = (planAccess.usedCategoryIds || []).includes(item.categoryId);
+                    if (planAccess.maxCategories !== null && !alreadyAssignedInitially && !alreadyUsed) {
+                        const pool = new Set<number>([
+                            ...(planAccess.usedCategoryIds || []),
+                            ...Array.from(nextCats).filter((id) => !planAccess.allowedCategoryIds || planAccess.allowedCategoryIds.includes(id)),
+                        ]);
+                        if (pool.size >= planAccess.maxCategories) {
+                            skipped.push(allCategories.find((c) => c.id === item.categoryId)?.name || String(item.categoryId));
+                            continue;
+                        }
+                    }
+                }
+                nextCats.add(item.categoryId);
+                if (item.grade !== null) {
+                    nextGrades[item.categoryId] = [item.grade];
+                    continue;
+                }
+            }
+
+            if (item.grade !== null) {
+                const cur = nextGrades[item.categoryId] || [];
+                nextGrades[item.categoryId] = sortCategoryTokens([...cur, item.grade]);
+            }
+        }
+
+        setSelectedCategories(Array.from(nextCats));
+        setSelectedGrades(nextGrades);
+
+        if (skipped.length > 0) {
+            toast({
+                title: `Grado ${grade}° aplicado parcialmente`,
+                description: `Omitido por límites de tu plan: ${skipped.join(", ")}.`,
+            });
+        } else {
+            toast({
+                title: `Paquete de Grado ${grade}° seleccionado`,
+                description: "Puedes combinar grados o activar el Súper Mapa dentro de cada materia.",
+            });
+        }
     };
 
-    const isLoading = isLoadingCategories || isLoadingUserCategories;
+    const allActiveGradesSummary = useMemo(() => {
+        const set = new Set<string>();
+        for (const cid of selectedCategories) {
+            (selectedGrades[cid] || [])
+                .filter((g) => g !== FULL_MAP_TOKEN)
+                .forEach((g) => set.add(g));
+        }
+        return Array.from(set).sort((a, b) => Number(a) - Number(b));
+    }, [selectedCategories, selectedGrades]);
+
+    const isLoading = isLoadingCategories || (!isTeacherMode && isLoadingUserCategories);
 
     return (
         <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-            <DialogContent className="sm:max-w-[700px] bg-slate-900 border-white/10 text-slate-200 shadow-2xl">
-                <DialogHeader>
-                    <DialogTitle className="flex items-center gap-2 text-xl text-slate-100">
-                        <BookOpen className="h-5 w-5 text-blue-400" />
-                        Gestionar Materias - {username}
+            <DialogContent className="sm:max-w-[740px] w-[95vw] bg-slate-900 border-white/10 text-slate-200 shadow-2xl max-h-[88dvh] sm:max-h-[90vh] p-4 sm:p-6 gap-3 sm:gap-4 rounded-xl flex flex-col">
+                <DialogHeader className="shrink-0 pr-7 text-left">
+                    <DialogTitle className="flex items-start sm:items-center gap-2 text-base sm:text-xl leading-snug text-slate-100">
+                        <BookOpen className="h-5 w-5 text-blue-400 shrink-0 mt-0.5 sm:mt-0" />
+                        <span className="min-w-0 line-clamp-2 sm:truncate">
+                            Gestionar Materias y Grados{" "}
+                            <span className="text-blue-300 font-semibold">— {username}</span>
+                        </span>
                     </DialogTitle>
-                    <div className="text-sm text-slate-400">
-                        Selecciona las materias que deseas asignar a este usuario.
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pt-1">
+                        <span>
+                            Elige materias completas o fija uno o varios grados específicos dentro de cada materia.
+                        </span>
+                        {isTeacherMode && planAccess && planAccess.maxCategories !== null && (
+                            <Badge className="bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 text-[10px] font-bold">
+                                Plan: {teacherUsedCount}/{planAccess.maxCategories} materias (grados ilimitados)
+                            </Badge>
+                        )}
                     </div>
                 </DialogHeader>
 
-                <div className="py-6">
-                    {isLoading ? (
-                        <div className="flex justify-center p-8">
-                            <Loader2 className="h-8 w-8 animate-spin text-blue-500" />
+                {isLoading ? (
+                    <div className="flex justify-center p-10">
+                        <Loader2 className="h-8 w-8 animate-spin text-blue-500" />
+                    </div>
+                ) : (
+                    <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4 pr-1 py-1 sm:py-2">
+                        {/* Quick-assign strip by school grade */}
+                        <div className="p-3 rounded-xl bg-slate-950/60 border border-white/10 space-y-2">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+                                    <Sparkles className="w-3.5 h-3.5" />
+                                    Asignación rápida por grado
+                                </span>
+                                <span className="text-[10px] text-slate-500">
+                                    Un clic activa las materias base de ese grado
+                                </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                                {ALL_SCHOOL_GRADES.map((g) => {
+                                    const active = isGradeBundleActive(g);
+                                    return (
+                                        <button
+                                            key={g}
+                                            type="button"
+                                            onClick={() => handleQuickToggleGradeBundle(g)}
+                                            className={cn(
+                                                "h-8 sm:h-7 min-w-[40px] sm:min-w-[38px] px-2 rounded-lg text-xs font-bold border transition-all cursor-pointer",
+                                                active
+                                                    ? "bg-cyan-500 text-slate-950 border-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.45)]"
+                                                    : "bg-slate-900 text-slate-300 border-white/10 hover:bg-slate-800 hover:border-cyan-400/50 hover:text-white"
+                                            )}
+                                            title={
+                                                active
+                                                    ? `Quitar paquete de Grado ${g}°`
+                                                    : `Activar materias recomendadas para Grado ${g}°`
+                                            }
+                                        >
+                                            {g}°
+                                        </button>
+                                    );
+                                })}
+                            </div>
                         </div>
-                    ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-h-[60vh] overflow-y-auto pr-2">
-                            {allCategories?.length === 0 ? (
-                                <p className="col-span-full text-center text-slate-500">No hay materias disponibles.</p>
+
+                        {/* Subject Grid with inline expandable grade drawers */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {allCategories.length === 0 ? (
+                                <p className="col-span-full text-center text-slate-500 py-6">
+                                    No hay materias disponibles.
+                                </p>
                             ) : (
-                                allCategories?.map((category) => {
+                                allCategories.map((category) => {
                                     const isSelected = selectedCategories.includes(category.id);
+                                    const blockReason = !isSelected ? getCategoryPlanBlockReason(category.id) : null;
+                                    const allowedGrades = getAllowedGradesForCategory(category.id);
+                                    const hasGrades = allowedGrades.length > 0;
+                                    const rangeLabel = getCategoryGradeRangeLabel(category.id);
+                                    const catGrades = selectedGrades[category.id] || [];
+                                    const gradesSummary = formatAssignedGradesLabel(catGrades);
+                                    const isExpanded = isSelected && hasGrades && expandedCategoryId === category.id;
+
                                     return (
                                         <div
                                             key={category.id}
-                                            className={`
-                                                cursor-pointer relative flex items-center justify-between p-4 rounded-xl border transition-all duration-200
-                                                ${isSelected
-                                                    ? "border-blue-500/50 bg-blue-500/10 shadow-lg shadow-blue-500/10"
-                                                    : "border-white/5 bg-slate-800/30 hover:border-white/10 hover:bg-slate-800/50"
-                                                }
-                                            `}
-                                            onClick={() => handleToggle(category.id)}
+                                            className={cn(
+                                                "rounded-xl border transition-all duration-200 overflow-hidden",
+                                                isSelected
+                                                    ? "border-blue-500/55 bg-blue-500/10 shadow-md shadow-blue-950/30"
+                                                    : blockReason
+                                                        ? "border-white/5 bg-slate-950/50 opacity-60"
+                                                        : "border-white/10 bg-slate-800/35 hover:border-slate-500/60 hover:bg-slate-800/60",
+                                                isExpanded && "sm:col-span-2"
+                                            )}
                                         >
-                                            <div className="flex items-center gap-3">
-                                                <div className={`w-3 h-3 rounded-full ${category.colorClass} shadow-sm ring-2 ring-white/5`} />
-                                                <span className={`font-medium ${isSelected ? "text-blue-400" : "text-slate-300"}`}>
-                                                    {category.name}
-                                                </span>
+                                            <div
+                                                className="cursor-pointer flex items-center justify-between gap-2 p-2.5 sm:p-3"
+                                                onClick={() => handleToggleCategory(category.id)}
+                                            >
+                                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                                    <div className={cn("w-2.5 h-2.5 rounded-full shrink-0 ring-2 ring-white/10", category.colorClass)} />
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className={cn("font-semibold text-sm truncate", isSelected ? "text-blue-200" : "text-slate-200")}>
+                                                            {category.name}
+                                                        </div>
+                                                        {hasGrades ? (
+                                                            <div className="text-[10px] text-slate-400">
+                                                                Mapas por grado: {rangeLabel}
+                                                            </div>
+                                                        ) : blockReason ? (
+                                                            <div className="text-[10px] text-amber-300/90 flex items-center gap-1">
+                                                                <Lock className="w-2.5 h-2.5" /> {blockReason}
+                                                            </div>
+                                                        ) : null}
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex items-center gap-1.5 shrink-0">
+                                                    {isSelected && hasGrades && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                setExpandedCategoryId((prev) => (prev === category.id ? null : category.id));
+                                                            }}
+                                                            className={cn(
+                                                                "h-7 sm:h-6 px-2 max-w-[132px] sm:max-w-none rounded-md text-[10px] font-bold border transition-all flex items-center gap-1 cursor-pointer",
+                                                                catGrades.some((g) => g !== FULL_MAP_TOKEN)
+                                                                    ? "bg-cyan-500/20 text-cyan-200 border-cyan-400/45 hover:bg-cyan-500/30"
+                                                                    : "bg-slate-900/90 text-slate-300 border-white/15 hover:bg-slate-800 hover:text-white"
+                                                            )}
+                                                            title="Elegir Súper Mapa o grados específicos de esta materia"
+                                                        >
+                                                            <GraduationCap className="w-3 h-3 shrink-0" />
+                                                            <span className="truncate">{gradesSummary || "Súper Mapa"}</span>
+                                                            {isExpanded ? <ChevronUp className="w-3 h-3 shrink-0" /> : <ChevronDown className="w-3 h-3 shrink-0" />}
+                                                        </button>
+                                                    )}
+
+                                                    <div
+                                                        className={cn(
+                                                            "w-5 h-5 rounded-full flex items-center justify-center transition-all duration-200 shrink-0",
+                                                            isSelected
+                                                                ? "bg-blue-500 text-white shadow-sm shadow-blue-500/30"
+                                                                : blockReason
+                                                                    ? "bg-slate-800 text-slate-500"
+                                                                    : "bg-slate-700/60 text-transparent"
+                                                        )}
+                                                    >
+                                                        {blockReason ? <Lock className="h-3 w-3" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                                                    </div>
+                                                </div>
                                             </div>
 
-                                            <div className={`
-                                                w-6 h-6 rounded-full flex items-center justify-center transition-all duration-200
-                                                ${isSelected ? "bg-blue-500 text-white scale-100 shadow-md shadow-blue-500/20" : "bg-slate-700/50 text-transparent scale-90"}
-                                            `}>
-                                                <CheckCircle2 className="h-4 w-4" />
-                                            </div>
+                                            {/* Inline Grade Picker Drawer */}
+                                            {isExpanded && (
+                                                <div
+                                                    className="px-3 pb-3 pt-2 border-t border-blue-400/20 bg-slate-950/60 space-y-2"
+                                                    onClick={(e) => e.stopPropagation()}
+                                                >
+                                                    <div className="text-[11px] text-slate-300 flex items-center justify-between gap-2 flex-wrap">
+                                                        <span>
+                                                            Mapas activos para <strong className="text-white">{category.name}</strong> (cada opción crea su propia estrella en el dashboard):
+                                                        </span>
+                                                    </div>
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleToggleFullMapForCategory(category.id)}
+                                                            className={cn(
+                                                                "h-8 sm:h-7 px-2.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer",
+                                                                catGrades.includes(FULL_MAP_TOKEN)
+                                                                    ? "bg-blue-600 text-white border-blue-400"
+                                                                    : "bg-slate-900 text-slate-300 border-white/15 hover:bg-slate-800 hover:text-white"
+                                                            )}
+                                                        >
+                                                            Súper Mapa
+                                                        </button>
+                                                        {allowedGrades.map((g) => {
+                                                            const gActive = catGrades.includes(g);
+                                                            return (
+                                                                <button
+                                                                    key={g}
+                                                                    type="button"
+                                                                    onClick={() => handleToggleGradeInCategory(category.id, g)}
+                                                                    className={cn(
+                                                                        "h-8 sm:h-7 min-w-[38px] px-2 rounded-lg text-[11px] font-bold border transition-all cursor-pointer",
+                                                                        gActive
+                                                                            ? "bg-cyan-500 text-slate-950 border-cyan-300"
+                                                                            : "bg-slate-900 text-slate-300 border-white/15 hover:bg-slate-800 hover:border-cyan-400/50 hover:text-white"
+                                                                    )}
+                                                                >
+                                                                    {g}°
+                                                                </button>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                </div>
+                                            )}
                                         </div>
                                     );
                                 })
                             )}
                         </div>
-                    )}
-                </div>
+                    </div>
+                )}
 
-                <DialogFooter className="gap-2 sm:gap-0 border-t border-white/5 pt-4">
-                    <Button variant="outline" onClick={onClose} className="bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700 hover:text-white">Cancelar</Button>
-                    <Button onClick={handleSave} disabled={updateCategoriesMutation.status === 'pending'} className="bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-500/20">
-                        {updateCategoriesMutation.status === 'pending' ? (
+                <DialogFooter className="shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 border-t border-white/10 pt-3 sm:space-x-0">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+                        <span className="font-semibold text-slate-200">
+                            {selectedCategories.length} materia{selectedCategories.length === 1 ? "" : "s"}
+                        </span>
+                        {allActiveGradesSummary.length > 0 && (
                             <>
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                Guardando...
+                                <span>·</span>
+                                <span className="text-cyan-300 font-semibold">
+                                    Grados: {allActiveGradesSummary.map((g) => `${g}°`).join(", ")}
+                                </span>
                             </>
-                        ) : (
-                            "Guardar Cambios"
                         )}
-                    </Button>
+                    </div>
+                    <div className="flex items-center gap-2 w-full sm:w-auto sm:justify-end">
+                        <Button
+                            variant="outline"
+                            onClick={onClose}
+                            className="flex-1 sm:flex-none bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700 hover:text-white"
+                        >
+                            Cancelar
+                        </Button>
+                        <Button
+                            onClick={() => updateCategoriesMutation.mutate()}
+                            disabled={updateCategoriesMutation.isPending}
+                            className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-500/20"
+                        >
+                            {updateCategoriesMutation.isPending ? (
+                                <>
+                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                    Guardando...
+                                </>
+                            ) : (
+                                "Guardar Cambios"
+                            )}
+                        </Button>
+                    </div>
                 </DialogFooter>
             </DialogContent>
         </Dialog>

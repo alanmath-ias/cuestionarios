@@ -1,4 +1,5 @@
 import { hashPassword } from "./password-utils.js";
+import { sanitizeGradesForCategory } from "../shared/subject-grades.js";
 import {
   users, categories, quizzes, questions, answers, studentProgress, studentAnswers,
   type User, type InsertUser,
@@ -551,24 +552,55 @@ export class DatabaseStorage implements IStorage {
         colorClass: categories.colorClass,
         youtubeLink: categories.youtubeLink,
         sortOrder: categories.sortOrder,
+        assignedGrades: userCategories.assignedGrades,
       })
       .from(userCategories)
       .innerJoin(categories, eq(userCategories.categoryId, categories.id))
       .where(eq(userCategories.userId, userId))
       .orderBy(asc(categories.sortOrder), asc(categories.id));
 
-    return result;
+    return result.map((r) => ({
+      ...r,
+      assignedGrades: Array.isArray(r.assignedGrades) ? r.assignedGrades : [],
+    }));
   }
 
-  async updateUserCategories(userId: number, categoryIds: number[]): Promise<void> {
+  async updateUserCategories(
+    userId: number,
+    categoryIds: number[],
+    categoryGrades?: Record<string | number, string[]>
+  ): Promise<void> {
+    const cleanIds = Array.from(
+      new Set(categoryIds.map(Number).filter((id) => Number.isFinite(id) && id > 0))
+    );
     await this.db.transaction(async (tx) => {
+      const existingRows = await tx
+        .select({
+          categoryId: userCategories.categoryId,
+          assignedGrades: userCategories.assignedGrades,
+        })
+        .from(userCategories)
+        .where(eq(userCategories.userId, userId));
+      const prevGradesByCat = new Map<number, string[]>(
+        existingRows.map((r) => [r.categoryId, Array.isArray(r.assignedGrades) ? r.assignedGrades : []])
+      );
+
       await tx.delete(userCategories).where(eq(userCategories.userId, userId));
-      if (categoryIds.length > 0) {
+      if (cleanIds.length > 0) {
         await tx.insert(userCategories).values(
-          categoryIds.map((categoryId) => ({
-            userId,
-            categoryId,
-          }))
+          cleanIds.map((categoryId) => {
+            const rawGrades =
+              categoryGrades && Object.prototype.hasOwnProperty.call(categoryGrades, categoryId)
+                ? categoryGrades[categoryId]
+                : categoryGrades && Object.prototype.hasOwnProperty.call(categoryGrades, String(categoryId))
+                  ? categoryGrades[String(categoryId)]
+                  : prevGradesByCat.get(categoryId) || [];
+            return {
+              userId,
+              categoryId,
+              assignedGrades: sanitizeGradesForCategory(categoryId, rawGrades),
+            };
+          })
         );
       }
     });

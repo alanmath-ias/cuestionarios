@@ -20,6 +20,7 @@ export interface Category {
   colorClass?: string;
   youtubeLink?: string | null; // Opcional y puede ser null
   sortOrder?: number;
+  assignedGrades?: string[];
 }
 
 export interface Quiz {

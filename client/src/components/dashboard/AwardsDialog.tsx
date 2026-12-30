@@ -362,7 +362,13 @@ export const AwardsDialog: React.FC<AwardsDialogProps> = ({
                                                     <div className="flex items-center justify-between gap-3 mb-3 sm:mb-4">
                                                         <div className="flex items-center gap-3 sm:gap-4 min-w-0">
                                                             <div className="shrink-0">
-                                                                <MasteryInsignia categoryId={category.id} quizzes={quizzes} size="lg" />
+                                                                <MasteryInsignia
+                                                                    categoryId={category.id}
+                                                                    grade={activeGrade ? activeGrade.key.replace('grade-', '') : null}
+                                                                    quizzes={quizzes}
+                                                                    tourStatus={tourStatus}
+                                                                    size="lg"
+                                                                />
                                                             </div>
                                                             <div className="min-w-0">
                                                                 <p className="text-[10px] sm:text-xs font-black text-slate-400 uppercase tracking-widest">

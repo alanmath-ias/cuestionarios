@@ -203,6 +203,7 @@ export const userCategories = pgTable("user_categories", {
 	id: serial().primaryKey().notNull(),
 	userId: integer("user_id").notNull(),
 	categoryId: integer("category_id").notNull(),
+	assignedGrades: jsonb("assigned_grades").$type<string[]>().default([]).notNull(),
 }, (table) => [
 	foreignKey({
 		columns: [table.categoryId],

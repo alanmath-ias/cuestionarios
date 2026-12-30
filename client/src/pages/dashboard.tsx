@@ -82,6 +82,12 @@ import { MathTipCard } from "@/components/dashboard/MathTipCard";
 import { BonusCelebrationDialog } from "@/components/dialogs/BonusCelebrationDialog";
 import { CategoryStarItem } from "@/components/dashboard/CategoryStarItem";
 import { formatAppDate, formatAppShortDate } from "@/lib/date-utils";
+import {
+  resolveCategoryStarViews,
+  formatStarDisplayName,
+  hasFullMapAssigned,
+  getNumericAssignedGrades,
+} from "@shared/subject-grades";
 
 
 interface QuizWithFeedback {
@@ -410,8 +416,8 @@ export default function UserDashboard() {
       setIsJoiningClass(false);
     }
   };
-  const [draggedCategoryId, setDraggedCategoryId] = useState<number | null>(null);
-  const [dragOverCategoryId, setDragOverCategoryId] = useState<number | null>(null);
+  const [draggedStarKey, setDraggedStarKey] = useState<string | null>(null);
+  const [dragOverStarKey, setDragOverStarKey] = useState<string | null>(null);
 
   // Welcome Dialog State
   const [showWelcomeDialog, setShowWelcomeDialog] = useState(false);
@@ -520,11 +526,16 @@ export default function UserDashboard() {
   // Sort categories: custom user order (tourStatus.categoryOrder) first, falling back to admin sortOrder (then id)
   const sortedCategories = useMemo(() => {
     if (!categories) return [];
-    const customOrder: number[] = Array.isArray((currentUser as any)?.tourStatus?.categoryOrder)
+    const customOrder: Array<string | number> = Array.isArray((currentUser as any)?.tourStatus?.categoryOrder)
       ? (currentUser as any).tourStatus.categoryOrder
       : [];
     const orderMap = new Map<number, number>();
-    customOrder.forEach((id, idx) => orderMap.set(Number(id), idx));
+    customOrder.forEach((raw, idx) => {
+      const catId = Number(String(raw).split(":")[0]);
+      if (Number.isInteger(catId) && catId > 0 && !orderMap.has(catId)) {
+        orderMap.set(catId, idx);
+      }
+    });
 
     return [...categories]
       .filter(c => c && typeof c.id === 'number')
@@ -541,12 +552,70 @@ export default function UserDashboard() {
       });
   }, [categories, currentUser]);
 
-  const saveCategoryOrder = async (newOrderIds: number[] | null) => {
+  // Expand each category into its own independent star(s): Super Map (if enabled) + each assigned Grade Map
+  const starEntries = useMemo(() => {
+    if (!categories) return [];
+    const defaultSorted = [...categories]
+      .filter((c) => c && typeof c.id === "number")
+      .sort((a, b) => {
+        const soA = a.sortOrder ?? 9999;
+        const soB = b.sortOrder ?? 9999;
+        if (soA !== soB) return soA - soB;
+        return a.id - b.id;
+      });
+
+    const expanded: Array<{
+      key: string;
+      category: Category;
+      grade: string | null;
+      displayName: string;
+      defaultIndex: number;
+    }> = [];
+
+    let defaultIndex = 0;
+    for (const cat of defaultSorted) {
+      const views = resolveCategoryStarViews(cat.id, (cat as any).assignedGrades);
+      for (const view of views) {
+        expanded.push({
+          key: view.key,
+          category: cat,
+          grade: view.grade,
+          displayName: formatStarDisplayName(cat.name, view.grade),
+          defaultIndex: defaultIndex++,
+        });
+      }
+    }
+
+    const customOrder: Array<string | number> = Array.isArray((currentUser as any)?.tourStatus?.categoryOrder)
+      ? (currentUser as any).tourStatus.categoryOrder
+      : [];
+    if (customOrder.length === 0) return expanded;
+
+    const orderMap = new Map<string, number>();
+    customOrder.forEach((raw, idx) => {
+      const key = String(raw ?? "").trim();
+      if (key && !orderMap.has(key)) orderMap.set(key, idx);
+    });
+
+    return expanded.sort((a, b) => {
+      const idxA = orderMap.get(a.key) ?? orderMap.get(String(a.category.id));
+      const idxB = orderMap.get(b.key) ?? orderMap.get(String(b.category.id));
+      if (idxA !== undefined && idxB !== undefined) {
+        if (idxA !== idxB) return idxA - idxB;
+        return a.defaultIndex - b.defaultIndex;
+      }
+      if (idxA !== undefined) return -1;
+      if (idxB !== undefined) return 1;
+      return a.defaultIndex - b.defaultIndex;
+    });
+  }, [categories, currentUser]);
+
+  const saveCategoryOrder = async (newOrderKeys: string[] | null) => {
     queryClient.setQueryData(["/api/user"], (old: any) => {
       if (!old) return old;
       const nextTourStatus = { ...(old.tourStatus || {}) };
-      if (newOrderIds && newOrderIds.length > 0) {
-        nextTourStatus.categoryOrder = newOrderIds;
+      if (newOrderKeys && newOrderKeys.length > 0) {
+        nextTourStatus.categoryOrder = newOrderKeys;
       } else {
         delete nextTourStatus.categoryOrder;
       }
@@ -557,7 +626,7 @@ export default function UserDashboard() {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ categoryOrder: newOrderIds }),
+        body: JSON.stringify({ categoryOrder: newOrderKeys }),
       });
     } catch (err) {
       console.error("Error guardando orden de materias:", err);
@@ -566,22 +635,22 @@ export default function UserDashboard() {
 
   const moveStarByOffset = (index: number, delta: number) => {
     const target = index + delta;
-    if (target < 0 || target >= sortedCategories.length) return;
-    const ids = sortedCategories.map((c) => c.id);
-    const [moved] = ids.splice(index, 1);
-    ids.splice(target, 0, moved);
-    saveCategoryOrder(ids);
+    if (target < 0 || target >= starEntries.length) return;
+    const keys = starEntries.map((entry) => entry.key);
+    const [moved] = keys.splice(index, 1);
+    keys.splice(target, 0, moved);
+    saveCategoryOrder(keys);
   };
 
-  const moveStarByIds = (fromId: number, toId: number) => {
-    if (fromId === toId) return;
-    const ids = sortedCategories.map((c) => c.id);
-    const fromIdx = ids.indexOf(fromId);
-    const toIdx = ids.indexOf(toId);
+  const moveStarByKeys = (fromKey: string, toKey: string) => {
+    if (fromKey === toKey) return;
+    const keys = starEntries.map((entry) => entry.key);
+    const fromIdx = keys.indexOf(fromKey);
+    const toIdx = keys.indexOf(toKey);
     if (fromIdx === -1 || toIdx === -1) return;
-    const [moved] = ids.splice(fromIdx, 1);
-    ids.splice(toIdx, 0, moved);
-    saveCategoryOrder(ids);
+    const [moved] = keys.splice(fromIdx, 1);
+    keys.splice(toIdx, 0, moved);
+    saveCategoryOrder(keys);
   };
 
   // --- Data Preparation (Derived State) ---
@@ -1235,45 +1304,50 @@ export default function UserDashboard() {
             </motion.div>
           </div>
 
-          <div className="flex items-center justify-center gap-3 md:gap-4 py-4 flex-wrap relative">
-            {sortedCategories.map((category, index) => {
-              const isLast = index === sortedCategories.length - 1;
+          <div className="flex items-center justify-center gap-x-3 gap-y-6 md:gap-x-4 md:gap-y-6 py-4 flex-wrap relative">
+            {starEntries.map((entry, index) => {
+              const isLast = index === starEntries.length - 1;
 
               return (
                 <CategoryStarItem
-                  key={category.id}
-                  category={category}
+                  key={entry.key}
+                  category={entry.category}
+                  grade={entry.grade}
+                  displayName={entry.displayName}
                   quizzes={quizzes || []}
                   completedQuizzes={completedQuizzes}
                   currentUser={currentUser}
-                  setSelectedAwardsCategory={setSelectedAwardsCategory}
+                  onSelectAwards={(cat, gradeKey) => {
+                    setSelectedAwardsCategory(cat);
+                    setSelectedAwardsGrade(gradeKey);
+                  }}
                   isLast={isLast}
                   isOrganizing={isOrganizingStars}
                   canMoveLeft={index > 0}
-                  canMoveRight={index < sortedCategories.length - 1}
+                  canMoveRight={index < starEntries.length - 1}
                   onMoveLeft={() => moveStarByOffset(index, -1)}
                   onMoveRight={() => moveStarByOffset(index, 1)}
-                  onDragStartItem={() => setDraggedCategoryId(category.id)}
+                  onDragStartItem={() => setDraggedStarKey(entry.key)}
                   onDragOverItem={(e) => {
                     e.preventDefault();
-                    if (dragOverCategoryId !== category.id) setDragOverCategoryId(category.id);
+                    if (dragOverStarKey !== entry.key) setDragOverStarKey(entry.key);
                   }}
                   onDropItem={() => {
-                    if (draggedCategoryId !== null) {
-                      moveStarByIds(draggedCategoryId, category.id);
+                    if (draggedStarKey !== null) {
+                      moveStarByKeys(draggedStarKey, entry.key);
                     }
-                    setDraggedCategoryId(null);
-                    setDragOverCategoryId(null);
+                    setDraggedStarKey(null);
+                    setDragOverStarKey(null);
                   }}
-                  isDragTarget={isOrganizingStars && dragOverCategoryId === category.id && draggedCategoryId !== category.id}
+                  isDragTarget={isOrganizingStars && dragOverStarKey === entry.key && draggedStarKey !== entry.key}
                 />
               );
             })}
           </div>
 
-          {(sortedCategories.length > 1 || (currentUser?.role === "student" || currentUser?.role === "user")) && (
+          {(starEntries.length > 1 || (currentUser?.role === "student" || currentUser?.role === "user")) && (
             <div className="flex flex-wrap items-center justify-center gap-2">
-              {sortedCategories.length > 1 && (!isOrganizingStars ? (
+              {starEntries.length > 1 && (!isOrganizingStars ? (
                 <button
                   type="button"
                   onClick={() => setIsOrganizingStars(true)}
@@ -1283,7 +1357,7 @@ export default function UserDashboard() {
                   Organizar materias
                 </button>
               ) : (
-                <div className="flex flex-wrap items-center justify-center gap-2 bg-slate-900/80 border border-blue-500/30 px-3 py-1.5 rounded-full">
+                <div className="flex flex-wrap items-center justify-center gap-2 bg-slate-900/80 border border-blue-500/30 px-3 py-1.5 rounded-2xl sm:rounded-full">
                   <span className="text-[11px] text-slate-300 font-medium px-1">
                     Usa ← → o arrastra para ordenar
                   </span>
@@ -1301,8 +1375,8 @@ export default function UserDashboard() {
                     type="button"
                     onClick={() => {
                       setIsOrganizingStars(false);
-                      setDraggedCategoryId(null);
-                      setDragOverCategoryId(null);
+                      setDraggedStarKey(null);
+                      setDragOverStarKey(null);
                     }}
                     className="inline-flex items-center gap-1 px-3 py-0.5 rounded-full text-[11px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors"
                   >
@@ -1532,10 +1606,27 @@ export default function UserDashboard() {
                               <div className={`h-10 w-10 md:h-12 md:w-12 rounded-xl flex items-center justify-center shadow-lg shrink-0 transition-transform group-hover:scale-105 ${isRecommended ? "bg-purple-500/20 text-purple-400" : "bg-rose-500/10 text-rose-400"}`}>
                                 <BookOpen className="h-6 w-6" />
                               </div>
-                              <div className="min-w-0">
-                                <h4 className={`font-bold text-base truncate ${isRecommended ? "text-purple-200" : "text-slate-200 group-hover:text-rose-200"}`}>
-                                  {category.name}
-                                </h4>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <h4 className={`font-bold text-sm sm:text-base truncate ${isRecommended ? "text-purple-200" : "text-slate-200 group-hover:text-rose-200"}`}>
+                                    {category.name}
+                                  </h4>
+                                  {(() => {
+                                    const numericGrades = getNumericAssignedGrades(category.id, (category as any).assignedGrades);
+                                    if (numericGrades.length === 0) return null;
+                                    return (
+                                      <div className="flex items-center gap-1 flex-wrap" onClick={(e) => e.stopPropagation()}>
+                                        {numericGrades.map((g: string) => (
+                                          <Link key={g} href={`/category/${category.id}?view=roadmap&grade=${g}`}>
+                                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 hover:bg-cyan-500/30 hover:text-white transition-colors cursor-pointer">
+                                              {g}°
+                                            </span>
+                                          </Link>
+                                        ))}
+                                      </div>
+                                    );
+                                  })()}
+                                </div>
                                 {isRecommended && (
                                   <p className="text-xs text-purple-400 font-medium flex items-center gap-1 animate-pulse">
                                     <Sparkles className="w-3 h-3" /> Recomendado para ti
@@ -1545,23 +1636,33 @@ export default function UserDashboard() {
                             </div>
 
                             {/* Map Button moved to Top Right on Mobile only as it's smaller */}
-                            <div className="md:hidden" onClick={(e) => e.stopPropagation()}>
-                              <Link href={`/category/${category.id}?view=roadmap`}>
-                                <motion.div
-                                  animate={{ scale: [1, 1.05, 1] }}
-                                  transition={{ repeat: Infinity, duration: 2, ease: "easeInOut" }}
-                                >
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-8 px-3 text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/40 hover:bg-emerald-500 hover:text-slate-900 hover:shadow-[0_0_20px_rgba(16,185,129,0.5)] transition-all duration-300 whitespace-nowrap"
-                                  >
-                                    <MapIcon className="w-3.5 h-3.5 mr-1" />
-                                    Mapa
-                                  </Button>
-                                </motion.div>
-                              </Link>
-                            </div>
+                            {(() => {
+                              const hasFull = hasFullMapAssigned(category.id, (category as any).assignedGrades);
+                              const numericGrades = getNumericAssignedGrades(category.id, (category as any).assignedGrades);
+                              const href = hasFull || numericGrades.length === 0
+                                ? `/category/${category.id}?view=roadmap`
+                                : `/category/${category.id}?view=roadmap&grade=${numericGrades[0]}`;
+                              const btnLabel = hasFull || numericGrades.length === 0 ? "Mapa" : `Mapa ${numericGrades[0]}°`;
+                              return (
+                                <div className="md:hidden shrink-0" onClick={(e) => e.stopPropagation()}>
+                                  <Link href={href}>
+                                    <motion.div
+                                      animate={{ scale: [1, 1.05, 1] }}
+                                      transition={{ repeat: Infinity, duration: 2, ease: "easeInOut" }}
+                                    >
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        className="h-8 px-3 text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/40 hover:bg-emerald-500 hover:text-slate-900 hover:shadow-[0_0_20px_rgba(16,185,129,0.5)] transition-all duration-300 whitespace-nowrap"
+                                      >
+                                        <MapIcon className="w-3.5 h-3.5 mr-1" />
+                                        {btnLabel}
+                                      </Button>
+                                    </motion.div>
+                                  </Link>
+                                </div>
+                              );
+                            })()}
                           </div>
 
                           {/* Action Buttons row (Entrenar, Videos, Temas) */}
@@ -1678,23 +1779,33 @@ export default function UserDashboard() {
 
 
                             {/* Mapa - Desktop only in this row */}
-                            <div className="hidden md:block">
-                              <Link href={`/category/${category.id}?view=roadmap`}>
-                                <motion.div
-                                  animate={{ scale: [1, 1.05, 1] }}
-                                  transition={{ repeat: Infinity, duration: 2, ease: "easeInOut" }}
-                                >
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-8 px-3 text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/40 hover:bg-emerald-500 hover:text-slate-900 hover:shadow-[0_0_20px_rgba(16,185,129,0.5)] transition-all duration-300 whitespace-nowrap"
-                                  >
-                                    <MapIcon className="w-3.5 h-3.5 mr-1.5" />
-                                    Mapa
-                                  </Button>
-                                </motion.div>
-                              </Link>
-                            </div>
+                            {(() => {
+                              const hasFull = hasFullMapAssigned(category.id, (category as any).assignedGrades);
+                              const numericGrades = getNumericAssignedGrades(category.id, (category as any).assignedGrades);
+                              const href = hasFull || numericGrades.length === 0
+                                ? `/category/${category.id}?view=roadmap`
+                                : `/category/${category.id}?view=roadmap&grade=${numericGrades[0]}`;
+                              const btnLabel = hasFull || numericGrades.length === 0 ? "Mapa" : `Mapa ${numericGrades[0]}°`;
+                              return (
+                                <div className="hidden md:block">
+                                  <Link href={href}>
+                                    <motion.div
+                                      animate={{ scale: [1, 1.05, 1] }}
+                                      transition={{ repeat: Infinity, duration: 2, ease: "easeInOut" }}
+                                    >
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        className="h-8 px-3 text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/40 hover:bg-emerald-500 hover:text-slate-900 hover:shadow-[0_0_20px_rgba(16,185,129,0.5)] transition-all duration-300 whitespace-nowrap"
+                                      >
+                                        <MapIcon className="w-3.5 h-3.5 mr-1.5" />
+                                        {btnLabel}
+                                      </Button>
+                                    </motion.div>
+                                  </Link>
+                                </div>
+                              );
+                            })()}
 
                             {/* Entrenamiento (CTA) - Desktop only in this row */}
                             <div className="hidden md:block">
