@@ -11,6 +11,8 @@ import {
   classroomMembers,
   classroomAssignments,
   classroomMapConfigs,
+  teacherLessonPlans,
+  nodeContentMappings,
   categories,
   subcategories,
   quizzes,
@@ -45,7 +47,7 @@ import {
 } from "./teacher-service.js";
 import { DuelServer } from "./duel-server.js";
 import { sendTeacherSignupAdminEmail } from "./email-utils.js";
-import { generateAiQuizData } from "./ai-utils.js";
+import { generateAiQuizData, generateTeacherLessonPlan } from "./ai-utils.js";
 import { hashPassword } from "./password-utils.js";
 
 function sanitizeSlug(name: string): string {
@@ -2783,6 +2785,1142 @@ export function registerTeacherRoutes(
     } catch (err) {
       console.error("[student/map-overlay]", err);
       res.status(500).json({ message: "Error cargando personalización del mapa." });
+    }
+  });
+
+  // =========================================================================
+  // ASISTENTE IA DE CLASE, HISTORIAL, BUSCADOR Y DETECCIÓN DE DUPLICADOS
+  // =========================================================================
+
+  const ensureTeacherLessonPlansTable = async () => {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS teacher_lesson_plans (
+        id serial PRIMARY KEY NOT NULL,
+        teacher_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        classroom_id integer REFERENCES classrooms(id) ON DELETE SET NULL,
+        title text NOT NULL,
+        topic text NOT NULL,
+        normalized_topic text NOT NULL,
+        grade_level text,
+        duration_minutes integer NOT NULL DEFAULT 50,
+        focus text NOT NULL DEFAULT 'conceptual_y_practica',
+        category_id integer REFERENCES categories(id) ON DELETE SET NULL,
+        selected_node_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+        selected_node_labels jsonb NOT NULL DEFAULT '[]'::jsonb,
+        selected_quiz_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+        platform_resources jsonb NOT NULL DEFAULT '{}'::jsonb,
+        plan_content jsonb NOT NULL DEFAULT '{}'::jsonb,
+        teacher_notes text,
+        is_shared boolean NOT NULL DEFAULT true,
+        is_official boolean NOT NULL DEFAULT false,
+        target_type text,
+        target_key text,
+        created_at timestamp NOT NULL DEFAULT now(),
+        updated_at timestamp NOT NULL DEFAULT now()
+      )
+    `);
+    await db.execute(sql`ALTER TABLE teacher_lesson_plans ADD COLUMN IF NOT EXISTS is_official boolean NOT NULL DEFAULT false`);
+    await db.execute(sql`ALTER TABLE teacher_lesson_plans ADD COLUMN IF NOT EXISTS target_type text`);
+    await db.execute(sql`ALTER TABLE teacher_lesson_plans ADD COLUMN IF NOT EXISTS target_key text`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_teacher_lesson_plans_teacher ON teacher_lesson_plans (teacher_id)`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_teacher_lesson_plans_norm_topic ON teacher_lesson_plans (normalized_topic)`);
+    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_teacher_lesson_plans_official_target ON teacher_lesson_plans (target_key) WHERE is_official = true AND target_key IS NOT NULL`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_teacher_lesson_plans_is_official ON teacher_lesson_plans (is_official) WHERE is_official = true`);
+  };
+
+  ensureTeacherLessonPlansTable().catch((err) =>
+    console.error("[teacher-routes] Error ensuring teacher_lesson_plans table:", err)
+  );
+
+  const LESSON_STOPWORDS = new Set([
+    "de", "la", "el", "los", "las", "en", "y", "a", "para", "con", "por",
+    "del", "al", "un", "una", "unos", "unas", "sobre", "clase", "tema", "temas",
+    "curso", "guia", "repaso", "introduccion", "basico", "basica", "grado",
+  ]);
+
+  const normalizeLessonTopic = (raw: string): string => {
+    return String(raw || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .split(" ")
+      .filter((t) => t.length > 0 && !LESSON_STOPWORDS.has(t))
+      .join(" ");
+  };
+
+  const extractLessonTokens = (norm: string): string[] => {
+    return Array.from(new Set(norm.split(" ").filter((t) => t.length >= 3)));
+  };
+
+  const cleanYtUrl = (v?: string | null): string | null => {
+    if (!v) return null;
+    const t = String(v).trim();
+    if (!t || t.toUpperCase() === "NULL") return null;
+    return t;
+  };
+
+  const difficultyRank = (d?: string | null): number => {
+    const k = String(d || "").toLowerCase();
+    if (k === "easy" || k === "baja" || k === "basico") return 1;
+    if (k === "medium" || k === "media" || k === "intermedio") return 2;
+    if (k === "hard" || k === "alta" || k === "avanzado") return 3;
+    return 4;
+  };
+
+  const buildPlatformResources = async (params: {
+    topic: string;
+    categoryId: number | null;
+    gradeLevel: string | null;
+    selectedNodeIds: string[];
+    selectedNodeLabels: string[];
+    selectedQuizIds: number[];
+    nodeResolvedQuizIds?: number[];
+  }) => {
+    const {
+      topic,
+      categoryId,
+      gradeLevel,
+      selectedNodeIds,
+      selectedNodeLabels,
+      selectedQuizIds,
+      nodeResolvedQuizIds = [],
+    } = params;
+    const normTopic = normalizeLessonTopic(topic);
+    const tokens = extractLessonTokens(normTopic);
+
+    const [catRows, subRows, mappingRows, quizRows] = await Promise.all([
+      db.select({ id: categories.id, name: categories.name }).from(categories),
+      db
+        .select({
+          id: subcategories.id,
+          name: subcategories.name,
+          categoryId: subcategories.categoryId,
+          youtube_sublink: subcategories.youtube_sublink,
+        })
+        .from(subcategories),
+      db
+        .select({
+          mapId: nodeContentMappings.mapId,
+          nodeId: nodeContentMappings.nodeId,
+          subcategoryId: nodeContentMappings.subcategoryId,
+          additionalSubcategories: nodeContentMappings.additionalSubcategories,
+          additionalQuizzes: nodeContentMappings.additionalQuizzes,
+          overrideLabel: nodeContentMappings.overrideLabel,
+        })
+        .from(nodeContentMappings),
+      db
+        .select({
+          id: quizzes.id,
+          title: quizzes.title,
+          description: quizzes.description,
+          categoryId: quizzes.categoryId,
+          subcategoryId: quizzes.subcategoryId,
+          difficulty: quizzes.difficulty,
+          youtubeLink: quizzes.youtubeLink,
+          totalQuestions: quizzes.totalQuestions,
+        })
+        .from(quizzes),
+    ]);
+
+    const catById = new Map(catRows.map((c) => [c.id, c.name]));
+    const subById = new Map(subRows.map((s) => [s.id, s]));
+    const quizById = new Map(quizRows.map((q) => [q.id, q]));
+
+    const selectedNodeSet = new Set(selectedNodeIds);
+    const selectedQuizSet = new Set(selectedQuizIds);
+    const labelByNodeId = new Map<string, string>();
+    selectedNodeIds.forEach((nid, i) => {
+      if (selectedNodeLabels[i]) labelByNodeId.set(nid, selectedNodeLabels[i]);
+    });
+
+    const quizzesFromSelectionNodes = new Set<number>(
+      nodeResolvedQuizIds.map(Number).filter(Number.isFinite)
+    );
+    const nodeSubIds = new Set<number>();
+
+    const scoredNodes: Array<{
+      nodeId: string;
+      mapId: number;
+      categoryName: string;
+      label: string;
+      subcategoryId: number | null;
+      youtubeLink: string | null;
+      quizCount: number;
+      url: string;
+      score: number;
+      fromSelection: boolean;
+    }> = [];
+
+    for (const m of mappingRows) {
+      const primarySub = m.subcategoryId ? subById.get(m.subcategoryId) : null;
+      const addSubs = Array.isArray(m.additionalSubcategories)
+        ? m.additionalSubcategories.map(Number).filter(Number.isFinite)
+        : [];
+      const addQuizIds = Array.isArray(m.additionalQuizzes)
+        ? m.additionalQuizzes.map(Number).filter(Number.isFinite)
+        : [];
+
+      const isSelectedNode =
+        selectedNodeSet.has(m.nodeId) && (categoryId === null || m.mapId === categoryId);
+
+      const effectiveLabel =
+        labelByNodeId.get(m.nodeId) ||
+        (m.overrideLabel && m.overrideLabel.trim()) ||
+        primarySub?.name ||
+        m.nodeId;
+
+      const subIdsHere = new Set<number>([
+        ...(m.subcategoryId ? [m.subcategoryId] : []),
+        ...addSubs,
+      ]);
+
+      const matchingNodeQuizzes = quizRows.filter(
+        (q) => (q.subcategoryId && subIdsHere.has(q.subcategoryId)) || addQuizIds.includes(q.id)
+      );
+
+      let score = 0;
+      if (isSelectedNode) {
+        score += 200;
+        subIdsHere.forEach((sid) => nodeSubIds.add(sid));
+        matchingNodeQuizzes.forEach((q) => quizzesFromSelectionNodes.add(q.id));
+      }
+
+      if (tokens.length > 0) {
+        const hay = normalizeLessonTopic(`${effectiveLabel} ${primarySub?.name || ""}`);
+        for (const tk of tokens) {
+          if (hay.includes(tk)) score += 20;
+        }
+        if (categoryId && m.mapId === categoryId && score > 0) score += 15;
+      }
+
+      // Also score nodes that contain explicitly selected quizzes
+      if (!isSelectedNode && selectedQuizSet.size > 0) {
+        const hitCount = matchingNodeQuizzes.filter((q) => selectedQuizSet.has(q.id)).length;
+        if (hitCount > 0) score += 60 * hitCount;
+      }
+
+      const buildNodeUrl = (mapId: number, nodeId: string) => {
+        const qs = new URLSearchParams({ view: "roadmap", nodeId });
+        const gradePrefix = nodeId.match(/^g(1[01]|[1-9])-/i)?.[1];
+        if (gradePrefix) qs.set("grade", gradePrefix);
+        return `/category/${mapId}?${qs.toString()}`;
+      };
+
+      if (score > 0) {
+        scoredNodes.push({
+          nodeId: m.nodeId,
+          mapId: m.mapId,
+          categoryName: catById.get(m.mapId) || "Materia",
+          label: effectiveLabel,
+          subcategoryId: m.subcategoryId || null,
+          youtubeLink: cleanYtUrl(primarySub?.youtube_sublink),
+          quizCount: matchingNodeQuizzes.length,
+          url: buildNodeUrl(m.mapId, m.nodeId),
+          score,
+          fromSelection: isSelectedNode,
+        });
+      }
+    }
+
+    // Ensure selected nodes that don't have a DB mapping row still appear
+    for (const nid of selectedNodeIds) {
+      if (!scoredNodes.some((n) => n.nodeId === nid)) {
+        const targetMap = categoryId || 1;
+        const qs = new URLSearchParams({ view: "roadmap", nodeId: nid });
+        const gradePrefix = nid.match(/^g(1[01]|[1-9])-/i)?.[1];
+        if (gradePrefix) qs.set("grade", gradePrefix);
+        scoredNodes.push({
+          nodeId: nid,
+          mapId: targetMap,
+          categoryName: catById.get(targetMap) || "Materia",
+          label: labelByNodeId.get(nid) || nid,
+          subcategoryId: null,
+          youtubeLink: null,
+          quizCount: 0,
+          url: `/category/${targetMap}?${qs.toString()}`,
+          score: 190,
+          fromSelection: true,
+        });
+      }
+    }
+
+    scoredNodes.sort((a, b) => b.score - a.score);
+    const recommendedNodes = scoredNodes.slice(0, 8).map(({ score: _s, ...rest }) => rest);
+
+    const scoredQuizzes: Array<{
+      id: number;
+      title: string;
+      description: string | null;
+      difficulty: string | null;
+      categoryId: number;
+      categoryName: string;
+      subcategoryId: number | null;
+      subcategoryName: string | null;
+      youtubeLink: string | null;
+      totalQuestions: number | null;
+      fromSelection: boolean;
+      score: number;
+    }> = [];
+
+    for (const q of quizRows) {
+      const sub = q.subcategoryId ? subById.get(q.subcategoryId) : null;
+      const isExplicit = selectedQuizSet.has(q.id);
+      const isFromNode = quizzesFromSelectionNodes.has(q.id) || (q.subcategoryId ? nodeSubIds.has(q.subcategoryId) : false);
+
+      let score = 0;
+      if (isExplicit) score += 300;
+      else if (isFromNode) score += 120;
+
+      if (tokens.length > 0 && !isExplicit) {
+        const hay = normalizeLessonTopic(`${q.title} ${q.description || ""} ${sub?.name || ""}`);
+        let hits = 0;
+        for (const tk of tokens) {
+          if (hay.includes(tk)) hits++;
+        }
+        if (hits > 0) score += hits * 18;
+        if (categoryId && q.categoryId === categoryId && hits > 0) score += 15;
+      }
+
+      if (score > 0) {
+        scoredQuizzes.push({
+          id: q.id,
+          title: q.title,
+          description: q.description || null,
+          difficulty: q.difficulty || null,
+          categoryId: q.categoryId,
+          categoryName: catById.get(q.categoryId) || "Materia",
+          subcategoryId: q.subcategoryId || null,
+          subcategoryName: sub?.name || null,
+          youtubeLink: cleanYtUrl(q.youtubeLink) || cleanYtUrl(sub?.youtube_sublink),
+          totalQuestions: q.totalQuestions || null,
+          fromSelection: isExplicit,
+          score,
+        });
+      }
+    }
+
+    scoredQuizzes.sort((a, b) => {
+      if (a.fromSelection !== b.fromSelection) return a.fromSelection ? -1 : 1;
+      if (Math.abs(b.score - a.score) >= 35) return b.score - a.score;
+      return difficultyRank(a.difficulty) - difficultyRank(b.difficulty);
+    });
+
+    const recommendedQuizzes = scoredQuizzes.slice(0, 12).map(({ score: _s, ...rest }) => rest);
+
+    // Collect unique YouTube videos
+    const seenUrls = new Set<string>();
+    const videos: Array<{ title: string; url: string; sourceType: "node" | "quiz"; targetId: string | number }> = [];
+    for (const n of recommendedNodes) {
+      if (n.youtubeLink && !seenUrls.has(n.youtubeLink)) {
+        seenUrls.add(n.youtubeLink);
+        videos.push({ title: n.label, url: n.youtubeLink, sourceType: "node", targetId: n.nodeId });
+      }
+    }
+    for (const q of recommendedQuizzes) {
+      if (q.youtubeLink && !seenUrls.has(q.youtubeLink)) {
+        seenUrls.add(q.youtubeLink);
+        videos.push({ title: q.title, url: q.youtubeLink, sourceType: "quiz", targetId: q.id });
+      }
+    }
+
+    const matchedCatId =
+      categoryId ||
+      recommendedNodes[0]?.mapId ||
+      recommendedQuizzes[0]?.categoryId ||
+      null;
+
+    // Also include explicit quizzes metadata for AI grounding
+    const explicitQuizzesForAi = selectedQuizIds
+      .map((id) => quizById.get(id))
+      .filter((q): q is NonNullable<typeof q> => Boolean(q))
+      .map((q) => ({
+        id: q.id,
+        title: q.title,
+        difficulty: q.difficulty || undefined,
+        description: q.description || undefined,
+      }));
+
+    return {
+      matchedCategory: matchedCatId ? { id: matchedCatId, name: catById.get(matchedCatId) || "Materia" } : null,
+      recommendedNodes,
+      recommendedQuizzes,
+      videos: videos.slice(0, 8),
+      explicitQuizzesForAi,
+    };
+  };
+
+  const getClassroomWeaknessInsights = async (
+    actor: { id: number; role: string },
+    classroomId: number,
+    focusCategoryId: number | null
+  ) => {
+    const cls = await getOwnedClassroom(actor, classroomId);
+    if (!cls) return null;
+
+    const memberRows = await db
+      .select({ studentId: classroomMembers.studentId })
+      .from(classroomMembers)
+      .where(and(eq(classroomMembers.classroomId, classroomId), eq(classroomMembers.status, "active")));
+
+    const studentIds = memberRows.map((m) => m.studentId);
+    if (studentIds.length === 0) {
+      return {
+        classroomId: cls.id,
+        classroomName: cls.name,
+        activeStudentCount: 0,
+        weakTopics: [],
+        summaryText: null,
+      };
+    }
+
+    const weakRows = Array.from(
+      await db.execute(sql`
+        SELECT
+          q.id AS quiz_id,
+          q.title AS quiz_title,
+          q.category_id,
+          ROUND(AVG(sp.score)::numeric, 1) AS avg_score,
+          COUNT(sa.id) FILTER (WHERE sa.is_correct = false)::int AS wrong_count,
+          COUNT(DISTINCT sp.user_id)::int AS student_attempts
+        FROM student_progress sp
+        INNER JOIN quizzes q ON q.id = sp.quiz_id
+        LEFT JOIN student_answers sa ON sa.progress_id = sp.id
+        WHERE sp.user_id = ANY(${sql.raw(`ARRAY[${studentIds.map((n) => Number(n)).filter(Number.isFinite).join(",")}]::int[]`)})
+          AND (sp.completed_at IS NULL OR sp.completed_at >= NOW() - INTERVAL '60 days')
+          ${focusCategoryId ? sql`AND q.category_id = ${focusCategoryId}` : sql``}
+        GROUP BY q.id, q.title, q.category_id
+        HAVING AVG(sp.score) < 7.5 OR COUNT(sa.id) FILTER (WHERE sa.is_correct = false) > 0
+        ORDER BY wrong_count DESC, avg_score ASC NULLS LAST
+        LIMIT 5
+      `)
+    ) as any[];
+
+    const weakTopics = weakRows.map((r) => ({
+      quizId: Number(r.quiz_id),
+      quizTitle: String(r.quiz_title),
+      avgScore: r.avg_score !== null ? Number(r.avg_score) : null,
+      wrongCount: Number(r.wrong_count || 0),
+      studentAttempts: Number(r.student_attempts || 0),
+    }));
+
+    const summaryText =
+      weakTopics.length > 0
+        ? `Grupo "${cls.name}" (${studentIds.length} estudiantes activos). Temas recientes con más errores: ` +
+          weakTopics
+            .map(
+              (w) =>
+                `${w.quizTitle} (${w.wrongCount} respuestas incorrectas${w.avgScore !== null ? `, promedio ${w.avgScore}/10` : ""})`
+            )
+            .join("; ")
+        : null;
+
+    return {
+      classroomId: cls.id,
+      classroomName: cls.name,
+      activeStudentCount: studentIds.length,
+      weakTopics,
+      summaryText,
+    };
+  };
+
+  // Lightweight in-memory rate limit for AI class generation (per teacher)
+  const lessonAiRateLimit = new Map<number, { lastAt: number; timestamps: number[] }>();
+  const LESSON_AI_COOLDOWN_MS = 10_000;
+  const LESSON_AI_MAX_PER_HOUR = 20;
+
+  const lessonPlanHasImages = (planContent: any): boolean => {
+    if (!planContent || typeof planContent !== "object") return false;
+    if (typeof planContent.coverImageUrl === "string" && planContent.coverImageUrl.trim()) return true;
+    if (Array.isArray(planContent.visualAids) && planContent.visualAids.length > 0) return true;
+    if (Array.isArray(planContent.formulas) && planContent.formulas.some((f: any) => f?.imageUrl)) return true;
+    if (Array.isArray(planContent.exercises) && planContent.exercises.some((e: any) => e?.imageUrl)) return true;
+    return false;
+  };
+
+  // GET /api/teacher/lesson-plans/availability — quick index of nodes & quizzes with Official Guides
+  apiRouter.get("/teacher/lesson-plans/availability", requireTeacherOrAdmin, async (req: Request, res: Response) => {
+    const categoryIdParam = req.query.categoryId ? Number(req.query.categoryId) : null;
+    try {
+      const rows = Array.from(
+        await db.execute(sql`
+          SELECT selected_node_ids, selected_quiz_ids
+          FROM teacher_lesson_plans
+          WHERE is_official = true
+            ${categoryIdParam && Number.isFinite(categoryIdParam) ? sql`AND category_id = ${categoryIdParam}` : sql``}
+        `)
+      ) as any[];
+
+      const nodeSet = new Set<string>();
+      const quizSet = new Set<number>();
+      for (const r of rows) {
+        if (Array.isArray(r.selected_node_ids)) {
+          r.selected_node_ids.forEach((n: any) => nodeSet.add(String(n)));
+        }
+        if (Array.isArray(r.selected_quiz_ids)) {
+          r.selected_quiz_ids.map(Number).filter(Number.isFinite).forEach((q: number) => quizSet.add(q));
+        }
+      }
+      res.json({
+        officialNodeIds: Array.from(nodeSet),
+        officialQuizIds: Array.from(quizSet),
+        totalOfficial: rows.length,
+      });
+    } catch (err) {
+      console.error("[teacher/lesson-plans/availability GET]", err);
+      res.status(500).json({ message: "Error consultando disponibilidad de guías oficiales." });
+    }
+  });
+
+  // GET /api/teacher/lesson-plans — list & search saved plans (official + own + shared library)
+  apiRouter.get("/teacher/lesson-plans", requireTeacherOrAdmin, async (req: Request, res: Response) => {
+    const actor = (req as any).actor;
+    const q = String(req.query.q || "").trim();
+    const scope = String(req.query.scope || "all"); // 'official' | 'mine' | 'library' | 'all'
+    const categoryIdParam = req.query.categoryId ? Number(req.query.categoryId) : null;
+    const gradeParam = req.query.grade ? String(req.query.grade).trim() : "";
+
+    try {
+      const qNorm = normalizeLessonTopic(q);
+      const qTokens = extractLessonTokens(qNorm);
+      const qLike = q ? `%${q}%` : "";
+      const qNormLike = qNorm ? `%${qNorm}%` : "";
+
+      const searchClause = q
+        ? sql`AND (
+            p.title ILIKE ${qLike}
+            OR p.topic ILIKE ${qLike}
+            OR p.normalized_topic ILIKE ${qNormLike || qLike}
+            OR COALESCE(c.name, '') ILIKE ${qLike}
+            OR p.selected_node_labels::text ILIKE ${qLike}
+            ${
+              qTokens.length > 0
+                ? sql`OR (${sql.join(
+                    qTokens.map((tk) => sql`p.normalized_topic ILIKE ${`%${tk}%`}`),
+                    sql` AND `
+                  )})`
+                : sql``
+            }
+          )`
+        : sql``;
+
+      const rows = Array.from(
+        await db.execute(sql`
+          SELECT
+            p.*,
+            u.name AS author_name,
+            c.name AS category_name
+          FROM teacher_lesson_plans p
+          INNER JOIN users u ON u.id = p.teacher_id
+          LEFT JOIN categories c ON c.id = p.category_id
+          WHERE (
+            ${
+              scope === "official"
+                ? sql`p.is_official = true`
+                : scope === "mine"
+                ? sql`p.teacher_id = ${actor.id} AND p.is_official = false`
+                : scope === "library"
+                ? sql`p.is_shared = true AND p.is_official = false AND p.teacher_id <> ${actor.id}`
+                : actor.role === "admin"
+                ? sql`TRUE`
+                : sql`(p.is_official = true OR p.teacher_id = ${actor.id} OR p.is_shared = true)`
+            }
+          )
+          ${categoryIdParam && Number.isFinite(categoryIdParam) ? sql`AND p.category_id = ${categoryIdParam}` : sql``}
+          ${gradeParam && gradeParam !== "all" ? sql`AND p.grade_level = ${gradeParam}` : sql``}
+          ${searchClause}
+          ORDER BY p.is_official DESC, p.updated_at DESC
+          LIMIT 100
+        `)
+      ) as any[];
+
+      const filtered = rows
+        .map((r) => {
+          const labels = Array.isArray(r.selected_node_labels) ? r.selected_node_labels : [];
+          const quizIds = Array.isArray(r.selected_quiz_ids) ? r.selected_quiz_ids : [];
+          const nodeIds = Array.isArray(r.selected_node_ids) ? r.selected_node_ids : [];
+          if (qTokens.length > 0 || q.length > 0) {
+            const hay = normalizeLessonTopic(
+              `${r.title || ""} ${r.topic || ""} ${r.normalized_topic || ""} ${labels.join(" ")} ${r.category_name || ""}`
+            );
+            const rawLower = `${r.title || ""} ${r.topic || ""} ${labels.join(" ")} ${r.category_name || ""}`.toLowerCase();
+            const matchesSub = rawLower.includes(q.toLowerCase());
+            const matchesTokens = qTokens.length > 0 && qTokens.every((tk) => hay.includes(tk));
+            if (!matchesSub && !matchesTokens) return null;
+          }
+          return {
+            id: Number(r.id),
+            teacherId: Number(r.teacher_id),
+            authorName: r.is_official ? "AlanMath Oficial" : (r.author_name || "Profesor"),
+            isMine: Number(r.teacher_id) === actor.id,
+            classroomId: r.classroom_id ? Number(r.classroom_id) : null,
+            title: r.title,
+            topic: r.topic,
+            gradeLevel: r.grade_level || null,
+            durationMinutes: Number(r.duration_minutes || 50),
+            focus: r.focus || "conceptual_y_practica",
+            categoryId: r.category_id ? Number(r.category_id) : null,
+            categoryName: r.category_name || null,
+            selectedNodeIds: nodeIds,
+            selectedNodeLabels: labels,
+            selectedQuizIds: quizIds,
+            isShared: Boolean(r.is_shared),
+            isOfficial: Boolean(r.is_official),
+            targetType: r.target_type || null,
+            targetKey: r.target_key || null,
+            hasImages: lessonPlanHasImages(r.plan_content),
+            createdAt: r.created_at,
+            updatedAt: r.updated_at,
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 60);
+
+      res.json(filtered);
+    } catch (err) {
+      console.error("[teacher/lesson-plans GET]", err);
+      res.status(500).json({ message: "Error cargando el historial de clases." });
+    }
+  });
+
+  // GET /api/teacher/lesson-plans/:id — fetch full saved plan
+  apiRouter.get("/teacher/lesson-plans/:id", requireTeacherOrAdmin, async (req: Request, res: Response) => {
+    const actor = (req as any).actor;
+    const planId = Number(req.params.id);
+    if (!Number.isFinite(planId)) return res.status(400).json({ message: "ID inválido." });
+
+    try {
+      const rows = Array.from(
+        await db.execute(sql`
+          SELECT p.*, u.name AS author_name, c.name AS category_name
+          FROM teacher_lesson_plans p
+          INNER JOIN users u ON u.id = p.teacher_id
+          LEFT JOIN categories c ON c.id = p.category_id
+          WHERE p.id = ${planId}
+          LIMIT 1
+        `)
+      ) as any[];
+      const r = rows[0];
+      if (!r) return res.status(404).json({ message: "Clase no encontrada." });
+
+      const canView =
+        Boolean(r.is_official) ||
+        Number(r.teacher_id) === actor.id ||
+        Boolean(r.is_shared) ||
+        actor.role === "admin";
+      if (!canView) return res.status(403).json({ message: "No tienes acceso a esta clase." });
+
+      res.json({
+        id: Number(r.id),
+        teacherId: Number(r.teacher_id),
+        authorName: r.is_official ? "AlanMath Oficial" : (r.author_name || "Profesor"),
+        isMine: Number(r.teacher_id) === actor.id,
+        classroomId: r.classroom_id ? Number(r.classroom_id) : null,
+        title: r.title,
+        topic: r.topic,
+        gradeLevel: r.grade_level || null,
+        durationMinutes: Number(r.duration_minutes || 50),
+        focus: r.focus || "conceptual_y_practica",
+        categoryId: r.category_id ? Number(r.category_id) : null,
+        categoryName: r.category_name || null,
+        selectedNodeIds: Array.isArray(r.selected_node_ids) ? r.selected_node_ids : [],
+        selectedNodeLabels: Array.isArray(r.selected_node_labels) ? r.selected_node_labels : [],
+        selectedQuizIds: Array.isArray(r.selected_quiz_ids) ? r.selected_quiz_ids : [],
+        platformResources: r.platform_resources || {},
+        planContent: r.plan_content || {},
+        teacherNotes: r.teacher_notes || "",
+        isShared: Boolean(r.is_shared),
+        isOfficial: Boolean(r.is_official),
+        targetType: r.target_type || null,
+        targetKey: r.target_key || null,
+        hasImages: lessonPlanHasImages(r.plan_content),
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      });
+    } catch (err) {
+      console.error("[teacher/lesson-plans/:id GET]", err);
+      res.status(500).json({ message: "Error cargando la clase." });
+    }
+  });
+
+  // POST /api/teacher/class-assistant/check-existing — check DB before calling AI
+  apiRouter.post("/teacher/class-assistant/check-existing", requireTeacherOrAdmin, async (req: Request, res: Response) => {
+    const actor = (req as any).actor;
+    const {
+      topic = "",
+      categoryId = null,
+      gradeLevel = null,
+      selectedNodeIds = [],
+      selectedNodeLabels = [],
+      selectedQuizIds = [],
+    } = req.body || {};
+
+    const cleanTopic = String(topic || "").trim() ||
+      (Array.isArray(selectedNodeLabels) && selectedNodeLabels.length > 0 ? selectedNodeLabels.join(", ") : "");
+    const normQuery = normalizeLessonTopic(cleanTopic);
+    const queryTokens = extractLessonTokens(normQuery);
+    const reqNodeIds = Array.isArray(selectedNodeIds) ? selectedNodeIds.map(String) : [];
+    const reqQuizIds = Array.isArray(selectedQuizIds) ? selectedQuizIds.map(Number).filter(Number.isFinite) : [];
+    const reqCatId = categoryId ? Number(categoryId) : null;
+
+    try {
+      const officialKeys: string[] = [];
+      for (const qid of reqQuizIds) {
+        officialKeys.push(`quiz:${qid}`);
+      }
+      if (reqCatId) {
+        for (const nid of reqNodeIds) {
+          officialKeys.push(`node:${reqCatId}:${nid}`);
+        }
+      }
+
+      const orClauses: any[] = [];
+      if (officialKeys.length > 0) {
+        orClauses.push(
+          sql`(p.is_official = true AND (${sql.join(
+            officialKeys.map((k) => sql`p.target_key = ${k}`),
+            sql` OR `
+          )}))`
+        );
+      }
+      if (normQuery) {
+        orClauses.push(sql`p.normalized_topic = ${normQuery}`);
+      }
+      if (queryTokens.length > 0) {
+        orClauses.push(
+          sql`(${sql.join(
+            queryTokens.slice(0, 8).map((tk) => sql`p.normalized_topic ILIKE ${`%${tk}%`}`),
+            sql` OR `
+          )})`
+        );
+      }
+      if (reqNodeIds.length > 0) {
+        orClauses.push(
+          sql`(${sql.join(
+            reqNodeIds.slice(0, 12).map((nid) => sql`p.selected_node_ids @> ${JSON.stringify([nid])}::jsonb`),
+            sql` OR `
+          )})`
+        );
+      }
+      if (reqQuizIds.length > 0) {
+        orClauses.push(
+          sql`(${sql.join(
+            reqQuizIds.slice(0, 16).map((qid) => sql`p.selected_quiz_ids @> ${JSON.stringify([qid])}::jsonb`),
+            sql` OR `
+          )})`
+        );
+      }
+
+      const prefilterSql =
+        orClauses.length > 0
+          ? sql`AND (${sql.join(orClauses, sql` OR `)})`
+          : sql``;
+
+      const candidates = Array.from(
+        await db.execute(sql`
+          SELECT
+            p.id, p.teacher_id, p.title, p.topic, p.normalized_topic,
+            p.grade_level, p.duration_minutes, p.focus, p.category_id,
+            p.selected_node_ids, p.selected_node_labels, p.selected_quiz_ids,
+            p.is_shared, p.is_official, p.target_type, p.target_key,
+            p.plan_content, p.created_at, p.updated_at,
+            u.name AS author_name,
+            c.name AS category_name
+          FROM teacher_lesson_plans p
+          INNER JOIN users u ON u.id = p.teacher_id
+          LEFT JOIN categories c ON c.id = p.category_id
+          WHERE ${actor.role === "admin" ? sql`TRUE` : sql`(p.is_official = true OR p.teacher_id = ${actor.id} OR p.is_shared = true)`}
+            ${prefilterSql}
+          ORDER BY p.is_official DESC, p.updated_at DESC
+          LIMIT 300
+        `)
+      ) as any[];
+
+      const officialKeySet = new Set(officialKeys);
+      const matches: any[] = [];
+      for (const r of candidates) {
+        let score = 0;
+        const reasons: string[] = [];
+
+        const isOfficial = Boolean(r.is_official);
+        const exactOfficialMatch = isOfficial && r.target_key && officialKeySet.has(String(r.target_key));
+        if (exactOfficialMatch) {
+          score += 120;
+          reasons.push("Guía Oficial exacta");
+        } else if (isOfficial) {
+          reasons.push("Guía Oficial AlanMath");
+        }
+
+        const cNorm = String(r.normalized_topic || normalizeLessonTopic(r.topic || ""));
+        const cTokens = extractLessonTokens(cNorm);
+        const cNodeIds = Array.isArray(r.selected_node_ids) ? r.selected_node_ids.map(String) : [];
+        const cQuizIds = Array.isArray(r.selected_quiz_ids) ? r.selected_quiz_ids.map(Number) : [];
+
+        if (normQuery && cNorm && normQuery === cNorm) {
+          score += 100;
+          reasons.push("Mismo tema exacto");
+        } else if (queryTokens.length > 0 && cTokens.length > 0) {
+          const cSet = new Set(cTokens);
+          const overlap = queryTokens.filter((t) => cSet.has(t)).length;
+          const ratio = overlap / Math.max(queryTokens.length, cTokens.length);
+          if (overlap >= 2 || ratio >= 0.5) {
+            score += Math.round(40 + ratio * 35);
+            reasons.push("Tema muy similar");
+          }
+        }
+
+        const sharedQuizzes = reqQuizIds.filter((qid) => cQuizIds.includes(qid));
+        if (sharedQuizzes.length > 0) {
+          score += Math.min(90, sharedQuizzes.length * 35);
+          reasons.push(`${sharedQuizzes.length} cuestionario(s) en común`);
+        }
+
+        const sharedNodes = reqNodeIds.filter((nid) => cNodeIds.includes(nid));
+        if (sharedNodes.length > 0) {
+          score += Math.min(90, sharedNodes.length * 30);
+          reasons.push(`${sharedNodes.length} nodo(s) en común`);
+        }
+
+        if (exactOfficialMatch || sharedNodes.length > 0 || sharedQuizzes.length > 0 || score >= 40) {
+          if (isOfficial) score += 40;
+          if (reqCatId && Number(r.category_id) === reqCatId) score += 10;
+          if (gradeLevel && r.grade_level && String(r.grade_level) === String(gradeLevel)) score += 5;
+
+          matches.push({
+            id: Number(r.id),
+            score,
+            matchReason: reasons.join(" · "),
+            title: r.title,
+            topic: r.topic,
+            gradeLevel: r.grade_level || null,
+            durationMinutes: Number(r.duration_minutes || 50),
+            categoryId: r.category_id ? Number(r.category_id) : null,
+            categoryName: r.category_name || null,
+            authorName: isOfficial ? "AlanMath Oficial" : (r.author_name || "Profesor"),
+            isMine: Number(r.teacher_id) === actor.id,
+            isOfficial,
+            targetType: r.target_type || null,
+            hasImages: lessonPlanHasImages(r.plan_content),
+            selectedNodeLabels: Array.isArray(r.selected_node_labels) ? r.selected_node_labels : [],
+            selectedQuizIds: cQuizIds,
+            createdAt: r.created_at,
+          });
+        }
+      }
+
+      matches.sort((a, b) => b.score - a.score);
+      const top = matches.slice(0, 5);
+
+      res.json({
+        hasMatches: top.length > 0,
+        matches: top,
+      });
+    } catch (err) {
+      console.error("[teacher/class-assistant/check-existing]", err);
+      res.status(500).json({ message: "Error buscando clases existentes." });
+    }
+  });
+
+  // POST /api/teacher/class-assistant/generate — ground with AlanMath + call DeepSeek + save
+  apiRouter.post("/teacher/class-assistant/generate", requireTeacherOrAdmin, async (req: Request, res: Response) => {
+    const actor = (req as any).actor;
+    const {
+      topic = "",
+      categoryId = null,
+      gradeLevel = null,
+      durationMinutes = 50,
+      focus = "conceptual_y_practica",
+      classroomId = null,
+      selectedNodeIds = [],
+      selectedNodeLabels = [],
+      selectedQuizIds = [],
+      nodeResolvedQuizIds = [],
+      isShared = true,
+    } = req.body || {};
+
+    // Verify active teacher license (admins bypass)
+    if (actor.role === "teacher") {
+      try {
+        const profile = await getTeacherProfileWithSchool(actor.id);
+        if (!profile || !profile.licenseActive) {
+          return res.status(403).json({
+            message: "Tu licencia docente o periodo de prueba no está vigente. Contacta al administrador para renovarla.",
+          });
+        }
+      } catch (err) {
+        console.error("[teacher/class-assistant/generate] license check error:", err);
+        return res.status(500).json({ message: "No se pudo verificar tu licencia docente." });
+      }
+    }
+
+    const cleanNodeIds = Array.isArray(selectedNodeIds) ? selectedNodeIds.map(String).slice(0, 12) : [];
+    const cleanNodeLabels = Array.isArray(selectedNodeLabels) ? selectedNodeLabels.map(String).slice(0, 12) : [];
+    const cleanQuizIds = Array.isArray(selectedQuizIds)
+      ? Array.from(new Set(selectedQuizIds.map(Number).filter(Number.isFinite))).slice(0, 16)
+      : [];
+    const cleanNodeResolvedQuizIds = Array.isArray(nodeResolvedQuizIds)
+      ? Array.from(new Set(nodeResolvedQuizIds.map(Number).filter(Number.isFinite))).slice(0, 40)
+      : [];
+    const parsedCatId = categoryId && Number.isFinite(Number(categoryId)) ? Number(categoryId) : null;
+    const parsedDuration = Math.min(180, Math.max(15, Number(durationMinutes) || 50));
+    const cleanGrade = gradeLevel && String(gradeLevel).trim() !== "" && gradeLevel !== "general"
+      ? String(gradeLevel).replace("grade-", "").trim()
+      : null;
+
+    let effectiveTopic = String(topic || "").trim();
+    if (!effectiveTopic && cleanNodeLabels.length > 0) {
+      effectiveTopic = cleanNodeLabels.join(", ");
+    }
+
+    if (!effectiveTopic && cleanQuizIds.length === 0 && cleanNodeIds.length === 0) {
+      return res.status(400).json({ message: "Escribe el tema de la clase o selecciona al menos un nodo o cuestionario del mapa." });
+    }
+
+    // Per-teacher rate limit check BEFORE calling AI (consumed only on success)
+    if (actor.role !== "admin") {
+      const now = Date.now();
+      const entry = lessonAiRateLimit.get(actor.id) || { lastAt: 0, timestamps: [] };
+      const recent = entry.timestamps.filter((ts) => now - ts < 3_600_000);
+      if (now - entry.lastAt < LESSON_AI_COOLDOWN_MS) {
+        const waitSec = Math.ceil((LESSON_AI_COOLDOWN_MS - (now - entry.lastAt)) / 1000);
+        return res.status(429).json({
+          message: `Espera ${waitSec} segundo(s) antes de generar otra asistencia de clase.`,
+        });
+      }
+      if (recent.length >= LESSON_AI_MAX_PER_HOUR) {
+        return res.status(429).json({
+          message: "Alcanzaste el límite de 20 asistencias IA por hora. Usa el historial o intenta más tarde.",
+        });
+      }
+    }
+
+    try {
+      const resources = await buildPlatformResources({
+        topic: effectiveTopic,
+        categoryId: parsedCatId,
+        gradeLevel: cleanGrade,
+        selectedNodeIds: cleanNodeIds,
+        selectedNodeLabels: cleanNodeLabels,
+        selectedQuizIds: cleanQuizIds,
+        nodeResolvedQuizIds: cleanNodeResolvedQuizIds,
+      });
+
+      if (!effectiveTopic) {
+        effectiveTopic = resources.explicitQuizzesForAi.map((q) => q.title).slice(0, 3).join(", ") || "Clase de Matemáticas";
+      }
+
+      const finalCategoryId = parsedCatId || resources.matchedCategory?.id || null;
+      const finalCategoryName = resources.matchedCategory?.name || null;
+
+      let classroomInsights: Awaited<ReturnType<typeof getClassroomWeaknessInsights>> = null;
+      if (classroomId && Number.isFinite(Number(classroomId))) {
+        classroomInsights = await getClassroomWeaknessInsights(
+          { id: actor.id, role: actor.role },
+          Number(classroomId),
+          finalCategoryId
+        );
+      }
+
+      const selectedNodesForAi = cleanNodeIds.map((nid, i) => ({
+        nodeId: nid,
+        label: cleanNodeLabels[i] || resources.recommendedNodes.find((n) => n.nodeId === nid)?.label || nid,
+      }));
+
+      const planContent = await generateTeacherLessonPlan({
+        topic: effectiveTopic,
+        categoryName: finalCategoryName,
+        gradeLevel: cleanGrade,
+        durationMinutes: parsedDuration,
+        focus: String(focus || "conceptual_y_practica"),
+        selectedNodes: selectedNodesForAi,
+        selectedQuizzes: resources.explicitQuizzesForAi,
+        recommendedQuizzes: resources.recommendedQuizzes.map((q) => ({
+          id: q.id,
+          title: q.title,
+          difficulty: q.difficulty || undefined,
+        })),
+        classroomWeaknessSummary: classroomInsights?.summaryText || null,
+      });
+
+      if (actor.role !== "admin") {
+        const now = Date.now();
+        const entry = lessonAiRateLimit.get(actor.id) || { lastAt: 0, timestamps: [] };
+        const recent = entry.timestamps.filter((ts) => now - ts < 3_600_000);
+        recent.push(now);
+        lessonAiRateLimit.set(actor.id, { lastAt: now, timestamps: recent });
+      }
+
+      const storedResources = {
+        matchedCategory: resources.matchedCategory,
+        recommendedNodes: resources.recommendedNodes,
+        recommendedQuizzes: resources.recommendedQuizzes,
+        videos: resources.videos,
+        classroomInsights: classroomInsights || null,
+      };
+
+      const [saved] = await db
+        .insert(teacherLessonPlans)
+        .values({
+          teacherId: actor.id,
+          classroomId: classroomInsights?.classroomId || null,
+          title: planContent.title || `Clase: ${effectiveTopic}`,
+          topic: effectiveTopic,
+          normalizedTopic: normalizeLessonTopic(effectiveTopic),
+          gradeLevel: cleanGrade,
+          durationMinutes: parsedDuration,
+          focus: String(focus || "conceptual_y_practica"),
+          categoryId: finalCategoryId,
+          selectedNodeIds: cleanNodeIds,
+          selectedNodeLabels: cleanNodeLabels.length > 0 ? cleanNodeLabels : selectedNodesForAi.map((n) => n.label),
+          selectedQuizIds: cleanQuizIds,
+          platformResources: storedResources,
+          planContent,
+          teacherNotes: "",
+          isShared: isShared !== false,
+        })
+        .returning();
+
+      res.status(201).json({
+        plan: {
+          ...saved,
+          authorName: actor.name || "Profesor",
+          categoryName: finalCategoryName,
+          isMine: true,
+        },
+        classroomInsights,
+      });
+    } catch (err: any) {
+      console.error("[teacher/class-assistant/generate]", err);
+      res.status(500).json({ message: err?.message || "No se pudo generar la asistencia de clase." });
+    }
+  });
+
+  // POST /api/teacher/lesson-plans/:id/clone — copy a shared plan to own history
+  apiRouter.post("/teacher/lesson-plans/:id/clone", requireTeacherOrAdmin, async (req: Request, res: Response) => {
+    const actor = (req as any).actor;
+    const planId = Number(req.params.id);
+    if (!Number.isFinite(planId)) return res.status(400).json({ message: "ID inválido." });
+
+    try {
+      const [orig] = await db
+        .select()
+        .from(teacherLessonPlans)
+        .where(eq(teacherLessonPlans.id, planId))
+        .limit(1);
+      if (!orig) return res.status(404).json({ message: "Clase no encontrada." });
+      if (!orig.isOfficial && orig.teacherId !== actor.id && !orig.isShared && actor.role !== "admin") {
+        return res.status(403).json({ message: "No tienes acceso para clonar esta clase." });
+      }
+
+      const [cloned] = await db
+        .insert(teacherLessonPlans)
+        .values({
+          teacherId: actor.id,
+          classroomId: null,
+          title: orig.teacherId === actor.id ? `${orig.title} (Copia)` : orig.title,
+          topic: orig.topic,
+          normalizedTopic: orig.normalizedTopic,
+          gradeLevel: orig.gradeLevel,
+          durationMinutes: orig.durationMinutes,
+          focus: orig.focus,
+          categoryId: orig.categoryId,
+          selectedNodeIds: orig.selectedNodeIds || [],
+          selectedNodeLabels: orig.selectedNodeLabels || [],
+          selectedQuizIds: orig.selectedQuizIds || [],
+          platformResources: orig.platformResources || {},
+          planContent: orig.planContent || {},
+          teacherNotes: orig.teacherNotes || "",
+          isShared: false,
+        })
+        .returning();
+
+      let categoryName: string | null = null;
+      if (cloned.categoryId) {
+        const [catRow] = await db
+          .select({ name: categories.name })
+          .from(categories)
+          .where(eq(categories.id, cloned.categoryId))
+          .limit(1);
+        categoryName = catRow?.name || null;
+      }
+
+      res.status(201).json({
+        ...cloned,
+        authorName: actor.name || "Profesor",
+        categoryName,
+        isMine: true,
+      });
+    } catch (err) {
+      console.error("[teacher/lesson-plans/:id/clone POST]", err);
+      res.status(500).json({ message: "Error clonando la clase." });
+    }
+  });
+
+  // PATCH /api/teacher/lesson-plans/:id — update title, notes, sharing
+  apiRouter.patch("/teacher/lesson-plans/:id", requireTeacherOrAdmin, async (req: Request, res: Response) => {
+    const actor = (req as any).actor;
+    const planId = Number(req.params.id);
+    if (!Number.isFinite(planId)) return res.status(400).json({ message: "ID inválido." });
+
+    try {
+      const [orig] = await db
+        .select()
+        .from(teacherLessonPlans)
+        .where(eq(teacherLessonPlans.id, planId))
+        .limit(1);
+      if (!orig) return res.status(404).json({ message: "Clase no encontrada." });
+      if (orig.teacherId !== actor.id && actor.role !== "admin") {
+        return res.status(403).json({ message: "Solo el autor puede editar esta clase." });
+      }
+
+      const patch: any = { updatedAt: new Date().toISOString() };
+      if (req.body?.title !== undefined && String(req.body.title).trim()) {
+        patch.title = String(req.body.title).trim();
+      }
+      if (req.body?.teacherNotes !== undefined) {
+        patch.teacherNotes = String(req.body.teacherNotes);
+      }
+      if (req.body?.isShared !== undefined) {
+        patch.isShared = Boolean(req.body.isShared);
+      }
+
+      const [updated] = await db
+        .update(teacherLessonPlans)
+        .set(patch)
+        .where(eq(teacherLessonPlans.id, planId))
+        .returning();
+
+      res.json(updated);
+    } catch (err) {
+      console.error("[teacher/lesson-plans/:id PATCH]", err);
+      res.status(500).json({ message: "Error actualizando la clase." });
+    }
+  });
+
+  // DELETE /api/teacher/lesson-plans/:id — delete own saved plan
+  apiRouter.delete("/teacher/lesson-plans/:id", requireTeacherOrAdmin, async (req: Request, res: Response) => {
+    const actor = (req as any).actor;
+    const planId = Number(req.params.id);
+    if (!Number.isFinite(planId)) return res.status(400).json({ message: "ID inválido." });
+
+    try {
+      const [orig] = await db
+        .select()
+        .from(teacherLessonPlans)
+        .where(eq(teacherLessonPlans.id, planId))
+        .limit(1);
+      if (!orig) return res.status(404).json({ message: "Clase no encontrada." });
+      if (orig.teacherId !== actor.id && actor.role !== "admin") {
+        return res.status(403).json({ message: "Solo el autor puede eliminar esta clase." });
+      }
+
+      await db.delete(teacherLessonPlans).where(eq(teacherLessonPlans.id, planId));
+      res.json({ success: true });
+    } catch (err) {
+      console.error("[teacher/lesson-plans/:id DELETE]", err);
+      res.status(500).json({ message: "Error eliminando la clase." });
     }
   });
 }

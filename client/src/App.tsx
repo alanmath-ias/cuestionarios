@@ -67,6 +67,7 @@ const TeacherClassrooms = lazy(() => import("@/pages/teacher/TeacherClassrooms")
 const TeacherClassroomDetail = lazy(() => import("@/pages/teacher/TeacherClassroomDetail"));
 const TeacherMapsExplorer = lazy(() => import("@/pages/teacher/TeacherMapsExplorer"));
 const TeacherQuizzes = lazy(() => import("@/pages/teacher/TeacherQuizzes"));
+const TeacherClassAssistant = lazy(() => import("@/pages/teacher/TeacherClassAssistant"));
 const TeacherSchoolView = lazy(() => import("@/pages/teacher/TeacherSchoolView"));
 import { DuelProvider } from "@/hooks/use-duel";
 import { VideoProvider } from "@/components/video/FloatingVideoPlayer";
@@ -485,6 +486,9 @@ function Router() {
       </Route>
       <Route path="/teacher/quizzes">
         {() => <TeacherProtectedRoute component={TeacherQuizzes} path="/teacher/quizzes" />}
+      </Route>
+      <Route path="/teacher/class-assistant">
+        {() => <TeacherProtectedRoute component={TeacherClassAssistant} path="/teacher/class-assistant" />}
       </Route>
       <Route path="/teacher/challenges">
         {() => <TeacherProtectedRoute component={TeacherChallengesPage} path="/teacher/challenges" />}

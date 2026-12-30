@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '@/lib/queryClient';
 import { QuizCard } from '@/components/dashboard/quiz-card';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft, Dumbbell, BookOpen, ListChecks, Youtube, AlertTriangle, PlayCircle, Map as MapIcon, LayoutGrid, Search, CheckCircle2, Ban, Crown, Sparkles, Trophy, Gamepad2, Eye, EyeOff, Link2, Power, Check, Clock, Loader2, ChevronDown, GraduationCap, RotateCcw, Rocket, Compass, Landmark, Zap, Flame, Shield, Layers, Flower2, BarChart2, Award } from 'lucide-react';
+import { ArrowLeft, Dumbbell, BookOpen, ListChecks, Youtube, AlertTriangle, PlayCircle, Map as MapIcon, LayoutGrid, Search, CheckCircle2, Ban, Crown, Sparkles, Trophy, Gamepad2, Eye, EyeOff, Link2, Power, Check, Clock, Loader2, ChevronDown, GraduationCap, RotateCcw, Rocket, Compass, Landmark, Zap, Flame, Shield, Layers, Flower2, BarChart2, Award, Plus } from 'lucide-react';
 import { useParams, useLocation } from 'wouter';
 import { calculatePercentage } from '@/lib/mathUtils';
 import { cn } from '@/lib/utils';
@@ -341,8 +341,60 @@ function QuizList() {
   const { toast } = useToast();
   const { openVideo } = useVideoPlayer();
   const { session } = useSession();
-  const isAdmin = session?.role === 'admin';
+  const isAdmin = session?.role === 'admin' && !session?.isImpersonating;
+  const isTeacher = session?.role === 'teacher' && !session?.isImpersonating;
+  const canExploreAllNodes = isAdmin || isTeacher;
   const isStudentForOverlay = session?.role === 'student' || session?.role === 'user';
+
+  // Class Assistant Selection State (Teacher / Admin)
+  const [isClassBuilderMode, setIsClassBuilderMode] = useState(false);
+  const [selectedClassNodes, setSelectedClassNodes] = useState<{ nodeId: string; label: string }[]>([]);
+  const [selectedClassQuizzes, setSelectedClassQuizzes] = useState<{ id: number; title: string; nodeId?: string; nodeLabel?: string }[]>([]);
+
+  const handleToggleClassNode = useCallback((nodeId: string, label: string) => {
+    setSelectedClassNodes((prev) => {
+      if (prev.some((n) => n.nodeId === nodeId)) {
+        return prev.filter((n) => n.nodeId !== nodeId);
+      }
+      if (prev.length >= 8) {
+        toast({
+          title: "Límite alcanzado",
+          description: "Puedes seleccionar máximo 8 nodos por clase.",
+          variant: "destructive",
+        });
+        return prev;
+      }
+      return [...prev, { nodeId, label }];
+    });
+  }, [toast]);
+
+  const handleToggleClassQuiz = useCallback((quiz: { id: number; title: string; nodeId?: string; nodeLabel?: string }) => {
+    setSelectedClassQuizzes((prev) => {
+      if (prev.some((q) => q.id === quiz.id)) {
+        return prev.filter((q) => q.id !== quiz.id);
+      }
+      if (prev.length >= 12) {
+        toast({
+          title: "Límite alcanzado",
+          description: "Puedes añadir máximo 12 temas específicos por clase.",
+          variant: "destructive",
+        });
+        return prev;
+      }
+      return [...prev, quiz];
+    });
+  }, [toast]);
+
+  const handleClearClassSelection = useCallback(() => {
+    setSelectedClassNodes([]);
+    setSelectedClassQuizzes([]);
+  }, []);
+
+  useEffect(() => {
+    setSelectedClassNodes([]);
+    setSelectedClassQuizzes([]);
+    setIsClassBuilderMode(false);
+  }, [categoryId, selectedGrade]);
 
   const { data: mapOverlay } = useQuery<any>({
     queryKey: [`/api/student/map-overlay/${categoryId}`, selectedGrade || ""],
@@ -417,7 +469,7 @@ function QuizList() {
       const data = await res.json();
       return Array.isArray(data) ? data : [];
     },
-    enabled: !!session && !session.isPremium && !isAdmin,
+    enabled: !!session && !session.isPremium && !isAdmin && !isTeacher,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -427,7 +479,7 @@ function QuizList() {
   );
 
   const canAccessCategory = (targetCatId: number) => {
-    if (isAdmin || session?.isPremium) return true;
+    if (isAdmin || isTeacher || session?.isPremium) return true;
     if (Number(targetCatId) === Number(categoryId)) return true;
     return enrolledCategoryIds.has(Number(targetCatId));
   };
@@ -463,7 +515,7 @@ function QuizList() {
   const theoryContent = activeTheoryQuiz?.theoryNotes;
 
   const handleOpenTheory = (quiz: Quiz) => {
-    if (!session?.isPremium) {
+    if (!session?.isPremium && !isTeacher && !isAdmin) {
       setPremiumModalData({
         title: "Desbloquea Fórmulas y Conceptos Clave",
         description: "Accede a las fórmulas, resúmenes teóricos y propiedades del tema para estudiar y prepararte antes de cada cuestionario con AlanMath Premium."
@@ -1236,6 +1288,77 @@ function QuizList() {
                 description={mapDescription}
                 progressMap={skillTreeProgressMap}
                 isAdmin={isAdmin}
+                isTeacher={isTeacher}
+                canExploreAllNodes={canExploreAllNodes}
+                isClassBuilderMode={isClassBuilderMode}
+                onToggleClassBuilderMode={() => setIsClassBuilderMode((prev) => !prev)}
+                selectedClassNodes={selectedClassNodes}
+                onToggleClassNode={handleToggleClassNode}
+                selectedClassQuizzes={selectedClassQuizzes}
+                onRemoveClassQuiz={(qid) => setSelectedClassQuizzes((prev) => prev.filter((q) => q.id !== qid))}
+                onClearClassSelection={handleClearClassSelection}
+                onLaunchClassAssistant={() => {
+                  const quizSource = allQuizzesForAdmin || quizzes || [];
+                  const resolvedNodeQuizIdSet = new Set<number>();
+
+                  const collectFromNodeRecursive = (startNode: ArithmeticNode, visited: Set<string>) => {
+                    if (visited.has(startNode.id)) return;
+                    visited.add(startNode.id);
+
+                    const mapping = nodeMappingsData?.find((m) => m.nodeId === startNode.id);
+                    const subId = mapping?.subcategoryId || startNode.subcategoryId;
+                    const addSubs: number[] = Array.isArray(mapping?.additionalSubcategories)
+                      ? mapping.additionalSubcategories.map(Number)
+                      : Array.isArray(startNode.additionalSubcategories)
+                        ? startNode.additionalSubcategories.map(Number)
+                        : [];
+                    const guestIds: number[] =
+                      Array.isArray(mapping?.additionalQuizzes) && mapping.additionalQuizzes.length > 0
+                        ? mapping.additionalQuizzes.map(Number)
+                        : Array.isArray(startNode.additionalQuizzes)
+                          ? startNode.additionalQuizzes.map(Number)
+                          : [];
+
+                    for (const gid of guestIds) {
+                      if (Number.isFinite(gid)) resolvedNodeQuizIdSet.add(gid);
+                    }
+                    for (const q of quizSource) {
+                      const qSub = Number(q.subcategoryId);
+                      if ((subId && qSub === Number(subId)) || (Number.isFinite(qSub) && addSubs.includes(qSub))) {
+                        resolvedNodeQuizIdSet.add(Number(q.id));
+                      }
+                    }
+
+                    if (startNode.behavior === 'container') {
+                      const children = currentMapNodes.filter(
+                        (child) => Array.isArray(child.requires) && child.requires.includes(startNode.id)
+                      );
+                      for (const child of children) {
+                        if (!child.id.endsWith('mastery')) {
+                          collectFromNodeRecursive(child, visited);
+                        }
+                      }
+                    }
+                  };
+
+                  for (const sel of selectedClassNodes) {
+                    const nodeObj = currentMapNodes.find((n) => n.id === sel.nodeId);
+                    if (nodeObj) {
+                      collectFromNodeRecursive(nodeObj, new Set<string>());
+                    }
+                  }
+                  const draft = {
+                    categoryId: Number(categoryId || 0) || null,
+                    categoryName: category?.name || mapTitle,
+                    gradeLevel: selectedGrade ? selectedGrade.replace('grade-', '') : null,
+                    nodes: selectedClassNodes,
+                    quizzes: selectedClassQuizzes,
+                    nodeQuizIds: Array.from(resolvedNodeQuizIdSet),
+                    createdAt: Date.now(),
+                  };
+                  sessionStorage.setItem('teacher_class_builder_draft', JSON.stringify(draft));
+                  setLocation('/teacher/class-assistant?fromMap=1');
+                }}
                 subcategories={subcategories}
                 categoryId={parseInt(categoryId || "0")}
                 nodeMappings={nodeMappingsData || []}
@@ -1449,17 +1572,41 @@ function QuizList() {
                       {dialogSubTitle}
                     </DialogTitle>
                   </div>
-                  {dialogSubId > 0 && (
-                    <SmartVideoButton
-                      targetType="subcategory"
-                      targetId={dialogSubId}
-                      targetTitle={dialogSubTitle}
-                      ownUrl={dialogSubYoutube}
-                      categoryId={categoryId}
-                      isAdmin={isAdmin}
-                      label="Video del tema"
-                    />
-                  )}
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                    {(isTeacher || isAdmin) && activeDialogNode && (() => {
+                      const isNodeSelected = selectedClassNodes.some((n) => n.nodeId === activeDialogNode.id);
+                      return (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleClassNode(activeDialogNode.id, dialogSubTitle);
+                          }}
+                          className={cn(
+                            "h-8 px-2.5 rounded-lg text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer shrink-0",
+                            isNodeSelected
+                              ? "bg-indigo-600 text-white border-indigo-400 shadow-[0_0_12px_rgba(99,102,241,0.45)]"
+                              : "bg-indigo-500/10 text-indigo-300 border-indigo-500/35 hover:bg-indigo-500/25 hover:text-white"
+                          )}
+                          title="Incluir este nodo completo en el Asistente IA de Clase"
+                        >
+                          {isNodeSelected ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                          <span className="hidden sm:inline">{isNodeSelected ? "Nodo en clase" : "Nodo a la clase"}</span>
+                        </button>
+                      );
+                    })()}
+                    {dialogSubId > 0 && (
+                      <SmartVideoButton
+                        targetType="subcategory"
+                        targetId={dialogSubId}
+                        targetTitle={dialogSubTitle}
+                        ownUrl={dialogSubYoutube}
+                        categoryId={categoryId}
+                        isAdmin={isAdmin}
+                        label="Video del tema"
+                      />
+                    )}
+                  </div>
                 </div>
                 <DialogDescription className="text-slate-400">
                   {activeDialogNode ? activeDialogNode.description : activeDialogSubcategory?.description}
@@ -1629,6 +1776,33 @@ function QuizList() {
                                   </span>
                                 )}
                                 <div className="flex items-center flex-wrap justify-end gap-1.5 sm:gap-2 shrink-0">
+                                  {(isTeacher || isAdmin) && (() => {
+                                    const isQuizSelected = selectedClassQuizzes.some((q) => q.id === quiz.id);
+                                    return (
+                                      <button
+                                        type="button"
+                                        className={cn(
+                                          "h-7 px-2 text-xs font-semibold rounded-lg border transition-all flex items-center gap-1 shrink-0 cursor-pointer select-none",
+                                          isQuizSelected
+                                            ? "bg-cyan-600 text-white border-cyan-400 shadow-[0_0_10px_rgba(6,182,212,0.4)]"
+                                            : "bg-slate-900/90 border-cyan-500/35 text-cyan-300 hover:bg-cyan-500/20 hover:text-white"
+                                        )}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleToggleClassQuiz({
+                                            id: quiz.id,
+                                            title: quiz.title,
+                                            nodeId: activeDialogNode?.id,
+                                            nodeLabel: dialogSubTitle,
+                                          });
+                                        }}
+                                        title="Adjuntar este tema específico al Asistente IA de Clase"
+                                      >
+                                        {isQuizSelected ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Plus className="w-3.5 h-3.5 shrink-0" />}
+                                        <span className="hidden sm:inline">{isQuizSelected ? "En la clase" : "A la clase"}</span>
+                                      </button>
+                                    );
+                                  })()}
                                   {/* Botón de Video YouTube (hereda del tema si el quiz no tiene propio; visible vacío solo para admin) */}
                                   <SmartVideoButton
                                     targetType="quiz"
@@ -1648,16 +1822,16 @@ function QuizList() {
                                       e.stopPropagation();
                                       handleOpenTheory(quiz);
                                     }}
-                                    title={session?.isPremium ? "Consultar fórmulas y conceptos clave del tema" : "Fórmulas y conceptos clave (Función Premium)"}
+                                    title={(session?.isPremium || isTeacher || isAdmin) ? "Consultar fórmulas y conceptos clave del tema" : "Fórmulas y conceptos clave (Función Premium)"}
                                   >
                                     <BookOpen className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                                     <span className="hidden sm:inline">Fórmulas</span>
-                                    {!session?.isPremium && (
+                                    {!session?.isPremium && !isTeacher && !isAdmin && (
                                       <Crown className="w-3 h-3 text-amber-400 drop-shadow-[0_0_4px_rgba(251,191,36,0.5)] ml-0.5 shrink-0" />
                                     )}
                                   </button>
 
-                                  {!isCompleted && !searchParams.get('user_id') && !isSpectatorMode && (
+                                  {!isCompleted && !searchParams.get('user_id') && !isSpectatorMode && !isTeacher && (
                                     <Button
                                       size="sm"
                                       className="h-7 px-2 text-xs bg-slate-700 hover:bg-slate-600 text-white border border-slate-600 shrink-0"
@@ -1674,6 +1848,30 @@ function QuizList() {
                                       className="h-7 px-2.5 sm:px-3 text-xs font-semibold bg-slate-800 text-slate-400 border border-white/5 opacity-80 cursor-not-allowed shrink-0"
                                     >
                                       {isCompleted ? 'Superado por tu amigo ✅' : 'Pendiente ⏳'}
+                                    </Button>
+                                  ) : isTeacher ? (
+                                    <Button
+                                      size="sm"
+                                      className="h-7 px-2.5 sm:px-3 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shrink-0 gap-1"
+                                      onClick={() => {
+                                        if (selectedGrade) {
+                                          const cleanGrade = selectedGrade.replace('grade-', '');
+                                          sessionStorage.setItem(`active_quiz_grade_${quiz.id}`, cleanGrade);
+                                          sessionStorage.setItem(`active_quiz_origin_${quiz.id}`, 'grade');
+                                        } else {
+                                          sessionStorage.removeItem(`active_quiz_grade_${quiz.id}`);
+                                          sessionStorage.setItem(`active_quiz_origin_${quiz.id}`, 'category');
+                                        }
+                                        const params = new URLSearchParams();
+                                        if (selectedGrade) params.set('grade', selectedGrade.replace('grade-', ''));
+                                        if (categoryId) params.set('origin_cat', categoryId);
+                                        if (viewMode) params.set('origin_view', viewMode);
+                                        const qs = params.toString();
+                                        setLocation(`/quiz/${quiz.id}${qs ? `?${qs}` : ''}`);
+                                      }}
+                                    >
+                                      <Eye className="w-3.5 h-3.5" />
+                                      Ver Cuestionario
                                     </Button>
                                   ) : (
                                     <Button

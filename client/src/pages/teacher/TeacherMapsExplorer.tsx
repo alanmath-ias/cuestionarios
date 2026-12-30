@@ -3,7 +3,7 @@ import { Link } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Map, ArrowLeft, Eye, CheckCircle2, Lock, Loader2 } from "lucide-react";
+import { Map, ArrowLeft, Eye, CheckCircle2, Lock, Loader2, Sparkles } from "lucide-react";
 
 export default function TeacherMapsExplorer() {
   const { data: categories = [], isLoading: catsLoading } = useQuery<any[]>({
@@ -48,9 +48,24 @@ export default function TeacherMapsExplorer() {
               </p>
             </div>
           </div>
-          <Link href="/teacher/classrooms">
-            <Button className="bg-cyan-600 hover:bg-cyan-500">Gestionar mis grupos</Button>
-          </Link>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Link href="/teacher/class-assistant">
+              <Button variant="outline" className="border-indigo-400/40 text-indigo-200 hover:bg-indigo-500/20 gap-1.5">
+                <Sparkles className="h-4 w-4 text-indigo-300" />
+                Asistente IA de Clase
+              </Button>
+            </Link>
+            <Link href="/teacher/classrooms">
+              <Button className="bg-cyan-600 hover:bg-cyan-500">Gestionar mis grupos</Button>
+            </Link>
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-xl bg-indigo-950/35 border border-indigo-400/25 text-xs text-indigo-100/90 flex items-center gap-2.5">
+          <Sparkles className="w-4 h-4 text-indigo-300 shrink-0" />
+          <span>
+            Al entrar a cualquier <strong>Súper Mapa</strong> o <strong>Mapa por Grado</strong> puedes ver todos los cuestionarios en <strong>Modo Espectador Docente</strong> o pulsar <strong>«Preparar Clase (IA)»</strong> para elegir nodos completos o temas específicos.
+          </span>
         </div>
 
         {catsLoading ? (

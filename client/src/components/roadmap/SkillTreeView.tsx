@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import { cn } from '@/lib/utils';
 import { ArithmeticNode } from '../../data/arithmetic-map-data';
-import { CheckCircle, Lock, Play, Star, Shield, Hexagon, Box, Trophy, ArrowRight, MousePointerClick, BookOpen, Crown, Construction, Maximize, ZoomIn, ZoomOut, RotateCcw, LayoutDashboard, Search, X, CheckCircle2, AlertTriangle, PlayCircle, Medal, Award, Sparkles, Rocket, Target, Compass, Landmark, Zap, Terminal, Flame, Layers, Flower2, Wand2, Gem, Heart, ChevronDown, ChevronUp, BarChart2 } from 'lucide-react';
+import { CheckCircle, Lock, Play, Star, Shield, Hexagon, Box, Trophy, ArrowRight, MousePointerClick, BookOpen, Crown, Construction, Maximize, ZoomIn, ZoomOut, RotateCcw, LayoutDashboard, Search, X, CheckCircle2, AlertTriangle, PlayCircle, Medal, Award, Sparkles, Rocket, Target, Compass, Landmark, Zap, Terminal, Flame, Layers, Flower2, Wand2, Gem, Heart, ChevronDown, ChevronUp, BarChart2, GraduationCap } from 'lucide-react';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { TransformWrapper, TransformComponent, ReactZoomPanPinchRef } from "react-zoom-pan-pinch";
 import { Button } from '@/components/ui/button';
@@ -58,6 +58,13 @@ import {
 import { MapExamBuilderDialog, type SelectedExamTopic } from './MapExamBuilderDialog';
 import { ErrorNotebookDialog, type ErrorNotebookResponse } from '@/components/dashboard/ErrorNotebookDialog';
 
+export interface SelectedClassQuiz {
+    id: number;
+    title: string;
+    nodeId?: string;
+    nodeLabel?: string;
+}
+
 interface SkillTreeViewProps {
     nodes: ArithmeticNode[];
     progressMap: Record<string, 'locked' | 'available' | 'completed' | 'in_progress'>;
@@ -66,6 +73,16 @@ interface SkillTreeViewProps {
     description?: string;
     allQuizzes?: any[]; // Passed from parent
     isAdmin?: boolean;
+    isTeacher?: boolean;
+    canExploreAllNodes?: boolean;
+    isClassBuilderMode?: boolean;
+    onToggleClassBuilderMode?: () => void;
+    selectedClassNodes?: { nodeId: string; label: string }[];
+    onToggleClassNode?: (nodeId: string, label: string) => void;
+    selectedClassQuizzes?: SelectedClassQuiz[];
+    onRemoveClassQuiz?: (quizId: number) => void;
+    onClearClassSelection?: () => void;
+    onLaunchClassAssistant?: () => void;
     subcategories?: any[]; // For admin tooltips
     categoryId: number; // For mapping identification
     nodeMappings?: any[]; // Dynamic content overrides
@@ -82,7 +99,17 @@ interface SkillTreeViewProps {
 
 export const SkillTreeView = React.memo(function SkillTreeView({ 
     nodes, progressMap, onNodeClick, title, description, 
-    allQuizzes = [], isAdmin = false, subcategories = [], 
+    allQuizzes = [], isAdmin = false, isTeacher = false,
+    canExploreAllNodes = false,
+    isClassBuilderMode = false,
+    onToggleClassBuilderMode,
+    selectedClassNodes = [],
+    onToggleClassNode,
+    selectedClassQuizzes = [],
+    onRemoveClassQuiz,
+    onClearClassSelection,
+    onLaunchClassAssistant,
+    subcategories = [], 
     categoryId, nodeMappings = [], allQuizzesForAdmin = [],
     gradeLevel = null, mapOverlay = null
 }: SkillTreeViewProps) {
@@ -597,6 +624,14 @@ export const SkillTreeView = React.memo(function SkillTreeView({
     const handleNodeInteraction = (e: React.MouseEvent, node: ArithmeticNode, isLocked: boolean) => {
         e.stopPropagation(); // Prevent background click from clearing highlight
 
+        // Class Builder Mode (Teacher / Admin): toggle node selection for IA Class Assistant
+        if (isClassBuilderMode && !node.id.endsWith('mastery')) {
+            const mapping = nodeMappings?.find((m) => m.nodeId === node.id);
+            const effectiveLabel = mapping?.overrideLabel || node.label;
+            onToggleClassNode?.(node.id, effectiveLabel);
+            return;
+        }
+
         // Exam Builder Mode: toggle node selection instead of opening quizzes
         if (isExamBuilderMode && !node.id.endsWith('mastery')) {
             setSelectedExamNodeIds((prev) => {
@@ -624,8 +659,8 @@ export const SkillTreeView = React.memo(function SkillTreeView({
             return;
         }
 
-        // If locked content -> Do nothing (Visual feedback handled by UI)
-        if (isLocked && !node.id.endsWith('mastery')) return;
+        // If locked content -> Do nothing unless admin or teacher explorer
+        if (isLocked && !isAdmin && !canExploreAllNodes && !node.id.endsWith('mastery')) return;
 
         // Otherwise open functionality
         onNodeClick(node);
@@ -1512,12 +1547,44 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                         </AnimatePresence>
                     </div>
 
-                    {/* Armar Parcial / Simulacro toggle */}
+                    {/* Armar Parcial / Simulacro + Preparar Clase (IA) toggles */}
                     {session?.userId && (
                         <div className="pointer-events-auto relative z-30 w-full max-w-[280px] sm:max-w-sm md:max-w-none flex flex-col gap-2">
+                            {(isTeacher || isAdmin) && onToggleClassBuilderMode && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        if (!isClassBuilderMode && isExamBuilderMode) {
+                                            setIsExamBuilderMode(false);
+                                            setSelectedExamNodeIds([]);
+                                        }
+                                        onToggleClassBuilderMode();
+                                    }}
+                                    className={cn(
+                                        "w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider border transition-all shadow-lg backdrop-blur-md",
+                                        isClassBuilderMode
+                                            ? "bg-indigo-600 text-white border-indigo-300 shadow-[0_0_20px_rgba(99,102,241,0.55)] hover:bg-indigo-500"
+                                            : "bg-slate-900/90 text-indigo-300 border-indigo-500/45 hover:bg-indigo-500/20 hover:border-indigo-400"
+                                    )}
+                                >
+                                    <GraduationCap className="w-4 h-4 shrink-0" />
+                                    <span>
+                                        {isClassBuilderMode ? "Salir de Modo Clase" : "Preparar Clase (IA)"}
+                                    </span>
+                                    {(selectedClassNodes.length > 0 || selectedClassQuizzes.length > 0) && (
+                                        <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-white/20 text-white text-[10px] font-black leading-none">
+                                            {selectedClassNodes.length + selectedClassQuizzes.length}
+                                        </span>
+                                    )}
+                                </button>
+                            )}
+
                             <button
                                 type="button"
                                 onClick={() => {
+                                    if (!isExamBuilderMode && isClassBuilderMode && onToggleClassBuilderMode) {
+                                        onToggleClassBuilderMode();
+                                    }
                                     setIsExamBuilderMode((prev) => {
                                         if (prev) setSelectedExamNodeIds([]);
                                         return !prev;
@@ -2358,7 +2425,8 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                 "relative group rounded-3xl transition-all duration-200",
                                                                 isOverlayHidden && "opacity-30 grayscale",
                                                                 isOverlayRequired && "ring-2 ring-amber-400 ring-offset-2 ring-offset-slate-950/80 shadow-[0_0_24px_rgba(251,191,36,0.45)]",
-                                                                isExamBuilderMode && selectedExamNodeIds.includes(node.id) && "ring-4 ring-amber-400 ring-offset-4 ring-offset-slate-950/90 shadow-[0_0_30px_rgba(245,158,11,0.65)] scale-105"
+                                                                isExamBuilderMode && selectedExamNodeIds.includes(node.id) && "ring-4 ring-amber-400 ring-offset-4 ring-offset-slate-950/90 shadow-[0_0_30px_rgba(245,158,11,0.65)] scale-105",
+                                                                selectedClassNodes.some((cnItem) => cnItem.nodeId === node.id) && "ring-4 ring-indigo-400 ring-offset-4 ring-offset-slate-950/90 shadow-[0_0_30px_rgba(99,102,241,0.7)] scale-105"
                                                             )}
                                                         >
                                                             {isOverlayRequired && (
@@ -2374,6 +2442,12 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                             {isExamBuilderMode && selectedExamNodeIds.includes(node.id) && (
                                                                 <div className="absolute -top-3 -left-3 z-40 w-7 h-7 rounded-full bg-amber-400 text-slate-950 border-2 border-slate-950 flex items-center justify-center shadow-lg pointer-events-none">
                                                                     <CheckCircle2 className="w-4 h-4 stroke-[2.8]" />
+                                                                </div>
+                                                            )}
+                                                            {selectedClassNodes.some((cnItem) => cnItem.nodeId === node.id) && (
+                                                                <div className="absolute -top-3 -right-3 z-40 px-2 py-0.5 rounded-full bg-indigo-500 text-white border-2 border-slate-950 text-[9px] font-black flex items-center gap-1 shadow-lg pointer-events-none">
+                                                                    <GraduationCap className="w-3 h-3" />
+                                                                    Clase
                                                                 </div>
                                                             )}
                                                             {(() => {
@@ -2478,11 +2552,11 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                             whileHover={isAvailable || isInProgress || isCompleted ? { scale: 1.12 } : {}}
                                                                             whileTap={isAvailable || isInProgress || isCompleted ? { scale: 0.95 } : {}}
                                                                             onClick={(e) => handleNodeInteraction(e, node, isLocked)}
-                                                                            disabled={isLocked && !isAdmin}
+                                                                            disabled={isLocked && !isAdmin && !canExploreAllNodes}
                                                                             className={cn(
                                                                                 "relative flex items-center justify-center transition-all duration-300 hover:brightness-125 active:translate-y-1",
                                                                                 poly.sizeClass,
-                                                                                isLocked ? "opacity-85 cursor-not-allowed" : "cursor-pointer",
+                                                                                (isLocked && !canExploreAllNodes && !isAdmin) ? "opacity-85 cursor-not-allowed" : "cursor-pointer",
                                                                                 isHighlighted && "scale-110"
                                                                             )}
                                                                             style={{
@@ -2569,11 +2643,11 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                             whileHover={isAvailable || isInProgress || isCompleted ? { scale: 1.12 } : {}}
                                                                             whileTap={isAvailable || isInProgress || isCompleted ? { scale: 0.95 } : {}}
                                                                             onClick={(e) => handleNodeInteraction(e, node, isLocked)}
-                                                                            disabled={isLocked && !isAdmin}
+                                                                            disabled={isLocked && !isAdmin && !canExploreAllNodes}
                                                                             className={cn(
                                                                                 "relative flex items-center justify-center shadow-lg transition-all duration-300 hover:brightness-125 active:translate-y-1",
                                                                                 statStyle.shapeClass,
-                                                                                !isLocked && "cursor-pointer",
+                                                                                (!isLocked || canExploreAllNodes || isAdmin) && "cursor-pointer",
                                                                                 isHighlighted && "ring-4 ring-yellow-400 ring-offset-4 ring-offset-slate-950 scale-110"
                                                                             )}
                                                                             style={{ background: statStyle.background }}
@@ -2642,10 +2716,10 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                             whileHover={isAvailable || isInProgress || isCompleted ? { scale: 1.12 } : {}}
                                                                             whileTap={isAvailable || isInProgress || isCompleted ? { scale: 0.95 } : {}}
                                                                             onClick={(e) => handleNodeInteraction(e, node, isLocked)}
-                                                                            disabled={isLocked && !isAdmin}
+                                                                            disabled={isLocked && !isAdmin && !canExploreAllNodes}
                                                                             className={cn(
                                                                                 "relative w-20 h-20 flex items-center justify-center transition-all duration-300 hover:brightness-120 active:translate-y-1",
-                                                                                isLocked ? "opacity-85 cursor-not-allowed" : "cursor-pointer",
+                                                                                (isLocked && !canExploreAllNodes && !isAdmin) ? "opacity-85 cursor-not-allowed" : "cursor-pointer",
                                                                                 isHighlighted && "scale-110"
                                                                             )}
                                                                             style={{
@@ -2668,7 +2742,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                         whileHover={isAvailable ? { scale: 1.15 } : {}}
                                                                         whileTap={isAvailable ? { scale: 0.95 } : {}}
                                                                         onClick={(e) => handleNodeInteraction(e, node, isLocked)}
-                                                                        disabled={isLocked && !isAdmin}
+                                                                        disabled={isLocked && !isAdmin && !canExploreAllNodes}
                                                                         className={cn(
                                                                             "relative flex items-center justify-center shadow-lg transition-all duration-300 hover:brightness-125",
                                                                             isKidsGrade ? (
@@ -3217,6 +3291,92 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                 </div>
             </div>
             </div>
+
+            {/* Floating dock for Class Assistant selection mode (Teacher / Admin) */}
+            <AnimatePresence>
+                {(isTeacher || isAdmin) &&
+                    !isExamBuilderMode &&
+                    (isClassBuilderMode || selectedClassNodes.length > 0 || selectedClassQuizzes.length > 0) && (
+                        <div className="fixed bottom-4 inset-x-0 z-[120] flex justify-center px-3 pointer-events-none">
+                            <motion.div
+                                initial={{ opacity: 0, y: 24 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: 24 }}
+                                className="pointer-events-auto w-full max-w-3xl bg-slate-950/95 border border-indigo-400/55 rounded-2xl shadow-[0_12px_40px_rgba(0,0,0,0.7)] backdrop-blur-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            >
+                                <div className="min-w-0 flex-1 space-y-1.5">
+                                    <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-indigo-300">
+                                        <GraduationCap className="w-4 h-4 shrink-0" />
+                                        <span>
+                                            {selectedClassNodes.length === 0 && selectedClassQuizzes.length === 0
+                                                ? "Toca nodos completos en el mapa o entra a un nodo para añadir temas específicos"
+                                                : `${selectedClassNodes.length} nodo(s) · ${selectedClassQuizzes.length} tema(s) específico(s)`}
+                                        </span>
+                                    </div>
+                                    {(selectedClassNodes.length > 0 || selectedClassQuizzes.length > 0) && (
+                                        <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                                            {selectedClassNodes.map((n) => (
+                                                <span
+                                                    key={`cn-${n.nodeId}`}
+                                                    className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/25 border border-indigo-400/45 text-indigo-100"
+                                                >
+                                                    <span className="text-[9px] uppercase text-indigo-300 font-bold">Nodo:</span>
+                                                    <span className="truncate max-w-[140px]">{n.label}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => onToggleClassNode?.(n.nodeId, n.label)}
+                                                        className="hover:text-white"
+                                                    >
+                                                        <X className="w-2.5 h-2.5" />
+                                                    </button>
+                                                </span>
+                                            ))}
+                                            {selectedClassQuizzes.map((q) => (
+                                                <span
+                                                    key={`cq-${q.id}`}
+                                                    className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-100"
+                                                >
+                                                    <span className="text-[9px] uppercase text-cyan-300 font-bold">Tema:</span>
+                                                    <span className="truncate max-w-[150px]">{q.title}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => onRemoveClassQuiz?.(q.id)}
+                                                        className="hover:text-white"
+                                                    >
+                                                        <X className="w-2.5 h-2.5" />
+                                                    </button>
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0 justify-end">
+                                    {(selectedClassNodes.length > 0 || selectedClassQuizzes.length > 0) && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={onClearClassSelection}
+                                            className="text-slate-400 hover:text-white text-xs"
+                                        >
+                                            Limpiar
+                                        </Button>
+                                    )}
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        disabled={selectedClassNodes.length === 0 && selectedClassQuizzes.length === 0}
+                                        onClick={onLaunchClassAssistant}
+                                        className="bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs px-4 gap-1.5"
+                                    >
+                                        <Sparkles className="w-3.5 h-3.5" />
+                                        Generar Asistencia de Clase →
+                                    </Button>
+                                </div>
+                            </motion.div>
+                        </div>
+                    )}
+            </AnimatePresence>
 
             {/* Floating dock for Exam Builder selection mode */}
             <AnimatePresence>

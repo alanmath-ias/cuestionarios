@@ -276,3 +276,343 @@ function alterMathContent(content: string, seen: Set<string>): string {
   }
   return `¡${Date.now() % 100}¡`;
 }
+
+// ── Generador de Asistencia IA de Clase para Profesores ─────────────────────
+
+export interface TeacherLessonVisualAid {
+  title: string;
+  imageUrl: string;
+  caption?: string;
+  placement?: "concept" | "formula" | "board";
+}
+
+export interface TeacherLessonPlanContent {
+  title: string;
+  objective: string;
+  coverImageUrl?: string;
+  visualAids?: TeacherLessonVisualAid[];
+  hook: {
+    title: string;
+    questionOrPrompt: string;
+    expectedDiscussion: string;
+  };
+  timeline: {
+    minutes: string;
+    phase: string;
+    teacherAction: string;
+    studentAction: string;
+  }[];
+  formulas: {
+    name: string;
+    expression: string;
+    meaning: string;
+    whenToUse: string;
+    imageUrl?: string;
+  }[];
+  exercises: {
+    level: "Básico" | "Intermedio" | "Reto";
+    title: string;
+    prompt: string;
+    steps: string[];
+    finalAnswer: string;
+    teachingTip: string;
+    imageUrl?: string;
+  }[];
+  commonMistakes: {
+    mistake: string;
+    whyItHappens: string;
+    counterexample: string;
+  }[];
+  closingActivity: {
+    summary: string;
+    exitTicketQuestion: string;
+    exitTicketAnswer: string;
+    suggestedHomework: string;
+  };
+  groupFocusNote?: string;
+}
+
+export async function generateTeacherLessonPlan(params: {
+  topic: string;
+  categoryName?: string | null;
+  gradeLevel?: string | null;
+  durationMinutes: number;
+  focus: string;
+  selectedNodes?: { nodeId: string; label: string }[];
+  selectedQuizzes?: { id: number; title: string; difficulty?: string; description?: string }[];
+  recommendedQuizzes?: { id: number; title: string; difficulty?: string }[];
+  classroomWeaknessSummary?: string | null;
+}): Promise<TeacherLessonPlanContent> {
+  const {
+    topic,
+    categoryName,
+    gradeLevel,
+    durationMinutes,
+    focus,
+    selectedNodes = [],
+    selectedQuizzes = [],
+    recommendedQuizzes = [],
+    classroomWeaknessSummary,
+  } = params;
+
+  const focusLabels: Record<string, string> = {
+    conceptual_y_practica: "Conceptual + Práctica guiada",
+    repaso_errores: "Repaso y refuerzo de errores frecuentes",
+    preparacion_examen: "Preparación de examen / parcial",
+    clase_dinamica: "Clase dinámica con retos y participación",
+  };
+
+  const nodesBlock =
+    selectedNodes.length > 0
+      ? selectedNodes.map((n) => `- ${n.label}`).join("\n")
+      : "Ninguno seleccionado manualmente";
+
+  const quizzesBlock =
+    selectedQuizzes.length > 0
+      ? selectedQuizzes
+          .map((q) => `- ${q.title}${q.difficulty ? ` (${q.difficulty})` : ""}${q.description ? `: ${q.description}` : ""}`)
+          .join("\n")
+      : recommendedQuizzes.length > 0
+      ? recommendedQuizzes
+          .slice(0, 6)
+          .map((q) => `- ${q.title}${q.difficulty ? ` (${q.difficulty})` : ""}`)
+          .join("\n")
+      : "Ninguno específico aún";
+
+  const groupBlock = classroomWeaknessSummary
+    ? `\nDIAGNÓSTICO REAL DEL GRUPO (úsalos para reforzar estos puntos):\n${classroomWeaknessSummary}\n`
+    : "";
+
+  const prompt = `Actúa como un coordinador pedagógico experto en matemáticas, diseño de clases y didáctica en el aula.
+Diseña un plan de clase completo, práctico, accionable y listo para proyectar o llevar al tablero.
+
+TEMA PRINCIPAL: ${topic}
+MATERIA: ${categoryName || "Matemáticas"}
+GRADO / NIVEL: ${gradeLevel ? `Grado ${gradeLevel}` : "General / Adaptable"}
+DURACIÓN TOTAL: ${durationMinutes} minutos
+ENFOQUE PEDAGÓGICO: ${focusLabels[focus] || focus}
+
+NODOS DEL MAPA SELECCIONADOS:
+${nodesBlock}
+
+TEMAS / CUESTIONARIOS DE ALANMATH ASOCIADOS:
+${quizzesBlock}
+${groupBlock}
+REGLAS ESTRICTAS DE FORMATO MATEMÁTICO (CRÍTICO):
+1. Todo contenido matemático en LaTeX debe ir encerrado entre delimitadores de apertura y cierre ¡ (un solo signo de exclamación invertido, ejemplo: ¡x^2 + 3x - 4 = 0¡). NO uses doble ¡¡.
+2. NUNCA uses el símbolo $ ni $$ para fórmulas matemáticas.
+3. NUNCA uses ¡ ni ! para puntuación en español (ni en títulos ni en frases motivadoras). Úsalos ÚNICAMENTE para abrir y cerrar fórmulas LaTeX.
+4. No mezcles frases largas dentro de los delimitadores ¡...¡; deja el texto explicativo afuera y encierra solo la expresión matemática.
+5. Dentro del JSON escapa correctamente todas las barras invertidas de LaTeX (ejemplo: \\\\frac{a}{b}, \\\\sqrt{x}, \\\\cdot, \\\\leq, \\\\geq).
+6. Todo el contenido debe estar en español claro, profesional y directo para un profesor.
+7. Asegúrate de que los minutos de "timeline" sumen aproximadamente ${durationMinutes} minutos.
+8. En "exercises" entrega EXACTAMENTE 3 ejercicios progresivos listos para el tablero: uno "Básico", uno "Intermedio" y uno "Reto", cada uno con pasos claros y respuesta final exacta verificada matemáticamente.
+9. En "formulas" incluye entre 3 y 6 fórmulas o reglas clave directamente útiles para este tema.
+10. En "commonMistakes" incluye 3 o 4 errores reales que cometen los estudiantes, por qué ocurren y un contraejemplo corto.
+11. Sé conciso y directo en cada campo (frases breves, pasos claros) para que el JSON sea ágil y completo sin relleno innecesario.
+
+DEVUELVE ÚNICAMENTE UN OBJETO JSON VÁLIDO (sin markdown) CON ESTA ESTRUCTURA EXACTA:
+{
+  "title": "Título atractivo y concreto para la clase",
+  "objective": "Objetivo de aprendizaje medible en 1 o 2 frases",
+  "hook": {
+    "title": "Nombre breve del gancho inicial",
+    "questionOrPrompt": "Pregunta o reto rápido para iniciar los primeros 5 minutos...",
+    "expectedDiscussion": "Qué ideas deberían surgir y cómo conectarlas con el tema..."
+  },
+  "timeline": [
+    {
+      "minutes": "0-5 min",
+      "phase": "Gancho / Activación",
+      "teacherAction": "Qué hace y dice el docente...",
+      "studentAction": "Qué hacen los estudiantes..."
+    }
+  ],
+  "formulas": [
+    {
+      "name": "Nombre de la fórmula o propiedad",
+      "expression": "¡...¡",
+      "meaning": "Significado de cada variable o condición...",
+      "whenToUse": "Cuándo aplicarla en clase o en un problema..."
+    }
+  ],
+  "exercises": [
+    {
+      "level": "Básico",
+      "title": "Título corto del ejercicio",
+      "prompt": "Enunciado listo para copiar al tablero...",
+      "steps": ["Paso 1...", "Paso 2..."],
+      "finalAnswer": "¡...¡",
+      "teachingTip": "Consejo rápido para guiar al grupo si se atasca..."
+    },
+    {
+      "level": "Intermedio",
+      "title": "Título corto del ejercicio",
+      "prompt": "...",
+      "steps": ["..."],
+      "finalAnswer": "¡...¡",
+      "teachingTip": "..."
+    },
+    {
+      "level": "Reto",
+      "title": "Título corto del ejercicio",
+      "prompt": "...",
+      "steps": ["..."],
+      "finalAnswer": "¡...¡",
+      "teachingTip": "..."
+    }
+  ],
+  "commonMistakes": [
+    {
+      "mistake": "Error típico (puede incluir fórmula ¡...¡)",
+      "whyItHappens": "Por qué suele confundirse el estudiante...",
+      "counterexample": "Contraejemplo o corrección visual rápida..."
+    }
+  ],
+  "closingActivity": {
+    "summary": "Síntesis clave en 2 líneas...",
+    "exitTicketQuestion": "Pregunta rápida de verificación final (ticket de salida)...",
+    "exitTicketAnswer": "Respuesta correcta con breve justificación...",
+    "suggestedHomework": "Sugerencia práctica de tarea o cuestionario de la plataforma..."
+  },
+  "groupFocusNote": "${classroomWeaknessSummary ? "Recomendación concreta basada en los errores reales detectados en este grupo..." : ""}"
+}`;
+
+  const apiKey = process.env.DEEPSEEK_API_KEY || process.env.VITE_DEEPSEEK_API_KEY;
+  if (!apiKey) throw new Error("DeepSeek API key not configured");
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 26000);
+
+  let aiResponse: Response;
+  try {
+    aiResponse = await fetch("https://api.deepseek.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "deepseek-chat",
+        messages: [{ role: "user", content: prompt }],
+        temperature: 0.45,
+        max_tokens: 2800,
+        response_format: { type: "json_object" },
+      }),
+      signal: controller.signal,
+    });
+  } catch (fetchError: any) {
+    clearTimeout(timeoutId);
+    if (fetchError?.name === "AbortError") {
+      throw new Error("La IA tardó demasiado en generar el plan de clase. Intenta de nuevo.");
+    }
+    throw fetchError;
+  }
+  clearTimeout(timeoutId);
+
+  if (!aiResponse.ok) {
+    const errText = await aiResponse.text();
+    console.error("[generateTeacherLessonPlan] DeepSeek API Error:", errText);
+    throw new Error("Error al contactar con el asistente de IA.");
+  }
+
+  const aiData: any = await aiResponse.json();
+  let parsed: any;
+  try {
+    parsed = cleanAiJson(aiData.choices[0].message.content);
+  } catch {
+    console.error("[generateTeacherLessonPlan] Invalid JSON:", aiData.choices?.[0]?.message?.content);
+    throw new Error("La IA generó un formato inesperado. Por favor intenta de nuevo.");
+  }
+
+  return normalizeTeacherLessonPlan(parsed, topic);
+}
+
+function normalizeTeacherLessonPlan(raw: any, fallbackTopic: string): TeacherLessonPlanContent {
+  const safeStr = (v: any, fb = "") => (typeof v === "string" ? v.trim() : fb);
+  const timeline = Array.isArray(raw?.timeline)
+    ? raw.timeline
+        .filter((t: any) => t && (t.phase || t.teacherAction))
+        .map((t: any) => ({
+          minutes: safeStr(t.minutes, "—"),
+          phase: safeStr(t.phase, "Desarrollo"),
+          teacherAction: safeStr(t.teacherAction),
+          studentAction: safeStr(t.studentAction),
+        }))
+    : [];
+
+  const formulas = Array.isArray(raw?.formulas)
+    ? raw.formulas
+        .filter((f: any) => f && (f.name || f.expression))
+        .map((f: any) => ({
+          name: safeStr(f.name, "Fórmula clave"),
+          expression: safeStr(f.expression),
+          meaning: safeStr(f.meaning),
+          whenToUse: safeStr(f.whenToUse),
+          ...(safeStr(f.imageUrl) ? { imageUrl: safeStr(f.imageUrl) } : {}),
+        }))
+    : [];
+
+  const levelFallback: Array<"Básico" | "Intermedio" | "Reto"> = ["Básico", "Intermedio", "Reto"];
+  const exercises = Array.isArray(raw?.exercises)
+    ? raw.exercises
+        .filter((e: any) => e && e.prompt)
+        .map((e: any, idx: number) => ({
+          level: (["Básico", "Intermedio", "Reto"].includes(e.level)
+            ? e.level
+            : levelFallback[idx] || "Intermedio") as "Básico" | "Intermedio" | "Reto",
+          title: safeStr(e.title, `Ejercicio ${idx + 1}`),
+          prompt: safeStr(e.prompt),
+          steps: Array.isArray(e.steps) ? e.steps.map((s: any) => safeStr(s)).filter(Boolean) : [],
+          finalAnswer: safeStr(e.finalAnswer),
+          teachingTip: safeStr(e.teachingTip),
+          ...(safeStr(e.imageUrl) ? { imageUrl: safeStr(e.imageUrl) } : {}),
+        }))
+    : [];
+
+  const visualAids = Array.isArray(raw?.visualAids)
+    ? raw.visualAids
+        .filter((v: any) => v && safeStr(v.imageUrl))
+        .map((v: any) => ({
+          title: safeStr(v.title, "Diagrama de apoyo"),
+          imageUrl: safeStr(v.imageUrl),
+          ...(safeStr(v.caption) ? { caption: safeStr(v.caption) } : {}),
+          ...(v.placement && ["concept", "formula", "board"].includes(v.placement)
+            ? { placement: v.placement as "concept" | "formula" | "board" }
+            : {}),
+        }))
+    : [];
+
+  const commonMistakes = Array.isArray(raw?.commonMistakes)
+    ? raw.commonMistakes
+        .filter((m: any) => m && m.mistake)
+        .map((m: any) => ({
+          mistake: safeStr(m.mistake),
+          whyItHappens: safeStr(m.whyItHappens),
+          counterexample: safeStr(m.counterexample),
+        }))
+    : [];
+
+  return {
+    title: safeStr(raw?.title, `Clase: ${fallbackTopic}`),
+    objective: safeStr(raw?.objective),
+    ...(safeStr(raw?.coverImageUrl) ? { coverImageUrl: safeStr(raw.coverImageUrl) } : {}),
+    ...(visualAids.length > 0 ? { visualAids } : {}),
+    hook: {
+      title: safeStr(raw?.hook?.title, "Gancho inicial"),
+      questionOrPrompt: safeStr(raw?.hook?.questionOrPrompt),
+      expectedDiscussion: safeStr(raw?.hook?.expectedDiscussion),
+    },
+    timeline,
+    formulas,
+    exercises,
+    commonMistakes,
+    closingActivity: {
+      summary: safeStr(raw?.closingActivity?.summary),
+      exitTicketQuestion: safeStr(raw?.closingActivity?.exitTicketQuestion),
+      exitTicketAnswer: safeStr(raw?.closingActivity?.exitTicketAnswer),
+      suggestedHomework: safeStr(raw?.closingActivity?.suggestedHomework),
+    },
+    groupFocusNote: safeStr(raw?.groupFocusNote) || undefined,
+  };
+}

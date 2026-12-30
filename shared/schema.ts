@@ -842,3 +842,34 @@ export type InsertClassroomAssignment = typeof classroomAssignments.$inferInsert
 export type ClassroomMapConfig = typeof classroomMapConfigs.$inferSelect;
 export type InsertClassroomMapConfig = typeof classroomMapConfigs.$inferInsert;
 
+// ── Asistente IA de Clase e Historial Docente ─────────────────────────────
+
+export const teacherLessonPlans = pgTable("teacher_lesson_plans", {
+	id: serial("id").primaryKey().notNull(),
+	teacherId: integer("teacher_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	classroomId: integer("classroom_id").references(() => classrooms.id, { onDelete: "set null" }),
+	title: text("title").notNull(),
+	topic: text("topic").notNull(),
+	normalizedTopic: text("normalized_topic").notNull(),
+	gradeLevel: text("grade_level"),
+	durationMinutes: integer("duration_minutes").default(50).notNull(),
+	focus: text("focus").default("conceptual_y_practica").notNull(),
+	categoryId: integer("category_id").references(() => categories.id, { onDelete: "set null" }),
+	selectedNodeIds: jsonb("selected_node_ids").$type<string[]>().default([]).notNull(),
+	selectedNodeLabels: jsonb("selected_node_labels").$type<string[]>().default([]).notNull(),
+	selectedQuizIds: jsonb("selected_quiz_ids").$type<number[]>().default([]).notNull(),
+	platformResources: jsonb("platform_resources").$type<any>().default({}).notNull(),
+	planContent: jsonb("plan_content").$type<any>().default({}).notNull(),
+	teacherNotes: text("teacher_notes"),
+	isShared: boolean("is_shared").default(true).notNull(),
+	isOfficial: boolean("is_official").default(false).notNull(),
+	targetType: text("target_type"), // 'node' | 'quiz' | 'topic' | null
+	targetKey: text("target_key"), // clave única canónica para guías oficiales, ej: 'node:1:c0-det-conjuntos' o 'quiz:42'
+	createdAt: timestamp("created_at", { mode: "string" }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { mode: "string" }).defaultNow().notNull(),
+});
+
+export type TeacherLessonPlan = typeof teacherLessonPlans.$inferSelect;
+export type InsertTeacherLessonPlan = typeof teacherLessonPlans.$inferInsert;
+
+

@@ -2,7 +2,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, AlertCircle, CheckCircle2, XCircle, ArrowRight, ArrowLeft, Timer, Lightbulb, Flag, Clock, Trophy, Home, BookOpen, ShieldCheck, ShieldOff, Brain, Zap, Pencil, Save, Trash2, Check, X as CloseIcon, Eye, EyeOff, Copy, Power, Link2, Bot, Crown, Sparkles, RotateCcw, KeyRound, Radio, LayoutGrid, Minimize2, Maximize2 } from "lucide-react";
+import { Loader2, AlertCircle, CheckCircle2, XCircle, ArrowRight, ArrowLeft, Timer, Lightbulb, Flag, Clock, Trophy, Home, BookOpen, ShieldCheck, ShieldOff, Brain, Zap, Pencil, Save, Trash2, Check, X as CloseIcon, Eye, EyeOff, Copy, Power, Link2, Bot, Crown, Sparkles, RotateCcw, KeyRound, Radio, LayoutGrid, Minimize2, Maximize2, GraduationCap, Users, Swords } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -424,7 +424,7 @@ const ActiveQuiz = () => {
   };
 
   const handleOpenTheory = () => {
-    if (!session?.isPremium) {
+    if (!session?.isPremium && !isTeacherSpectator && !isAdmin) {
       setPremiumModalData({
         title: "Desbloquea Fórmulas y Conceptos Clave",
         description: "Accede a las fórmulas, resúmenes teóricos y propiedades del tema en tiempo real mientras resuelves cada cuestionario con AlanMath Premium."
@@ -468,9 +468,61 @@ const ActiveQuiz = () => {
   const [editQuizTimeMinutes, setEditQuizTimeMinutes] = useState<number>(0);
 
   const isAdmin = session?.role === 'admin' && !session?.isImpersonating;
+  const isTeacherSpectator = session?.role === 'teacher' && !session?.isImpersonating;
   const canCopyRawContent = isAdmin || session?.userId === 2;
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copiedAI, setCopiedAI] = useState(false);
+
+  // Teacher Spectator Answer Key & Quick Classroom Assign state
+  const [showTeacherAnswerKey, setShowTeacherAnswerKey] = useState(false);
+  const [isAssignDialogOpen, setIsAssignDialogOpen] = useState(false);
+  const [assignClassroomId, setAssignClassroomId] = useState<string>("");
+  const [assignResponseMode, setAssignResponseMode] = useState<'multiple_choice' | 'direct_input'>('multiple_choice');
+  const [isAssigningQuiz, setIsAssigningQuiz] = useState(false);
+
+  const { data: teacherClassroomsList = [] } = useQuery<any[]>({
+    queryKey: ['/api/teacher/classrooms'],
+    queryFn: async () => {
+      const res = await fetch('/api/teacher/classrooms', { credentials: 'include' });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data) ? data : (data?.classrooms || []);
+    },
+    enabled: (isTeacherSpectator || isAdmin) && isAssignDialogOpen,
+    staleTime: 60 * 1000,
+  });
+
+  useEffect(() => {
+    setShowTeacherAnswerKey(false);
+  }, [currentQuestionIndex]);
+
+  const handleAssignQuizToClassroom = async () => {
+    if (!assignClassroomId || !quiz?.id) return;
+    setIsAssigningQuiz(true);
+    try {
+      const res = await fetch(`/api/teacher/classrooms/${assignClassroomId}/assignments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ quizId: quiz.id, responseMode: assignResponseMode }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'No se pudo asignar el cuestionario.');
+      toast({
+        title: 'Cuestionario asignado',
+        description: `Se asignó "${quiz.title}" a ${data.assignedCount ?? 0} estudiante(s) del grupo.`,
+      });
+      setIsAssignDialogOpen(false);
+    } catch (err: any) {
+      toast({
+        title: 'Error al asignar',
+        description: err?.message || 'Inténtalo de nuevo.',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsAssigningQuiz(false);
+    }
+  };
 
   // Atajo de teclado para alternar Modo Clase / Revelar respuestas
   useEffect(() => {
@@ -742,7 +794,7 @@ const ActiveQuiz = () => {
 
   const { data: progress, isLoading: loadingProgress } = useQuery<Progress>({
     queryKey: isChiqui ? ["chiqui-progress-placeholder"] : [`/api/progress/${quizId}`],
-    enabled: !isChiqui && !!quizId && !!session?.userId,
+    enabled: !isChiqui && !!quizId && !!session?.userId && !isTeacherSpectator,
     refetchInterval: hasUnevaluatedAnswers ? 3000 : false,
     placeholderData: (prev) => prev,
   });
@@ -1167,7 +1219,7 @@ const ActiveQuiz = () => {
   useEffect(() => {
     if (!isInitialized && questions) {
       if (progress) {
-        if (progress.status === 'completed' && mode !== 'readonly') {
+        if (progress.status === 'completed' && !isReadOnly) {
           const { grade, originCat, originView } = resolveQuizGradeInfo();
           const qParams = new URLSearchParams();
           if (grade) qParams.set('grade', grade);
@@ -1211,7 +1263,7 @@ const ActiveQuiz = () => {
         setIsInitialized(true);
         if (quiz?.timeLimit) {
           reset(quiz.timeLimit);
-          if (!isAdmin) {
+          if (!isAdmin && !isTeacherSpectator) {
             start();
           }
         }
@@ -1253,12 +1305,12 @@ const ActiveQuiz = () => {
           reset(1200);
           start();
         }
-      } else if (mode === 'readonly') {
-        // If readonly and NO progress, just initialize empty state
+      } else if (mode === 'readonly' || isTeacherSpectator) {
+        // If readonly / teacher spectator and NO progress, just initialize empty state
         setIsInitialized(true);
       }
     }
-  }, [progress, questions, setLocation, isInitialized, mode, isChiqui, chiquiResults, categoryId]);
+  }, [progress, questions, setLocation, isInitialized, mode, isChiqui, chiquiResults, categoryId, isTeacherSpectator]);
 
   useEffect(() => {
     if (questions && questions[currentQuestionIndex]) {
@@ -1319,7 +1371,7 @@ const ActiveQuiz = () => {
     return "text-sm md:text-base";
   };
 
-  const isReadOnly = mode === 'readonly';
+  const isReadOnly = mode === 'readonly' || isTeacherSpectator;
 
   useEffect(() => {
     if (!isChiqui && quiz && session?.userId && !loadingProgress && !progress && session.userId !== 1 && !isReadOnly) {
@@ -1347,7 +1399,7 @@ const ActiveQuiz = () => {
   }, [studentAnswers, currentQuestionIndex, isChiqui, isInitialized, categoryId, showChiquiResult]);
 
   useEffect(() => {
-    if (!loadingQuiz && !loadingQuestions && session?.userId && !session.tourStatus?.activeQuiz) {
+    if (!loadingQuiz && !loadingQuestions && session?.userId && !session.tourStatus?.activeQuiz && !isTeacherSpectator) {
       setTimeout(() => {
         startActiveQuizTour();
         fetch('/api/user/tour-seen', {
@@ -1363,7 +1415,7 @@ const ActiveQuiz = () => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // No navegar si hay diálogos abiertos o si el cuestionario terminó
-      const isModalOpen = isReportDialogOpen || isHintDialogOpen || isIncompleteDialogOpen || showExplanation || showChiquiResult;
+      const isModalOpen = isReportDialogOpen || isHintDialogOpen || isIncompleteDialogOpen || isAssignDialogOpen || showExplanation || showChiquiResult;
       if (isModalOpen) return;
 
       const activeElement = document.activeElement;
@@ -1417,7 +1469,7 @@ const ActiveQuiz = () => {
   }, [
     currentQuestionIndex, questions, selectedAnswerId, isDirectInput,
     directResponse, textAnswers, isReportDialogOpen, isHintDialogOpen,
-    isIncompleteDialogOpen, showExplanation, showChiquiResult, shuffledAnswers,
+    isIncompleteDialogOpen, isAssignDialogOpen, showExplanation, showChiquiResult, shuffledAnswers,
     answeredQuestions, isReadOnly, progress?.responseMode
   ]);
 
@@ -1631,6 +1683,13 @@ const ActiveQuiz = () => {
 
   const handleNextQuestion = async () => {
     if (!questions) return;
+    if (isTeacherSpectator) {
+      if (currentQuestionIndex < questions.length - 1) {
+        setCurrentQuestionIndex(prev => prev + 1);
+        setSelectedAnswerId(null);
+      }
+      return;
+    }
     if (!isChiqui && !progress) {
       if (currentQuestionIndex < questions.length - 1) {
         setCurrentQuestionIndex(prev => prev + 1);
@@ -1940,7 +1999,7 @@ const ActiveQuiz = () => {
       const gradeParam = grade ? `&grade=${grade}` : '';
       setLocation(`/category/${originCat}?${viewParam}${gradeParam}`);
     } else {
-      setLocation(session?.role === 'admin' ? "/admin/quizzes" : "/dashboard");
+      setLocation(session?.role === 'admin' ? "/admin/quizzes" : isTeacherSpectator ? "/teacher/class-assistant" : "/dashboard");
     }
   };
 
@@ -2372,23 +2431,61 @@ const ActiveQuiz = () => {
             >
               Pregunta {currentQuestionIndex + 1} / {questions.length}
             </Badge>
-            <div className="h-4 w-px bg-white/10" />
-            <div className="flex items-center gap-2 text-sm font-medium text-green-400">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{studentAnswers.filter(a => a.isCorrect).length}</span>
-            </div>
-            <div className="h-4 w-px bg-white/10" />
-            <div className="flex items-center gap-2 text-sm font-medium text-red-400">
-              <XCircle className="w-4 h-4" />
-              <span>{studentAnswers.filter(a => !a.isCorrect).length}</span>
-            </div>
-            <div className="h-4 w-px bg-white/10" />
-            <span className="text-sm font-medium text-blue-400 px-2">
-              {studentAnswers.reduce((sum, a) => {
-                const question = questions?.find(q => q.id === a.questionId);
-                return sum + (a.isCorrect ? (question?.points || 0) : 0);
-              }, 0)} pts
-            </span>
+            {isTeacherSpectator ? (
+              <>
+                <div className="h-4 w-px bg-white/10" />
+                <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold">
+                  <GraduationCap className="w-3.5 h-3.5 text-indigo-300" />
+                  <span className="hidden sm:inline">Espectador Docente</span>
+                  <span className="sm:hidden">Docente</span>
+                </div>
+                {quiz && (
+                  <>
+                    <div className="h-4 w-px bg-white/10" />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setIsAssignDialogOpen(true)}
+                      className="h-7 px-2.5 rounded-lg text-xs font-bold bg-cyan-500/15 text-cyan-200 border border-cyan-400/35 hover:bg-cyan-500/25 hover:text-white flex items-center gap-1"
+                      title="Asignar este cuestionario a uno de tus grupos"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      <span className="hidden md:inline">Asignar</span>
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setLocation(`/teacher/challenges?quizId=${quiz.id}`)}
+                      className="h-7 px-2.5 rounded-lg text-xs font-bold bg-amber-500/15 text-amber-200 border border-amber-400/35 hover:bg-amber-500/25 hover:text-white flex items-center gap-1"
+                      title="Lanzar un Reto en Vivo con este cuestionario"
+                    >
+                      <Swords className="w-3.5 h-3.5" />
+                      <span className="hidden md:inline">Reto</span>
+                    </Button>
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="h-4 w-px bg-white/10" />
+                <div className="flex items-center gap-2 text-sm font-medium text-green-400">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{studentAnswers.filter(a => a.isCorrect).length}</span>
+                </div>
+                <div className="h-4 w-px bg-white/10" />
+                <div className="flex items-center gap-2 text-sm font-medium text-red-400">
+                  <XCircle className="w-4 h-4" />
+                  <span>{studentAnswers.filter(a => !a.isCorrect).length}</span>
+                </div>
+                <div className="h-4 w-px bg-white/10" />
+                <span className="text-sm font-medium text-blue-400 px-2">
+                  {studentAnswers.reduce((sum, a) => {
+                    const question = questions?.find(q => q.id === a.questionId);
+                    return sum + (a.isCorrect ? (question?.points || 0) : 0);
+                  }, 0)} pts
+                </span>
+              </>
+            )}
             <div className="h-4 w-px bg-white/10" />
             <Button
               variant="ghost"
@@ -2443,16 +2540,16 @@ const ActiveQuiz = () => {
                 "h-7 px-2.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 relative group",
                 isTheoryOpen
                   ? "bg-indigo-600 text-white shadow-[0_0_15px_rgba(99,102,241,0.5)] border border-indigo-400/50"
-                  : session?.isPremium
+                  : (session?.isPremium || isTeacherSpectator || isAdmin)
                     ? "bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/25 hover:text-white hover:border-indigo-400/50 shadow-sm"
                     : "bg-gradient-to-r from-amber-500/10 via-purple-500/10 to-indigo-500/10 text-amber-300/90 border border-amber-500/30 hover:border-amber-400 hover:text-amber-200 hover:bg-amber-500/20"
               )}
-              title={session?.isPremium ? "Consultar fórmulas y conceptos clave del tema" : "Fórmulas y conceptos clave (Función Premium)"}
+              title={(session?.isPremium || isTeacherSpectator || isAdmin) ? "Consultar fórmulas y conceptos clave del tema" : "Fórmulas y conceptos clave (Función Premium)"}
             >
               <BookOpen className="w-3.5 h-3.5 text-indigo-400 group-hover:text-indigo-300 transition-colors" />
               <span className="hidden sm:inline">Fórmulas</span>
               <span className="sm:hidden">Teoría</span>
-              {!session?.isPremium && (
+              {!session?.isPremium && !isTeacherSpectator && !isAdmin && (
                 <Crown className="w-3 h-3 text-amber-400 drop-shadow-[0_0_4px_rgba(251,191,36,0.5)] ml-0.5" />
               )}
             </Button>
@@ -2885,7 +2982,7 @@ const ActiveQuiz = () => {
                       const hasMathContent = shuffledAnswers.some(a =>
                         a.content && (a.content.includes('¡') || a.content.includes('\\'))
                       );
-                      const isBlurActive = hideAnswersMode && !answeredQuestions[currentQuestionIndex] && !isRevealedForCurrentQuestion;
+                      const isBlurActive = hideAnswersMode && !answeredQuestions[currentQuestionIndex] && !isRevealedForCurrentQuestion && !(isTeacherSpectator && showTeacherAnswerKey);
 
                       return shuffledAnswers.map((answer, index) => {
                         const existingAnswer = studentAnswers.find(sa =>
@@ -2896,7 +2993,11 @@ const ActiveQuiz = () => {
 
                         let variantClass = "bg-slate-800/30 border-white/5 hover:bg-slate-800/60 hover:border-blue-500/30 text-slate-300";
 
-                        if (isAnswered) {
+                        const isTeacherKeyMatch = isTeacherSpectator && showTeacherAnswerKey && Boolean(answer.isCorrect);
+
+                        if (isTeacherKeyMatch) {
+                          variantClass = "bg-emerald-500/15 border-emerald-400/70 text-emerald-300 shadow-[0_0_18px_rgba(16,185,129,0.2)]";
+                        } else if (isAnswered) {
                           if (answer.isCorrect) {
                             variantClass = "bg-green-500/10 border-green-500/50 text-green-400 shadow-[0_0_15px_rgba(34,197,94,0.1)]";
                           } else if (isSelected) {
@@ -2976,7 +3077,7 @@ const ActiveQuiz = () => {
                                 </span>
                               )}
                             </div>
-                            {isAnswered && answer.isCorrect && <CheckCircle2 className="h-6 w-6 text-green-400 drop-shadow-[0_0_8px_rgba(34,197,94,0.5)] shrink-0 ml-4" />}
+                            {(isAnswered || isTeacherKeyMatch) && answer.isCorrect && <CheckCircle2 className="h-6 w-6 text-green-400 drop-shadow-[0_0_8px_rgba(34,197,94,0.5)] shrink-0 ml-4" />}
                             {isAnswered && isSelected && !answer.isCorrect && <XCircle className="h-6 w-6 text-red-400 drop-shadow-[0_0_8px_rgba(239,68,68,0.5)] shrink-0 ml-4" />}
                           </button>
                         );
@@ -2985,6 +3086,35 @@ const ActiveQuiz = () => {
                   </div>
                 </div>
               )}
+              {isTeacherSpectator && showTeacherAnswerKey && (() => {
+                const correctOpt = currentQuestion.answers?.find((a: any) => a.isCorrect);
+                const showDirectCorrect = Boolean(correctOpt && (isDirectInput || currentQuestion.type === 'text' || currentQuestion.type === 'equation'));
+                return (
+                  <div className="mt-4 p-4 rounded-xl bg-emerald-500/10 border border-emerald-400/35 text-emerald-100 space-y-2 animate-in fade-in slide-in-from-top-1 duration-200">
+                    <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-300">
+                      <KeyRound className="w-3.5 h-3.5" />
+                      Clave y explicación docente
+                    </div>
+                    {showDirectCorrect && correctOpt && (
+                      <div className="text-sm text-emerald-200 font-semibold flex items-center gap-1.5 flex-wrap">
+                        <span>Respuesta correcta:</span>
+                        <ContentRenderer content={correctOpt.content} tight={true} />
+                      </div>
+                    )}
+                    <div className="text-sm text-slate-200 leading-relaxed">
+                      {currentQuestion.explanation ? (
+                        <ContentRenderer content={currentQuestion.explanation} tight={true} />
+                      ) : (
+                        <span>
+                          {showDirectCorrect
+                            ? "Esta pregunta no tiene explicación adicional registrada."
+                            : "La respuesta correcta está resaltada en verde arriba."}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </>
           )}
         </div>
@@ -3004,7 +3134,7 @@ const ActiveQuiz = () => {
             <span className="hidden sm:inline">Anterior</span>
           </Button>
 
-          {/* Centro: Botones de Pista y Explicación (Sutil, elegante y discreto) */}
+          {/* Centro: Botones de Pista y Explicación (o Clave Docente en Modo Espectador) */}
           <div
             className={`flex items-center gap-2.5 z-10 ${
               session?.canReport
@@ -3012,28 +3142,47 @@ const ActiveQuiz = () => {
                 : 'absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2'
             }`}
           >
-            <Button
-              variant="outline"
-              className={`flex items-center border-yellow-500/50 text-yellow-400 bg-yellow-500/5 hover:bg-yellow-500 hover:text-slate-900 hover:shadow-[0_0_25px_rgba(234,179,8,0.6)] transition-all duration-300 scale-100 hover:scale-105 h-10 px-3 sm:px-4 ${
-                isReadOnly
-                  ? 'opacity-50 cursor-not-allowed hover:bg-yellow-500/5 hover:text-yellow-400 hover:scale-100 hover:shadow-none'
-                  : ''
-              }`}
-              onClick={() => {
-                if (isReadOnly) {
-                  toast({
-                    title: 'Función de Estudiante',
-                    description: 'Solo tu hij@ puede ver las pistas.',
-                    variant: 'default',
-                  });
-                } else {
-                  setIsHintDialogOpen(true);
-                }
-              }}
-            >
-              <Lightbulb className="sm:mr-2 h-4 w-4" />
-              <span className="hidden sm:inline">Pista</span>
-            </Button>
+            {isTeacherSpectator ? (
+              <Button
+                variant="outline"
+                onClick={() => setShowTeacherAnswerKey((prev) => !prev)}
+                className={cn(
+                  "flex items-center h-10 px-3 sm:px-4 transition-all duration-200 font-semibold",
+                  showTeacherAnswerKey
+                    ? "border-emerald-400/70 text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25"
+                    : "border-indigo-400/45 text-indigo-300 bg-indigo-500/10 hover:bg-indigo-500/20 hover:text-white"
+                )}
+              >
+                <KeyRound className="sm:mr-2 h-4 w-4" />
+                <span className="hidden sm:inline">
+                  {showTeacherAnswerKey ? 'Ocultar clave' : 'Ver clave y explicación'}
+                </span>
+                <span className="sm:hidden">{showTeacherAnswerKey ? 'Ocultar' : 'Clave'}</span>
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                className={`flex items-center border-yellow-500/50 text-yellow-400 bg-yellow-500/5 hover:bg-yellow-500 hover:text-slate-900 hover:shadow-[0_0_25px_rgba(234,179,8,0.6)] transition-all duration-300 scale-100 hover:scale-105 h-10 px-3 sm:px-4 ${
+                  isReadOnly
+                    ? 'opacity-50 cursor-not-allowed hover:bg-yellow-500/5 hover:text-yellow-400 hover:scale-100 hover:shadow-none'
+                    : ''
+                }`}
+                onClick={() => {
+                  if (isReadOnly) {
+                    toast({
+                      title: 'Función de Estudiante',
+                      description: 'Solo tu hij@ puede ver las pistas.',
+                      variant: 'default',
+                    });
+                  } else {
+                    setIsHintDialogOpen(true);
+                  }
+                }}
+              >
+                <Lightbulb className="sm:mr-2 h-4 w-4" />
+                <span className="hidden sm:inline">Pista</span>
+              </Button>
+            )}
 
             {/* Botón de Explicación/Procedimiento: Sutil y discreto al lado de Pista, visible solo tras responder */}
             {answeredQuestions[currentQuestionIndex] && (() => {
@@ -3134,10 +3283,14 @@ const ActiveQuiz = () => {
             <Button
               onClick={handleNextQuestion}
               disabled={isNavigating || isEditing || (
-                !answeredQuestions[currentQuestionIndex] &&
-                selectedAnswerId === null &&
-                (progress?.responseMode !== 'direct_input' || !directResponse.trim()) &&
-                (currentQuestion.type !== 'text' || !textAnswers[currentQuestion.id]?.trim())
+                isTeacherSpectator
+                  ? currentQuestionIndex >= (questions?.length || 0) - 1
+                  : (
+                      !answeredQuestions[currentQuestionIndex] &&
+                      selectedAnswerId === null &&
+                      (progress?.responseMode !== 'direct_input' || !directResponse.trim()) &&
+                      (currentQuestion.type !== 'text' || !textAnswers[currentQuestion.id]?.trim())
+                    )
               )}
               className="theme-quiz-next-btn bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white border-none shadow-lg shadow-blue-500/20 h-10 px-4 sm:px-6"
             >
@@ -3145,7 +3298,7 @@ const ActiveQuiz = () => {
                 'Procesando...'
               ) : (
                 <>
-                  {(currentQuestionIndex >= (questions?.length || 0) - 1) || (Object.keys(answeredQuestions).length === (questions?.length || 0)) || (Object.keys(answeredQuestions).length === (questions?.length || 0) - 1 && !answeredQuestions[currentQuestionIndex]) ? 'Finalizar' : 'Siguiente'}
+                  {!isTeacherSpectator && ((currentQuestionIndex >= (questions?.length || 0) - 1) || (Object.keys(answeredQuestions).length === (questions?.length || 0)) || (Object.keys(answeredQuestions).length === (questions?.length || 0) - 1 && !answeredQuestions[currentQuestionIndex])) ? 'Finalizar' : 'Siguiente'}
                   <ArrowRight className="ml-2 h-4 w-4" />
                 </>
               )}
@@ -3162,7 +3315,7 @@ const ActiveQuiz = () => {
               console.log(`[PROGRESS] Clicked on question ${index}`);
               setCurrentQuestionIndex(index);
             }}
-            onQuestionLongPress={handleOpenResetDialog}
+            onQuestionLongPress={isReadOnly ? undefined : handleOpenResetDialog}
             disabled={false}
             correctAnswers={correctAnswers}
             responseMode={progress?.responseMode}
@@ -3553,6 +3706,68 @@ const ActiveQuiz = () => {
           onStopSharing={stopLiveSharing}
           quizTitle={quiz?.title || (isChiqui ? 'Repasito' : 'Cuestionario')}
         />
+
+        {/* ── Quick Assign to Classroom Dialog (Teacher Spectator) ───── */}
+        <Dialog open={isAssignDialogOpen} onOpenChange={setIsAssignDialogOpen}>
+          <DialogContent className="bg-slate-900 border-white/10 text-slate-100 max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-white">
+                <Users className="w-5 h-5 text-cyan-400" />
+                Asignar cuestionario a un grupo
+              </DialogTitle>
+              <DialogDescription className="text-slate-400">
+                Asigna <span className="text-slate-200 font-semibold">{quiz?.title}</span> a los estudiantes activos del grupo seleccionado.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4 py-2">
+              <div className="space-y-1.5">
+                <Label className="text-xs text-slate-300">Grupo</Label>
+                <Select value={assignClassroomId} onValueChange={setAssignClassroomId}>
+                  <SelectTrigger className="bg-slate-950/60 border-white/15 text-slate-100">
+                    <SelectValue placeholder="Selecciona un grupo..." />
+                  </SelectTrigger>
+                  <SelectContent className="bg-slate-900 border-white/15 text-slate-100">
+                    {teacherClassroomsList.map((cls: any) => (
+                      <SelectItem key={cls.id} value={String(cls.id)}>
+                        {cls.name} {cls.grade ? `(${cls.grade})` : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {teacherClassroomsList.length === 0 && (
+                  <p className="text-xs text-amber-300/80">
+                    Aún no tienes grupos creados. Crea uno desde tu Panel de Profesor.
+                  </p>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs text-slate-300">Modalidad de respuesta</Label>
+                <Select value={assignResponseMode} onValueChange={(v) => setAssignResponseMode(v as any)}>
+                  <SelectTrigger className="bg-slate-950/60 border-white/15 text-slate-100">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="bg-slate-900 border-white/15 text-slate-100">
+                    <SelectItem value="multiple_choice">Opción múltiple</SelectItem>
+                    <SelectItem value="direct_input">Respuesta directa (escribir)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setIsAssignDialogOpen(false)} className="text-slate-300">
+                Cancelar
+              </Button>
+              <Button
+                onClick={handleAssignQuizToClassroom}
+                disabled={!assignClassroomId || isAssigningQuiz}
+                className="bg-cyan-600 hover:bg-cyan-500 text-white"
+              >
+                {isAssigningQuiz ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
+                Asignar al grupo
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
       </div>
     </div>

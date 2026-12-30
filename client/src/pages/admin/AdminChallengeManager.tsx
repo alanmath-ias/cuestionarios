@@ -133,6 +133,17 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
         if (!isTeacherMode || preloadedClassroomRef.current) return;
         const params = new URLSearchParams(window.location.search);
         const cid = Number(params.get("classroomId"));
+        const qid = params.get("quizId");
+        const topicParam = params.get("topic");
+        if (qid && /^\d+$/.test(qid)) {
+            setQuizType('database');
+            setSelectedQuizId(qid);
+            if (topicParam && topicParam.trim()) {
+                setQuizSearch(topicParam.trim());
+            }
+        } else if (topicParam && topicParam.trim()) {
+            setAiTopic((prev) => prev || topicParam.trim());
+        }
         if (Number.isFinite(cid) && cid > 0) {
             preloadedClassroomRef.current = true;
             handleAddClassroomStudents(cid);

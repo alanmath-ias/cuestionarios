@@ -18,6 +18,7 @@ import {
   Clock,
   ChevronRight,
   GraduationCap,
+  Sparkles,
 } from "lucide-react";
 
 export default function TeacherDashboard() {
@@ -194,7 +195,18 @@ export default function TeacherDashboard() {
         </div>
 
         {/* Quick Actions */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+          <Link href="/teacher/class-assistant">
+            <Card className="bg-gradient-to-br from-indigo-950/75 to-slate-900 border-indigo-400/35 hover:border-indigo-300/70 transition cursor-pointer shadow-lg shadow-indigo-950/40">
+              <CardContent className="p-4 flex items-center gap-3">
+                <Sparkles className="h-6 w-6 text-indigo-300 shrink-0" />
+                <div>
+                  <div className="font-bold text-sm text-white">Asistente IA</div>
+                  <div className="text-[11px] text-indigo-200/80">Preparar clase</div>
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
           <Link href="/teacher/maps">
             <Card className="bg-gradient-to-br from-emerald-950/60 to-slate-900 border-emerald-500/20 hover:border-emerald-400/50 transition cursor-pointer">
               <CardContent className="p-4 flex items-center gap-3">
