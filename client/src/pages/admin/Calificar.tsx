@@ -42,7 +42,8 @@ type UserGroup = {
   reviewedCount: number;
 };
 
-const Calificar = () => {
+const Calificar = ({ mode = 'admin' }: { mode?: 'admin' | 'teacher' }) => {
+  const isTeacherMode = mode === 'teacher';
   const [submissions, setSubmissions] = useState<QuizSubmission[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
@@ -51,9 +52,10 @@ const Calificar = () => {
   useEffect(() => {
     const fetchSubmissions = async () => {
       try {
-        const res = await fetch("/api/admin/quiz-submissions", {
-          credentials: "include",
-        });
+        const res = await fetch(
+          isTeacherMode ? "/api/teacher/submissions" : "/api/admin/quiz-submissions",
+          { credentials: "include" }
+        );
         if (!res.ok) throw new Error(await res.text());
         const data = await res.json();
         setSubmissions(data);
@@ -64,13 +66,18 @@ const Calificar = () => {
     };
 
     fetchSubmissions();
-  }, []);
+  }, [isTeacherMode]);
 
   const markAsReviewed = async (progressId: number) => {
-    await fetch(`/api/quiz-submissions/${progressId}/reviewed`, {
-      method: 'PATCH',
-      credentials: 'include',
-    });
+    await fetch(
+      isTeacherMode
+        ? `/api/teacher/submissions/${progressId}/reviewed`
+        : `/api/quiz-submissions/${progressId}/reviewed`,
+      {
+        method: 'PATCH',
+        credentials: 'include',
+      }
+    );
 
     setSubmissions((prev) =>
       prev.map((s) =>
@@ -80,10 +87,15 @@ const Calificar = () => {
   };
 
   const handleDiscard = async (progressId: number) => {
-    await fetch(`/api/quiz-submissions/${progressId}`, {
-      method: 'DELETE',
-      credentials: 'include',
-    });
+    await fetch(
+      isTeacherMode
+        ? `/api/teacher/submissions/${progressId}`
+        : `/api/quiz-submissions/${progressId}`,
+      {
+        method: 'DELETE',
+        credentials: 'include',
+      }
+    );
 
     setSubmissions((prev) =>
       prev.filter((s) => s.progress && s.progress.id !== progressId)
@@ -97,10 +109,15 @@ const Calificar = () => {
 
     try {
       await Promise.all(toDelete.map(s =>
-        fetch(`/api/quiz-submissions/${s.progress.id}`, {
-          method: 'DELETE',
-          credentials: 'include',
-        })
+        fetch(
+          isTeacherMode
+            ? `/api/teacher/submissions/${s.progress.id}`
+            : `/api/quiz-submissions/${s.progress.id}`,
+          {
+            method: 'DELETE',
+            credentials: 'include',
+          }
+        )
       ));
 
       setSubmissions(prev =>
@@ -146,7 +163,7 @@ const Calificar = () => {
       <div className="max-w-6xl mx-auto">
         <div className="mb-8">
           {!selectedUserId ? (
-            <Link href="/admin">
+            <Link href={isTeacherMode ? "/teacher" : "/admin"}>
               <Button variant="ghost" className="mb-4 text-slate-400 hover:text-white hover:bg-white/5">
                 <ArrowLeft className="h-4 w-4 mr-2" />
                 Volver al Panel
@@ -273,7 +290,7 @@ const Calificar = () => {
                               className="flex-1 bg-blue-600 hover:bg-blue-700 text-white"
                               onClick={async () => {
                                 await markAsReviewed(submission.progress.id);
-                                setLocation(`/admin/review/${submission.progress.id}`);
+                                setLocation(`${isTeacherMode ? '/teacher' : '/admin'}/review/${submission.progress.id}`);
                               }}
                             >
                               Ver detalles
@@ -314,7 +331,7 @@ const Calificar = () => {
                           <div className="mt-4 flex gap-2">
                             <Button
                               className="flex-1 bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700"
-                              onClick={() => setLocation(`/admin/review/${submission.progress.id}`)}
+                              onClick={() => setLocation(`${isTeacherMode ? '/teacher' : '/admin'}/review/${submission.progress.id}`)}
                             >
                               Ver detalles
                             </Button>

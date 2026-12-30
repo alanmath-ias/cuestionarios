@@ -38,7 +38,16 @@ import { requireAuth } from "./middleware/requireAuth.js";
 import { DatabaseStorage } from './database-storage.js'; // Ruta ajustada para usar .js
 import { createSubscriptionPreference, getPayment, verifyMercadoPagoWebhookSignature } from './mercadopago.js';
 import { ensureFreshSubscriptionStatus } from './subscription-service.js';
-import { hasActiveSubscription, isUserPremium } from '../shared/subscription-utils.js';
+import {
+  resolveEffectivePremium,
+  createTrialTeacherProfile,
+  canTeacherManageStudent,
+  getTeacherProfileWithSchool,
+  getUserOriginMap,
+  isDateNotExpired,
+} from './teacher-service.js';
+import { hasPersonalActiveSubscription } from '../shared/subscription-utils.js';
+import { registerTeacherRoutes } from './teacher-routes.js';
 
 //fin chat gpt cuestionarios a usuarios
 
@@ -52,11 +61,13 @@ import crypto from "crypto";
 import passport from "passport";
 import { setupAuth } from "./auth.js";
 import { User as DrizzleUser } from "../shared/schema.js";
-import { sendWelcomeEmail, sendCertificateEmail, sendWeeklyParentReportEmail } from "./email-utils.js";
+import { sendWelcomeEmail, sendCertificateEmail, sendWeeklyParentReportEmail, sendTeacherSignupAdminEmail } from "./email-utils.js";
 import { buildWeeklyStudentReport } from "./weekly-report-service.js";
 import { generateAiQuizData, cleanAiJson } from "./ai-utils.js";
 import { DuelServer } from "./duel-server.js";
 import { setupLiveQuizRoutes } from "./live-quiz-server.js";
+import { hashPassword, verifyPassword, isPasswordHashed } from "./password-utils.js";
+import { authLoginLimiter, authRegisterLimiter, authForgotLimiter } from "./rate-limit.js";
 
 
 declare global {
@@ -131,6 +142,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.use("/api", apiRouter);
   setupLiveQuizRoutes(apiRouter);
+  // registerTeacherRoutes se monta después de definir requireAdmin (más abajo).
 
   // Background Tasks
   setInterval(() => {
@@ -206,8 +218,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   };
 
+  // Montar todas las rutas de Colegios, Profesores, Grupos y Mapas personalizados (Fases 1-5)
+  registerTeacherRoutes(apiRouter, requireAdmin, requireAuth);
+
   // Authentication endpoints
-  apiRouter.post("/auth/login", async (req: Request, res: Response) => {
+  apiRouter.post("/auth/login", authLoginLimiter, async (req: Request, res: Response) => {
     const { username, password } = req.body;
 
     if (!username || !password) {
@@ -217,18 +232,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const user = await storage.getUserByUsername(username);
 
-      if (!user || user.password !== password) {
+      if (!user || !verifyPassword(String(password), user.password)) {
         return res.status(401).json({ message: "Invalid credentials" });
+      }
+
+      // Transparently migrate legacy plaintext password to scrypt hash on successful login
+      if (!isPasswordHashed(user.password)) {
+        try {
+          await storage.updateUser(user.id, { password: hashPassword(String(password)) });
+        } catch (hashErr) {
+          console.error("Error upgrading password hash:", hashErr);
+        }
       }
 
       // Authenticate user
       req.session.userId = user.id;
 
       //const validRoles = ["admin", "user", "student"] as const;
-      const validRoles = ["admin", "user", "student", "parent"] as const;
+      const validRoles = ["admin", "user", "student", "parent", "teacher"] as const;
 
       if (validRoles.includes(user.role as any)) {
-        req.session.role = user.role as typeof validRoles[number];
+        req.session.role = user.role as any;
       } else {
         req.session.role = "student"; // o un valor por defecto
       }
@@ -243,12 +267,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
 
-  apiRouter.post("/auth/register", async (req: Request, res: Response) => {
+  apiRouter.post("/auth/register", authRegisterLimiter, async (req: Request, res: Response) => {
     try {
-      const { isParent, childName } = req.body;
+      const { isParent, isTeacher, institution, childName } = req.body;
       const userData = insertUserSchema.parse(req.body);
+      const cleanUsername = String(userData.username || "").trim().toLowerCase();
 
-      const existingUser = await storage.getUserByUsername(userData.username);
+      if (!cleanUsername || cleanUsername.length < 3) {
+        return res.status(400).json({ message: "El nombre de usuario debe tener al menos 3 caracteres" });
+      }
+      if (!userData.password || String(userData.password).length < 6) {
+        return res.status(400).json({ message: "La contraseña debe tener al menos 6 caracteres" });
+      }
+
+      const existingUser = await storage.getUserByUsername(cleanUsername);
       if (existingUser) {
         return res.status(400).json({ message: "Username already exists" });
       }
@@ -256,23 +288,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userCount = (await storage.getUsers()).length;
       const isFirstUser = userCount === 0;
 
-      // Determinamos el rol: admin si es el primero, parent si marcó la opción, de lo contrario student.
-      let assignedRole: string = "student";
+      // Seguridad: ignorar siempre req.body.role para impedir auto-registro como admin.
+      let safeRole: "admin" | "student" | "parent" | "teacher" = "student";
       if (isFirstUser) {
-        assignedRole = "admin";
+        safeRole = "admin";
+      } else if (isTeacher) {
+        safeRole = "teacher";
       } else if (isParent) {
-        assignedRole = "parent";
-      } else if (userData.role) {
-        assignedRole = userData.role;
+        safeRole = "parent";
       }
-
-      const validRoles = ["admin", "user", "student", "parent"] as const;
-      const safeRole = validRoles.includes(assignedRole as any)
-        ? assignedRole as typeof validRoles[number]
-        : "student";
 
       const userWithRole = {
         ...userData,
+        username: cleanUsername,
+        password: hashPassword(String(userData.password)),
         role: safeRole,
       };
 
@@ -324,9 +353,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
+      // Si es profesor independiente, crear perfil de prueba (14 días, 5 alumnos, 2 grupos, 2 materias) y alertar al admin
+      if (safeRole === 'teacher') {
+        await createTrialTeacherProfile(newUser.id, institution || null);
+        if (newUser.email || newUser.name) {
+          sendTeacherSignupAdminEmail({
+            teacherName: newUser.name || newUser.username,
+            username: newUser.username,
+            teacherEmail: newUser.email || "",
+            institution: institution || null,
+          }).catch((e) => console.error("Error sending teacher signup admin email:", e));
+        }
+      }
+
       // Auto login con validación de rol
       req.session.userId = newUser.id;
-      req.session.role = safeRole;
+      req.session.role = safeRole as any;
 
       // Force session save to prevent race conditions
       await new Promise<void>((resolve, reject) => {
@@ -357,7 +399,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Password Recovery
-  apiRouter.post("/auth/forgot-password", async (req: Request, res: Response) => {
+  apiRouter.post("/auth/forgot-password", authForgotLimiter, async (req: Request, res: Response) => {
     const { email, username } = req.body;
 
     if (!email || !username) {
@@ -449,10 +491,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Token expired" });
       }
 
-      // Update password
-      // Note: Storing as plain text to match existing system behavior. 
-      // TODO: Upgrade entire system to use hashed passwords.
-      await storage.updateUser(resetToken.userId, { password: newPassword });
+      if (String(newPassword).length < 6) {
+        return res.status(400).json({ message: "La nueva contraseña debe tener al menos 6 caracteres" });
+      }
+
+      // Store password securely hashed with scrypt
+      await storage.updateUser(resetToken.userId, { password: hashPassword(String(newPassword)) });
       await storage.deletePasswordResetToken(token);
 
       res.json({ message: "Password updated successfully" });
@@ -477,6 +521,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const freshUser = await ensureFreshSubscriptionStatus(user);
+      const effective = await resolveEffectivePremium(freshUser);
+      const teacherProfile = freshUser.role === 'teacher' ? await getTeacherProfileWithSchool(freshUser.id) : null;
 
       // Return user without password but WITH role and tourStatus
       const { password: _, ...userWithoutPassword } = freshUser;
@@ -485,7 +531,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         role: freshUser.role,
         hintCredits: freshUser.hintCredits,
         tourStatus: freshUser.tourStatus || {},
-        isPremium: isUserPremium(freshUser),
+        isPremium: effective.isPremium,
+        effectivePremium: effective.isPremium,
+        premiumSource: effective.premiumSource,
+        premiumSponsorName: effective.premiumSponsorName,
+        teacherProfile,
         isImpersonating: !!req.session.originalAdminId
       });
     } catch (error) {
@@ -505,6 +555,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user) return res.status(404).json({ message: "User not found" });
 
       const freshUser = await ensureFreshSubscriptionStatus(user);
+      const effective = await resolveEffectivePremium(freshUser);
+      const teacherProfile = freshUser.role === 'teacher' ? await getTeacherProfileWithSchool(freshUser.id) : null;
 
       const { password: _, ...userWithoutPassword } = freshUser;
       res.json({
@@ -512,7 +564,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         role: freshUser.role,
         hintCredits: freshUser.hintCredits,
         tourStatus: freshUser.tourStatus || {},
-        isPremium: isUserPremium(freshUser),
+        isPremium: effective.isPremium,
+        effectivePremium: effective.isPremium,
+        premiumSource: effective.premiumSource,
+        premiumSponsorName: effective.premiumSponsorName,
+        teacherProfile,
         isImpersonating: !!req.session.originalAdminId
       });
     } catch (error) {
@@ -802,12 +858,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Award variable bonus credits for node or family completion
   apiRouter.post("/user/award-bonus", async (req: Request, res: Response) => {
     const userId = req.session.userId;
-    const { credits, reason, nodeId, familyId, categoryId } = req.body;
+    const { credits, reason, nodeId, familyId } = req.body;
 
     if (!userId) {
       return res.status(401).json({ message: "Not authenticated" });
     }
-    if (credits === undefined || credits === null || credits < 0) {
+    const allowedReasons = new Set(["quiz_completed", "node_completed", "family_completed"]);
+    if (!reason || !allowedReasons.has(String(reason))) {
+      return res.status(400).json({ message: "Invalid bonus reason" });
+    }
+    const numericCredits = Number(credits);
+    if (!Number.isFinite(numericCredits) || numericCredits < 0) {
       return res.status(400).json({ message: "credits must be a non-negative number" });
     }
 
@@ -826,26 +887,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const tourStatus = (user.tourStatus as any) || {};
       const awardedNodes = { ...(tourStatus.awardedNodes || {}) };
       const awardedUnits = { ...(tourStatus.awardedUnits || {}) };
+      let cappedCredits = Math.floor(numericCredits);
 
       if (reason === 'family_completed') {
-        if (familyId && awardedUnits[familyId]) {
+        if (!familyId || typeof familyId !== 'string') {
+          return res.status(400).json({ message: "familyId is required" });
+        }
+        if (awardedUnits[familyId]) {
           const { password: _, ...userWithoutPassword } = user;
           return res.json({ ...userWithoutPassword, bonusAwarded: 0, alreadyClaimed: true });
         }
-        if (familyId) {
-          awardedUnits[familyId] = true;
-        }
+        awardedUnits[familyId] = true;
+        cappedCredits = Math.min(cappedCredits, 700);
       } else if (reason === 'node_completed') {
-        if (nodeId && awardedNodes[nodeId]) {
+        if (!nodeId || typeof nodeId !== 'string') {
+          return res.status(400).json({ message: "nodeId is required" });
+        }
+        if (awardedNodes[nodeId]) {
           const { password: _, ...userWithoutPassword } = user;
           return res.json({ ...userWithoutPassword, bonusAwarded: 0, alreadyClaimed: true });
         }
-        if (nodeId) {
-          awardedNodes[nodeId] = true;
-        }
+        awardedNodes[nodeId] = true;
+        cappedCredits = Math.min(cappedCredits, 250);
       }
 
-      const newCredits = (user.hintCredits || 0) + credits;
+      const newCredits = (user.hintCredits || 0) + cappedCredits;
       const updatedUser = await storage.updateUser(userId, {
         hintCredits: newCredits,
         tourStatus: {
@@ -855,14 +921,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       });
       const { password: _, ...userWithoutPassword } = updatedUser;
-      res.json({ ...userWithoutPassword, bonusAwarded: credits, reason: reason || 'completion_bonus' });
+      res.json({ ...userWithoutPassword, bonusAwarded: cappedCredits, reason });
     } catch (error) {
       console.error("Error awarding bonus credits:", error);
       res.status(500).json({ message: "Error awarding bonus credits" });
     }
   });
 
-  apiRouter.post("/admin/simulate-complete-map", async (req: Request, res: Response) => {
+  apiRouter.post("/admin/simulate-complete-map", requireAdmin, async (req: Request, res: Response) => {
     const userId = req.session.userId;
     const { categoryId } = req.body;
 
@@ -1047,13 +1113,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const freshUser = await ensureFreshSubscriptionStatus(user);
+      const effective = await resolveEffectivePremium(freshUser);
+      const teacherProfile = freshUser.role === 'teacher' ? await getTeacherProfileWithSchool(freshUser.id) : null;
 
       // Return user without password
       const { password: _, ...userWithoutPassword } = freshUser;
       res.json({
         ...userWithoutPassword,
         tourStatus: freshUser.tourStatus || {},
-        isPremium: isUserPremium(freshUser),
+        isPremium: effective.isPremium,
+        effectivePremium: effective.isPremium,
+        premiumSource: effective.premiumSource,
+        premiumSponsorName: effective.premiumSponsorName,
+        teacherProfile,
         isImpersonating: !!req.session.originalAdminId
       });
     } catch (error) {
@@ -1112,7 +1184,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Free users: max 1 category
       // Subscribed users: unlimited
       const freshUser = await ensureFreshSubscriptionStatus(user);
-      const isSubscribed = hasActiveSubscription(freshUser);
+      const effective = await resolveEffectivePremium(freshUser);
+      const isSubscribed = effective.isPremium;
 
       if (!isSubscribed && categoryIds.length > 1) {
         return res.status(403).json({
@@ -1216,8 +1289,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!currentPassword) {
           return res.status(400).json({ message: "Debes ingresar tu contraseña actual" });
         }
-        // Verify current password (Plain text as per current system)
-        if (user.password !== currentPassword) {
+        // Verify current password (supports scrypt hash & legacy plaintext)
+        if (!verifyPassword(String(currentPassword), user.password)) {
           return res.status(400).json({ message: "La contraseña actual es incorrecta" });
         }
         if (newPassword.length < 6) {
@@ -1244,7 +1317,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const updateData: any = {};
       if (username) updateData.username = username;
       if (email) updateData.email = email;
-      if (newPassword) updateData.password = newPassword;
+      if (newPassword) updateData.password = hashPassword(String(newPassword));
       if (tourStatus && typeof tourStatus === 'object') {
         const currentTour = (user.tourStatus && typeof user.tourStatus === 'object')
           ? (user.tourStatus as Record<string, any>)
@@ -2478,16 +2551,109 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
         })
         .from(parents);
       const parentByUserId = new Map(parentRows.map((p) => [p.userId, p]));
+      const { studentOrigins, teacherOrigins } = await getUserOriginMap();
 
+      const now = new Date();
       const safeUsers = usersList.map((user) => {
         const { password: _, ...userWithoutPassword } = user;
         const pRow = parentByUserId.get(user.id);
+        const sOrig = studentOrigins.get(user.id);
+        const tOrig = teacherOrigins.get(user.id);
+
+        let originType: "admin" | "school_teacher" | "independent_teacher" | "school_student" | "teacher_student" | "direct_parent" | "direct_student" = "direct_student";
+        let originLabel = "Estudiante particular";
+        let schoolId: number | null = null;
+        let schoolName: string | null = null;
+        let teacherId: number | null = null;
+        let teacherName: string | null = null;
+        let classroomNames: string[] = [];
+
+        if (user.role === "admin") {
+          originType = "admin";
+          originLabel = "Administrador";
+        } else if (user.role === "teacher") {
+          if (tOrig?.school_id) {
+            originType = "school_teacher";
+            schoolId = Number(tOrig.school_id);
+            schoolName = tOrig.school_name || null;
+            originLabel = schoolName ? `Profesor (${schoolName})` : "Profesor de colegio";
+          } else {
+            originType = "independent_teacher";
+            originLabel = "Profesor independiente";
+          }
+        } else if (user.role === "parent") {
+          originType = "direct_parent";
+          originLabel = "Padre de familia";
+        } else if (sOrig) {
+          classroomNames = sOrig.classroomNames || [];
+          schoolId = sOrig.schoolId;
+          schoolName = sOrig.schoolName;
+          teacherId = sOrig.teacherId;
+          teacherName = sOrig.teacherName;
+          if (sOrig.schoolId) {
+            originType = "school_student";
+            originLabel = sOrig.schoolName ? `Colegio: ${sOrig.schoolName}` : "Alumno de colegio";
+          } else if (sOrig.teacherId) {
+            originType = "teacher_student";
+            originLabel = sOrig.teacherName ? `Profe: ${sOrig.teacherName}` : "Alumno de profesor";
+          }
+        }
+
+        // Compute effectivePremium synchronously in memory (avoids N+1 DB queries)
+        let effectivePremium = false;
+        let premiumSource: "admin" | "personal" | "school" | "teacher" | null = null;
+        let premiumSponsorName: string | null = null;
+
+        if (user.role === "admin") {
+          effectivePremium = true;
+          premiumSource = "admin";
+          premiumSponsorName = "AlanMath Admin";
+        } else if (hasPersonalActiveSubscription(user, now)) {
+          effectivePremium = true;
+          premiumSource = "personal";
+        } else if (user.role === "teacher" && tOrig && tOrig.is_active !== false) {
+          if (tOrig.school_id) {
+            if (tOrig.school_status === "active" && isDateNotExpired(tOrig.school_end_date, now)) {
+              effectivePremium = true;
+              premiumSource = "school";
+              premiumSponsorName = tOrig.school_name || "Colegio";
+            }
+          } else if (
+            (tOrig.subscription_status === "active" || tOrig.subscription_status === "trial") &&
+            isDateNotExpired(tOrig.subscription_end_date, now)
+          ) {
+            effectivePremium = true;
+            premiumSource = "teacher";
+            premiumSponsorName =
+              tOrig.subscription_status === "trial" ? "Prueba Docente (14 días)" : "Licencia Docente";
+          }
+        } else if (sOrig?.sponsoredBySchool) {
+          effectivePremium = true;
+          premiumSource = "school";
+          premiumSponsorName = sOrig.sponsoredBySchool;
+        } else if (sOrig?.sponsoredByTeacher) {
+          effectivePremium = true;
+          premiumSource = "teacher";
+          premiumSponsorName = sOrig.sponsoredByTeacher;
+        }
+
         return {
           ...userWithoutPassword,
           weeklyReportEnabled: pRow ? Boolean(pRow.weeklyReportEnabled) : false,
           parentChildId: pRow?.childId ?? null,
           lastWeeklyReportAt: pRow?.lastWeeklyReportAt ?? null,
           hasParentRecord: Boolean(pRow),
+          originType,
+          originLabel,
+          schoolId,
+          schoolName,
+          teacherId,
+          teacherName,
+          classroomNames,
+          isSchoolCoordinator: Boolean(tOrig?.is_school_coordinator),
+          effectivePremium,
+          premiumSource,
+          premiumSponsorName,
         };
       });
       res.json(safeUsers);
@@ -2647,37 +2813,6 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
 
       res.status(200).json({ message: "Logged out successfully" });
     });
-  });
-
-  // Endpoint temporal para actualizar el rol del usuario
-  apiRouter.post("/auth/make-admin", async (req: Request, res: Response) => {
-    const userId = req.session.userId;
-
-    if (!userId) {
-      return res.status(401).json({ message: "Authentication required" });
-    }
-
-    try {
-      const user = await storage.getUser(userId);
-
-      if (!user) {
-        return res.status(404).json({ message: "User not found" });
-      }
-
-      // Actualizar el rol del usuario
-      await storage.updateUser(userId, { role: 'admin' });
-
-      const updatedUser = await storage.getUser(userId);
-      const { password: _, ...userWithoutPassword } = updatedUser!;
-
-      res.json({
-        message: "Usuario promovido a administrador",
-        user: userWithoutPassword
-      });
-    } catch (error) {
-      console.error("Error actualizando rol de usuario:", error);
-      res.status(500).json({ message: "Error al actualizar el rol" });
-    }
   });
 
   // Admin Send Email Endpoint
@@ -3824,10 +3959,22 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
 
 
   // Quizzes endpoints
-  apiRouter.get("/quizzes", async (_req: Request, res: Response) => {
+  apiRouter.get("/quizzes", async (req: Request, res: Response) => {
     try {
-      const quizzes = await storage.getQuizzes();
-      res.json(quizzes);
+      const allQuizzes = await storage.getQuizzes();
+      const userId = req.session?.userId;
+      if (userId) {
+        const actor = await storage.getUser(userId);
+        if (actor?.role === "admin") {
+          return res.json(allQuizzes);
+        }
+      }
+      const visible = allQuizzes.filter((q: any) =>
+        Boolean(q.isPublic) ||
+        q.createdByUserId == null ||
+        (userId != null && Number(q.createdByUserId) === Number(userId))
+      );
+      res.json(visible);
     } catch (error) {
       console.error("Quizzes fetch error:", error);
       res.status(500).json({ message: "Error fetching quizzes" });
@@ -4546,6 +4693,11 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
           if (!parentChild || parentChild.id !== targetUserId) {
             return res.status(403).json({ message: "Not authorized to view this student's progress" });
           }
+        } else if (user?.role === 'teacher') {
+          const allowed = await canTeacherManageStudent(userId, targetUserId!);
+          if (!allowed) {
+            return res.status(403).json({ message: "Not authorized to view this student's progress" });
+          }
         } else if (user?.role !== 'admin') {
           return res.status(403).json({ message: "Not authorized" });
         }
@@ -4992,7 +5144,8 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
       }
 
       const freshUser = await ensureFreshSubscriptionStatus(user);
-      const isPremium = isUserPremium(freshUser);
+      const effective = await resolveEffectivePremium(freshUser);
+      const isPremium = effective.isPremium;
       if (!isPremium) {
         return res.status(403).json({
           message: "Las explicaciones detalladas son exclusivas para usuarios con suscripción Premium activa",
@@ -5110,7 +5263,8 @@ Ejemplo de formato:
       }
 
       const freshUser = await ensureFreshSubscriptionStatus(user);
-      const isPremium = isUserPremium(freshUser);
+      const effective = await resolveEffectivePremium(freshUser);
+      const isPremium = effective.isPremium;
       if (!isPremium) {
         return res.status(403).json({
           message: "El Tutor IA contextual es exclusivo para usuarios con suscripción Premium activa.",
@@ -5484,6 +5638,20 @@ REGLAS ESTRICTAS:
         console.log(`[DEBUG] Fetching progress ${progressId} for admin`);
         progress = await storage.getStudentProgressById(progressId);
         console.log(`[DEBUG] Progress found:`, progress ? "Yes" : "No");
+      } else if (userRole === "teacher") {
+        const candidate = await storage.getStudentProgressById(progressId);
+        if (!candidate) {
+          return res.status(404).json({ message: "Progress not found" });
+        }
+        if (candidate.userId === userId) {
+          progress = candidate;
+        } else {
+          const allowed = await canTeacherManageStudent(userId, candidate.userId);
+          if (!allowed) {
+            return res.status(403).json({ message: "Not authorized to view these results" });
+          }
+          progress = candidate;
+        }
       } else if (userRole === "parent" && childId) {
         // Verificar que el childId pertenece al padre autenticado
         const parentChild = await storage.getChildByParentId(userId);
@@ -5677,7 +5845,7 @@ REGLAS ESTRICTAS:
     }
   });
 
-  apiRouter.put("/users/:userId/categories", async (req: Request, res: Response) => {
+  apiRouter.put("/users/:userId/categories", requireAdmin, async (req: Request, res: Response) => {
     const userId = parseInt(req.params.userId);
     const { categoryIds } = req.body;
     //console.log("🧪 userId recibido2:", req.params.userId, "➡️ convertido a:", userId);
@@ -7139,7 +7307,7 @@ REGLAS ESTRICTAS:
   });
 
   //y ahora Calificaciones pide los datos anteriormente creados:
-  app.get("/api/admin/quiz-submissions", async (req, res) => {
+  app.get("/api/admin/quiz-submissions", requireAdmin, async (req, res) => {
     try {
       const submissions = await storage.getQuizSubmissionsForAdmin(); // Lo implementamos en storage
       res.json(submissions);
@@ -7150,7 +7318,7 @@ REGLAS ESTRICTAS:
   });
 
   // Update user categories
-  app.put("/api/admin/users/:userId/categories", async (req, res) => {
+  app.put("/api/admin/users/:userId/categories", requireAdmin, async (req, res) => {
     const userId = parseInt(req.params.userId);
     const { categoryIds } = req.body;
 
@@ -7167,7 +7335,7 @@ REGLAS ESTRICTAS:
     }
   });
   //recoge todo lo que debe calificar y lo lleva al componente calificaciones
-  app.get("/api/quiz-submissions", async (req, res) => {
+  app.get("/api/quiz-submissions", requireAdmin, async (req, res) => {
     try {
       const submissions = await storage.getAllQuizSubmissions();
       res.status(200).json(submissions);
@@ -7180,6 +7348,10 @@ REGLAS ESTRICTAS:
   //retroalimentacion por medio de un prompt
   // En routes.ts
   app.post("/api/quiz-feedback", async (req, res) => {
+    const sessionUserId = (req.session as any)?.userId;
+    if (!sessionUserId) {
+      return res.status(401).json({ error: "No autenticado" });
+    }
     const { progressId, text } = req.body;
 
     if (!progressId || !text) {
@@ -7187,6 +7359,16 @@ REGLAS ESTRICTAS:
     }
 
     try {
+      const actor = await storage.getUser(sessionUserId);
+      if (!actor || (actor.role !== "admin" && actor.role !== "teacher")) {
+        return res.status(403).json({ error: "No autorizado para enviar retroalimentación" });
+      }
+      if (actor.role === "teacher") {
+        const prog = await storage.getStudentProgressById(Number(progressId));
+        if (!prog) return res.status(404).json({ error: "Progreso no encontrado" });
+        const allowed = await canTeacherManageStudent(actor.id, prog.userId);
+        if (!allowed) return res.status(403).json({ error: "No autorizado para calificar a este estudiante" });
+      }
       await storage.saveQuizFeedback({ progressId, text });
       res.status(200).json({ success: true });
     } catch (error) {
@@ -7204,7 +7386,25 @@ REGLAS ESTRICTAS:
       return res.status(400).json({ error: "ID de progreso inválido" });
     }
 
+    const sessionUserId = (req.session as any)?.userId;
+    if (!sessionUserId) {
+      return res.status(401).json({ error: "No autenticado" });
+    }
+
     try {
+      const actor = await storage.getUser(sessionUserId);
+      const prog = await storage.getStudentProgressById(id);
+      if (actor && prog && actor.role !== "admin") {
+        if (actor.role === "teacher") {
+          const allowed = prog.userId === actor.id || (await canTeacherManageStudent(actor.id, prog.userId));
+          if (!allowed) return res.status(403).json({ error: "No autorizado" });
+        } else if (actor.role === "parent") {
+          const child = await storage.getChildByParentId(actor.id);
+          if (!child || child.id !== prog.userId) return res.status(403).json({ error: "No autorizado" });
+        } else if (prog.userId !== actor.id) {
+          return res.status(403).json({ error: "No autorizado" });
+        }
+      }
       const feedback = await storage.getQuizFeedback(id);
       res.status(200).json(feedback);
     } catch (error) {
@@ -7215,22 +7415,35 @@ REGLAS ESTRICTAS:
 
   //Notificaciones y borrado en las card:
   // PATCH: Marcar como revisado
-  app.patch('/api/quiz-submissions/:progressId/reviewed', async (req: ExpressRequest, res: Response) => {
+  app.patch('/api/quiz-submissions/:progressId/reviewed', requireAdmin, async (req: ExpressRequest, res: Response) => {
     const progressId = Number(req.params.progressId);
     await storage.markSubmissionAsReviewed(progressId);
     res.json({ success: true });
   });
 
-  // Marcar como leído por el estudiante
-  app.patch('/api/quiz-submissions/:progressId/read', async (req: ExpressRequest, res: Response) => {
+  // Marcar como leído por el estudiante (o admin)
+  app.patch('/api/quiz-submissions/:progressId/read', requireAuth, async (req: ExpressRequest, res: Response) => {
     const progressId = Number(req.params.progressId);
-    await storage.markSubmissionAsReadByStudent(progressId);
-    res.json({ success: true });
+    const actorId = (req.session as any)?.userId;
+    if (isNaN(progressId)) return res.status(400).json({ error: "ID inválido" });
+    try {
+      const actor = await storage.getUser(actorId);
+      const progress = await storage.getStudentProgressById(progressId);
+      if (!progress) return res.status(404).json({ error: "Progreso no encontrado" });
+      if (!actor || (actor.role !== "admin" && progress.userId !== actor.id)) {
+        return res.status(403).json({ error: "No autorizado" });
+      }
+      await storage.markSubmissionAsReadByStudent(progressId);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error marking submission read:", error);
+      res.status(500).json({ error: "Error interno" });
+    }
   });
 
 
   // DELETE /api/quiz-submissions/:progressId
-  app.delete('/api/quiz-submissions/:progressId', async (req: ExpressRequest, res: Response) => {
+  app.delete('/api/quiz-submissions/:progressId', requireAdmin, async (req: ExpressRequest, res: Response) => {
     const progressId = Number(req.params.progressId);
     await storage.deleteSubmissionByProgressId(progressId);
     res.json({ success: true });
@@ -7304,7 +7517,7 @@ REGLAS ESTRICTAS:
 
   //Apis para dashboard admin:
 
-  app.get('/api/admin/dashboard-kpis', async (req, res) => {
+  app.get('/api/admin/dashboard-kpis', requireAdmin, async (req, res) => {
     try {
       const storage = new DatabaseStorage(db);
 
@@ -7321,7 +7534,7 @@ REGLAS ESTRICTAS:
   });
 
 
-  app.get('/api/admin/recent-pending-submissions', async (req, res) => {
+  app.get('/api/admin/recent-pending-submissions', requireAdmin, async (req, res) => {
     try {
       const storage = new DatabaseStorage(db);
       const submissions = await storage.getRecentPendingSubmissions();
@@ -7332,7 +7545,7 @@ REGLAS ESTRICTAS:
     }
   });
 
-  app.get('/api/admin/user-progress-summary', async (req, res) => {
+  app.get('/api/admin/user-progress-summary', requireAdmin, async (req, res) => {
     try {
       const storage = new DatabaseStorage(db);
       const data = await storage.getUserProgressSummary();
@@ -7343,7 +7556,7 @@ REGLAS ESTRICTAS:
     }
   });
 
-  app.get('/api/admin/students-at-risk', async (req, res) => {
+  app.get('/api/admin/students-at-risk', requireAdmin, async (req, res) => {
     try {
       const storage = new DatabaseStorage(db);
       const limit = req.query.limit ? parseInt(req.query.limit as string) : 5;
@@ -7355,7 +7568,7 @@ REGLAS ESTRICTAS:
     }
   });
 
-  app.get('/api/admin/student-history/:userId/:subcategoryId', async (req, res) => {
+  app.get('/api/admin/student-history/:userId/:subcategoryId', requireAdmin, async (req, res) => {
     try {
       const storage = new DatabaseStorage(db);
       const userId = parseInt(req.params.userId);
@@ -7373,7 +7586,7 @@ REGLAS ESTRICTAS:
     }
   });
 
-  app.get('/api/admin/recent-activity', async (req, res) => {
+  app.get('/api/admin/recent-activity', requireAdmin, async (req, res) => {
     try {
       const storage = new DatabaseStorage(db);
       const limit = req.query.limit ? parseInt(req.query.limit as string) : 10;
@@ -7569,10 +7782,15 @@ REGLAS ESTRICTAS:
   });
 
   // Get user categories
-  app.get("/api/users/:userId/categories", async (req, res) => {
+  app.get("/api/users/:userId/categories", requireAuth, async (req, res) => {
     const userId = parseInt(req.params.userId);
     if (isNaN(userId)) return res.status(400).json({ error: "Invalid user ID" });
+    const actorId = (req.session as any)?.userId;
     try {
+      const actor = await storage.getUser(actorId);
+      if (!actor || (actor.role !== "admin" && actor.id !== userId)) {
+        return res.status(403).json({ error: "No autorizado" });
+      }
       const categories = await storage.getCategoriesByUserId(userId);
       res.json(categories);
     } catch (error) {
@@ -7582,7 +7800,7 @@ REGLAS ESTRICTAS:
   });
 
   // Update user categories (matching frontend expectation)
-  app.put("/api/users/:userId/categories", async (req, res) => {
+  app.put("/api/users/:userId/categories", requireAdmin, async (req, res) => {
     const userId = parseInt(req.params.userId);
     const { categoryIds } = req.body;
     if (isNaN(userId) || !Array.isArray(categoryIds)) return res.status(400).json({ error: "Invalid input" });
@@ -7658,43 +7876,6 @@ REGLAS ESTRICTAS:
     } catch (error) {
       console.error("Stop impersonation error:", error);
       res.status(500).json({ message: "Internal server error" });
-    }
-  });
-
-  // Promote AI Quiz to official map
-  app.patch("/api/admin/quizzes/:id/promote", async (req, res) => {
-    if (!req.user || (req.user as any).role !== 'admin') return res.sendStatus(403);
-
-    const { id } = req.params;
-    const { categoryId, subcategoryId } = req.body;
-
-    if (!categoryId || !subcategoryId) {
-      return res.status(400).send("Falta categoría o subcategoría");
-    }
-
-    try {
-      const quizId = parseInt(id);
-      
-      // Update the quiz status
-      const [updatedQuiz] = await db
-        .update(quizzes)
-        .set({
-          categoryId: parseInt(categoryId),
-          subcategoryId: parseInt(subcategoryId),
-          isPublic: true
-        })
-        .where(eq(quizzes.id, quizId))
-        .returning();
-
-      if (!updatedQuiz) return res.status(404).send("Cuestionario no encontrado");
-
-      // Count questions and update totalQuestions for the map to display it correctly
-      const totalQuestions = await storage.getQuestionsByQuiz(quizId).then(qs => qs.length);
-      await db.update(quizzes).set({ totalQuestions }).where(eq(quizzes.id, quizId));
-
-      res.json(updatedQuiz);
-    } catch (error: any) {
-      res.status(500).send(error.message);
     }
   });
 

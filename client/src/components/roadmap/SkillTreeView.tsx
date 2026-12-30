@@ -71,13 +71,20 @@ interface SkillTreeViewProps {
     nodeMappings?: any[]; // Dynamic content overrides
     allQuizzesForAdmin?: any[]; // For inviting quizzes from other categories
     gradeLevel?: string | null;
+    mapOverlay?: {
+        hasOverlay?: boolean;
+        hiddenNodeIds: string[];
+        requiredNodeIds: string[];
+        customNodeQuizzes: Record<string, number[]>;
+        customQuizzesMeta?: any[];
+    } | null;
 }
 
 export const SkillTreeView = React.memo(function SkillTreeView({ 
     nodes, progressMap, onNodeClick, title, description, 
     allQuizzes = [], isAdmin = false, subcategories = [], 
     categoryId, nodeMappings = [], allQuizzesForAdmin = [],
-    gradeLevel = null
+    gradeLevel = null, mapOverlay = null
 }: SkillTreeViewProps) {
     const { session } = useSession();
     const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(null);
@@ -2299,6 +2306,8 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                             const isLocked = status === 'locked' && !node.id.endsWith('mastery');
 
                                             const isHighlighted = highlightedSet.has(node.id);
+                                            const isOverlayHidden = !!mapOverlay?.hiddenNodeIds?.includes(node.id);
+                                            const isOverlayRequired = !!mapOverlay?.requiredNodeIds?.includes(node.id);
 
                                             return (
                                                 <Tooltip key={node.id}>
@@ -2347,9 +2356,21 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                         <div
                                                             className={cn(
                                                                 "relative group rounded-3xl transition-all duration-200",
+                                                                isOverlayHidden && "opacity-30 grayscale",
+                                                                isOverlayRequired && "ring-2 ring-amber-400 ring-offset-2 ring-offset-slate-950/80 shadow-[0_0_24px_rgba(251,191,36,0.45)]",
                                                                 isExamBuilderMode && selectedExamNodeIds.includes(node.id) && "ring-4 ring-amber-400 ring-offset-4 ring-offset-slate-950/90 shadow-[0_0_30px_rgba(245,158,11,0.65)] scale-105"
                                                             )}
                                                         >
+                                                            {isOverlayRequired && (
+                                                                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-40 whitespace-nowrap px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black shadow-lg pointer-events-none">
+                                                                    ★ Meta del Profe
+                                                                </div>
+                                                            )}
+                                                            {isOverlayHidden && !isOverlayRequired && (
+                                                                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-40 whitespace-nowrap px-2 py-0.5 rounded-full bg-slate-800/95 border border-white/20 text-slate-300 text-[9px] font-semibold shadow pointer-events-none">
+                                                                    No requerido
+                                                                </div>
+                                                            )}
                                                             {isExamBuilderMode && selectedExamNodeIds.includes(node.id) && (
                                                                 <div className="absolute -top-3 -left-3 z-40 w-7 h-7 rounded-full bg-amber-400 text-slate-950 border-2 border-slate-950 flex items-center justify-center shadow-lg pointer-events-none">
                                                                     <CheckCircle2 className="w-4 h-4 stroke-[2.8]" />

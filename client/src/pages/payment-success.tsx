@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { CheckCircle, Loader2, XCircle } from "lucide-react";
 import { useLocation } from "wouter";
 import { useEffect, useState } from "react";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 
 export default function PaymentSuccessPage() {
     const [, setLocation] = useLocation();
@@ -18,11 +18,17 @@ export default function PaymentSuccessPage() {
 
                 if (paymentStatus === 'approved' && paymentId) {
                     // Call backend to verify and update DB
-                    await apiRequest('POST', '/api/verify-payment', { paymentId });
-                    setStatus('success');
-                } else if (paymentStatus === 'approved') {
-                    // Fallback if payment_id is missing but status is approved (unlikely)
-                    setStatus('success');
+                    const res = await apiRequest('POST', '/api/verify-payment', { paymentId });
+                    const data = await res.json();
+                    if (data?.success) {
+                        await Promise.all([
+                            queryClient.invalidateQueries({ queryKey: ["/api/user"] }),
+                            queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] }),
+                        ]);
+                        setStatus('success');
+                    } else {
+                        setStatus('error');
+                    }
                 } else {
                     setStatus('error');
                 }

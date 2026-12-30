@@ -148,12 +148,18 @@ export function UserMenu({ user }: UserMenuProps) {
             <DropdownMenuItem onClick={() => setLocation('/free-quizzes')}>
               Quizzes Gratuitos
             </DropdownMenuItem>
+          ) : user.role === 'teacher' ? (
+            <DropdownMenuItem onClick={() => setLocation('/teacher')}>
+              Panel Docente
+            </DropdownMenuItem>
+          ) : user.role === 'parent' ? (
+            <DropdownMenuItem onClick={() => setLocation('/parent-dashboard')}>
+              Panel de Padres
+            </DropdownMenuItem>
           ) : (
-            <>
-              <DropdownMenuItem onClick={() => setLocation('/admin/AdminDashboard')}>
-                Dashboard
-              </DropdownMenuItem>
-            </>
+            <DropdownMenuItem onClick={() => setLocation('/dashboard')}>
+              Dashboard
+            </DropdownMenuItem>
           )}
 
           {user.role === 'admin' && (

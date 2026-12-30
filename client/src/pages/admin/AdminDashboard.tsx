@@ -25,6 +25,8 @@ import {
   Check,
   Loader2,
   RotateCcw,
+  Building2,
+  GraduationCap,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Link, useLocation } from "wouter";
@@ -307,6 +309,38 @@ const AdminDashboard: React.FC = () => {
                   </div>
                   <div className="p-2 bg-amber-500/10 rounded-lg border border-amber-500/20 group-hover:rotate-12 transition-transform">
                     <Wand2 className="w-5 h-5 text-amber-500" />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
+
+          <Link href="/admin/schools" className="block">
+            <Card className="shadow-xl border border-indigo-500/15 bg-slate-900/50 backdrop-blur group hover:border-indigo-500/40 transition-all cursor-pointer h-full">
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wider font-bold text-indigo-400/90">B2B</p>
+                    <h3 className="text-lg font-black text-white mt-1 group-hover:text-indigo-300 transition-colors leading-tight">Colegios</h3>
+                  </div>
+                  <div className="p-2 bg-indigo-500/10 rounded-lg border border-indigo-500/20">
+                    <Building2 className="w-5 h-5 text-indigo-400" />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
+
+          <Link href="/admin/teachers" className="block">
+            <Card className="shadow-xl border border-cyan-500/15 bg-slate-900/50 backdrop-blur group hover:border-cyan-500/40 transition-all cursor-pointer h-full">
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wider font-bold text-cyan-400/90">B2T</p>
+                    <h3 className="text-lg font-black text-white mt-1 group-hover:text-cyan-300 transition-colors leading-tight">Profesores</h3>
+                  </div>
+                  <div className="p-2 bg-cyan-500/10 rounded-lg border border-cyan-500/20">
+                    <GraduationCap className="w-5 h-5 text-cyan-400" />
                   </div>
                 </div>
               </CardContent>

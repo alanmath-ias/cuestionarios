@@ -740,3 +740,103 @@ export const certificates = pgTable("certificates", {
 export type Certificate = typeof certificates.$inferSelect;
 export type InsertCertificate = typeof certificates.$inferInsert;
 
+// ── Ecosistema Colegios (B2B), Profesores Independientes (B2T) y Grupos ──────────
+
+export const schools = pgTable("schools", {
+	id: serial("id").primaryKey().notNull(),
+	name: text("name").notNull(),
+	contactName: text("contact_name"),
+	contactEmail: text("contact_email"),
+	contactPhone: text("contact_phone"),
+	maxTeachers: integer("max_teachers"), // NULL = ilimitado (negociado)
+	maxStudents: integer("max_students"), // NULL = ilimitado (negociado)
+	maxCategories: integer("max_categories"), // NULL = todas
+	allowedCategoryIds: jsonb("allowed_category_ids").$type<number[] | null>(),
+	teacherJoinCode: text("teacher_join_code").notNull().unique(),
+	teacherJoinEnabled: boolean("teacher_join_enabled").default(true).notNull(),
+	subscriptionStatus: text("subscription_status").default("active").notNull(), // 'active' | 'paused' | 'expired'
+	subscriptionEndDate: timestamp("subscription_end_date", { mode: "string" }),
+	notes: text("notes"),
+	createdAt: timestamp("created_at", { mode: "string" }).defaultNow().notNull(),
+});
+
+export const teacherProfiles = pgTable("teacher_profiles", {
+	userId: integer("user_id").primaryKey().notNull().references(() => users.id, { onDelete: "cascade" }),
+	schoolId: integer("school_id").references(() => schools.id, { onDelete: "set null" }), // NULL = independiente
+	isSchoolCoordinator: boolean("is_school_coordinator").default(false).notNull(),
+	institution: text("institution"),
+	maxStudents: integer("max_students").default(5), // NULL = ilimitado
+	maxClassrooms: integer("max_classrooms").default(2), // NULL = ilimitado
+	maxCategories: integer("max_categories").default(2), // NULL = todas
+	allowedCategoryIds: jsonb("allowed_category_ids").$type<number[] | null>(),
+	sponsorsPremium: boolean("sponsors_premium").default(true).notNull(),
+	canCreateQuizzes: boolean("can_create_quizzes").default(true).notNull(),
+	subscriptionStatus: text("subscription_status").default("trial").notNull(), // 'trial' | 'active' | 'paused' | 'expired'
+	subscriptionEndDate: timestamp("subscription_end_date", { mode: "string" }),
+	isActive: boolean("is_active").default(true).notNull(),
+	notes: text("notes"),
+	createdAt: timestamp("created_at", { mode: "string" }).defaultNow().notNull(),
+});
+
+export const classrooms = pgTable("classrooms", {
+	id: serial("id").primaryKey().notNull(),
+	teacherId: integer("teacher_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	schoolId: integer("school_id").references(() => schools.id, { onDelete: "set null" }),
+	name: text("name").notNull(),
+	description: text("description"),
+	grade: text("grade"),
+	defaultCategoryIds: jsonb("default_category_ids").$type<number[]>().default([]).notNull(),
+	joinCode: text("join_code").notNull().unique(),
+	joinEnabled: boolean("join_enabled").default(true).notNull(),
+	requiresApproval: boolean("requires_approval").default(false).notNull(),
+	isArchived: boolean("is_archived").default(false).notNull(),
+	createdAt: timestamp("created_at", { mode: "string" }).defaultNow().notNull(),
+});
+
+export const classroomMembers = pgTable("classroom_members", {
+	id: serial("id").primaryKey().notNull(),
+	classroomId: integer("classroom_id").notNull().references(() => classrooms.id, { onDelete: "cascade" }),
+	studentId: integer("student_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	status: text("status").default("active").notNull(), // 'active' | 'pending' | 'removed'
+	joinedAt: timestamp("joined_at", { mode: "string" }).defaultNow().notNull(),
+}, (table) => [
+	unique("classroom_members_classroom_id_student_id_key").on(table.classroomId, table.studentId),
+]);
+
+export const classroomAssignments = pgTable("classroom_assignments", {
+	id: serial("id").primaryKey().notNull(),
+	classroomId: integer("classroom_id").notNull().references(() => classrooms.id, { onDelete: "cascade" }),
+	teacherId: integer("teacher_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	quizId: integer("quiz_id").notNull().references(() => quizzes.id, { onDelete: "cascade" }),
+	responseMode: text("response_mode").default("multiple_choice").notNull(),
+	dueAt: timestamp("due_at", { mode: "string" }),
+	notes: text("notes"),
+	createdAt: timestamp("created_at", { mode: "string" }).defaultNow().notNull(),
+});
+
+export const classroomMapConfigs = pgTable("classroom_map_configs", {
+	id: serial("id").primaryKey().notNull(),
+	classroomId: integer("classroom_id").notNull().references(() => classrooms.id, { onDelete: "cascade" }),
+	categoryId: integer("category_id").notNull().references(() => categories.id, { onDelete: "cascade" }),
+	grade: text("grade").default("").notNull(),
+	hiddenNodeIds: jsonb("hidden_node_ids").$type<string[]>().default([]).notNull(),
+	requiredNodeIds: jsonb("required_node_ids").$type<string[]>().default([]).notNull(),
+	customNodeQuizzes: jsonb("custom_node_quizzes").$type<Record<string, number[]>>().default({}).notNull(),
+	updatedAt: timestamp("updated_at", { mode: "string" }).defaultNow().notNull(),
+}, (table) => [
+	unique("classroom_map_configs_classroom_id_category_id_grade_key").on(table.classroomId, table.categoryId, table.grade),
+]);
+
+export type School = typeof schools.$inferSelect;
+export type InsertSchool = typeof schools.$inferInsert;
+export type TeacherProfile = typeof teacherProfiles.$inferSelect;
+export type InsertTeacherProfile = typeof teacherProfiles.$inferInsert;
+export type Classroom = typeof classrooms.$inferSelect;
+export type InsertClassroom = typeof classrooms.$inferInsert;
+export type ClassroomMember = typeof classroomMembers.$inferSelect;
+export type InsertClassroomMember = typeof classroomMembers.$inferInsert;
+export type ClassroomAssignment = typeof classroomAssignments.$inferSelect;
+export type InsertClassroomAssignment = typeof classroomAssignments.$inferInsert;
+export type ClassroomMapConfig = typeof classroomMapConfigs.$inferSelect;
+export type InsertClassroomMapConfig = typeof classroomMapConfigs.$inferInsert;
+

@@ -2,21 +2,25 @@ import crypto from 'crypto';
 import { MercadoPagoConfig, Preference, Payment } from 'mercadopago';
 import { User } from '../shared/schema.js';
 
-// Initialize Mercado Pago client
-// NOTE: Replace process.env.MP_ACCESS_TOKEN with your actual access token in .env
-const client = new MercadoPagoConfig({
-    accessToken: process.env.MP_ACCESS_TOKEN || 'TEST-7614393666060356-012519-c097560d244855447426615555555555-165306367'
-});
+function getMercadoPagoClient(): MercadoPagoConfig {
+    const accessToken = process.env.MP_ACCESS_TOKEN?.trim();
+    if (!accessToken) {
+        throw new Error('MP_ACCESS_TOKEN no está configurado en las variables de entorno.');
+    }
+    return new MercadoPagoConfig({ accessToken });
+}
 
 export const createSubscriptionPreference = async (user: User, planName: string, price: number) => {
+    const client = getMercadoPagoClient();
     const preference = new Preference(client);
 
     try {
         const isAnnual = planName.toLowerCase().includes('anual');
+        const baseUrl = process.env.APP_URL || 'https://app.alanmath.com';
         const backUrls = {
-            success: `${process.env.APP_URL || 'https://app.alanmath.com'}/payment-success`,
-            failure: `${process.env.APP_URL || 'https://app.alanmath.com'}/payment-failure`,
-            pending: `${process.env.APP_URL || 'https://app.alanmath.com'}/payment-failure`,
+            success: `${baseUrl}/payment-success`,
+            failure: `${baseUrl}/payment-failure`,
+            pending: `${baseUrl}/payment-failure?status=pending`,
         };
 
         const result = await preference.create({
@@ -55,6 +59,7 @@ export const createSubscriptionPreference = async (user: User, planName: string,
 };
 
 export const getPayment = async (paymentId: string) => {
+    const client = getMercadoPagoClient();
     const payment = new Payment(client);
     try {
         return await payment.get({ id: paymentId });

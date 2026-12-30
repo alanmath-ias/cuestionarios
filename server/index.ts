@@ -83,12 +83,17 @@ export const sessionStore = new PgStore({
 
 export const sessionSecret = process.env.SESSION_SECRET || "alanmath-secret-key";
 
+if (isProduction && !process.env.SESSION_SECRET) {
+  console.error("⚠️ [SECURITY] SESSION_SECRET no está configurado en producción. Define una clave secreta fuerte en .env.");
+}
+
 export const sessionMiddleware = session({
   secret: sessionSecret,
   resave: false,
   saveUninitialized: false,
   cookie: {
-    secure: false, // Revertido a false para permitir login en localhost (producción local)
+    httpOnly: true,
+    secure: isProduction && process.env.COOKIE_SECURE !== "false",
     sameSite: "lax",
     maxAge: 86400000, // 1 día
   },
@@ -117,7 +122,10 @@ app.use((req, res, next) => {
     const duration = Date.now() - start;
     if (path.startsWith("/api")) {
       let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse) {
+      const isSensitivePath =
+        path.startsWith("/api/auth/") ||
+        /^\/api\/teacher\/classrooms\/[^/]+\/bulk-students/.test(path);
+      if (capturedJsonResponse && !isSensitivePath) {
         logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
       }
 

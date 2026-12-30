@@ -69,6 +69,58 @@ export default function WelcomePage() {
             // The UsernameSetupDialog will handle the update, triggering this effect again with the new username
             if (user.username.startsWith('google_')) return;
 
+            // 0. Check pending school invite (teachers) or classroom invite (students)
+            const pendingSchoolCode = localStorage.getItem('pendingSchoolJoinCode');
+            if (pendingSchoolCode) {
+                try {
+                    await apiRequest('POST', '/api/teacher/join-school', { code: pendingSchoolCode });
+                    localStorage.removeItem('pendingSchoolJoinCode');
+                    await queryClient.invalidateQueries({ queryKey: ['/api/user'] });
+                    toast({
+                        title: "¡Vinculado al colegio!",
+                        description: "Tu cuenta docente quedó conectada correctamente.",
+                    });
+                } catch (e: any) {
+                    toast({
+                        title: "Aviso sobre invitación docente",
+                        description: e?.message || "No se pudo completar la vinculación automática.",
+                        variant: "destructive",
+                    });
+                }
+                setLocation('/teacher');
+                return;
+            }
+
+            if (user.role === 'teacher') {
+                setLocation('/teacher');
+                return;
+            }
+
+            const pendingJoinCode = localStorage.getItem('pendingJoinCode');
+            if (pendingJoinCode) {
+                try {
+                    const res = await apiRequest('POST', '/api/student/join-classroom', { code: pendingJoinCode });
+                    const data = await res.json();
+                    localStorage.removeItem('pendingJoinCode');
+                    await queryClient.invalidateQueries({ queryKey: ['/api/user'] });
+                    await queryClient.invalidateQueries({ queryKey: ['/api/user/categories'] });
+                    toast({
+                        title: data?.status === 'pending' ? "Solicitud enviada" : "¡Te uniste a tu clase!",
+                        description: data?.status === 'pending'
+                            ? "Tu profesor debe aprobar tu ingreso."
+                            : `Bienvenido a ${data?.classroomName || data?.classroom?.name || "tu grupo"}.`,
+                    });
+                } catch (e: any) {
+                    toast({
+                        title: "No se pudo unir a la clase",
+                        description: e?.message || "Puedes intentarlo desde tu panel con el código.",
+                        variant: "destructive",
+                    });
+                }
+                setLocation('/dashboard');
+                return;
+            }
+
             // Start loading state immediately if we have data to process
             if (publicQuizResults || pendingCategory) {
                 setIsAutoAssigning(true);

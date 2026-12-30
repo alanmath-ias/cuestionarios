@@ -49,7 +49,8 @@ import {
   Check,
   Brain,
   Loader2,
-  Wand2
+  Wand2,
+  Users
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { FaWhatsapp } from "react-icons/fa";
@@ -371,6 +372,44 @@ export default function UserDashboard() {
   const [selectedAwardsCategory, setSelectedAwardsCategory] = useState<Category | null>(null);
   const [selectedAwardsGrade, setSelectedAwardsGrade] = useState<string | null>(null);
   const [isOrganizingStars, setIsOrganizingStars] = useState(false);
+  const [isJoinClassOpen, setIsJoinClassOpen] = useState(false);
+  const [joinClassCode, setJoinClassCode] = useState("");
+  const [isJoiningClass, setIsJoiningClass] = useState(false);
+  const { data: studentClassrooms = [], refetch: refetchStudentClassrooms } = useQuery<any[]>({
+    queryKey: ["/api/student/classrooms"],
+    enabled: isJoinClassOpen,
+  });
+
+  const handleJoinClass = async () => {
+    const clean = joinClassCode.trim().toUpperCase();
+    if (!clean) return;
+    setIsJoiningClass(true);
+    try {
+      const res = await apiRequest("POST", "/api/student/join-classroom", { code: clean });
+      const data = await res.json();
+      setJoinClassCode("");
+      await Promise.all([
+        refetchStudentClassrooms(),
+        queryClient.invalidateQueries({ queryKey: ["/api/user"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/user/categories"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/user/quizzes"] }),
+      ]);
+      toast({
+        title: data?.status === "pending" ? "Solicitud enviada" : "¡Te uniste al grupo!",
+        description: data?.status === "pending"
+          ? "Tu profesor debe aprobar tu ingreso."
+          : `Ahora perteneces a ${data?.classroomName || data?.classroom?.name || "la clase"}.`,
+      });
+    } catch (err: any) {
+      toast({
+        title: "No se pudo unir",
+        description: err?.message || "Verifica el código ALM-XXXXXX.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsJoiningClass(false);
+    }
+  };
   const [draggedCategoryId, setDraggedCategoryId] = useState<number | null>(null);
   const [dragOverCategoryId, setDragOverCategoryId] = useState<number | null>(null);
 
@@ -417,6 +456,13 @@ export default function UserDashboard() {
     queryFn: fetchCurrentUser,
     ...queryOptions,
   });
+
+  useEffect(() => {
+    if (!currentUser) return;
+    if (localStorage.getItem("pendingSchoolJoinCode") || localStorage.getItem("pendingJoinCode")) {
+      setLocation("/welcome");
+    }
+  }, [currentUser, setLocation]);
 
   const { data: categories, isLoading: loadingCategories } = useQuery<Category[]>({
     queryKey: ["user-categories"],
@@ -1225,9 +1271,9 @@ export default function UserDashboard() {
             })}
           </div>
 
-          {sortedCategories.length > 1 && (
-            <div className="flex items-center justify-center gap-2">
-              {!isOrganizingStars ? (
+          {(sortedCategories.length > 1 || (currentUser?.role === "student" || currentUser?.role === "user")) && (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {sortedCategories.length > 1 && (!isOrganizingStars ? (
                 <button
                   type="button"
                   onClick={() => setIsOrganizingStars(true)}
@@ -1264,6 +1310,17 @@ export default function UserDashboard() {
                     Listo
                   </button>
                 </div>
+              ))}
+
+              {!isOrganizingStars && (currentUser?.role === "student" || currentUser?.role === "user") && (
+                <button
+                  type="button"
+                  onClick={() => setIsJoinClassOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-cyan-950/50 hover:bg-cyan-900/60 text-cyan-300 hover:text-cyan-200 border border-cyan-500/30 transition-colors"
+                >
+                  <Users className="w-3 h-3" />
+                  Unirme a una clase
+                </button>
               )}
             </div>
           )}
@@ -2515,6 +2572,61 @@ export default function UserDashboard() {
                 >
                   Ahora no
                 </Button>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={isJoinClassOpen} onOpenChange={setIsJoinClassOpen}>
+          <DialogContent className="bg-slate-900 border-white/10 text-white max-w-md">
+            <DialogHeader className="pr-10">
+              <DialogTitle className="flex items-center gap-2">
+                <Users className="w-5 h-5 text-cyan-400" />
+                Unirme a una clase
+              </DialogTitle>
+              <DialogDescription className="text-slate-400">
+                Ingresa el código que te dio tu profesor (ej. ALM-123456) para vincular tus materias y actividades.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4 py-2">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={joinClassCode}
+                  onChange={(e) => setJoinClassCode(e.target.value.toUpperCase())}
+                  placeholder="ALM-XXXXXX"
+                  className="flex-1 bg-slate-950 border border-white/15 rounded-lg px-3 py-2 text-sm font-mono uppercase text-white placeholder:text-slate-600 focus:outline-none focus:border-cyan-500"
+                />
+                <Button
+                  onClick={handleJoinClass}
+                  disabled={isJoiningClass || !joinClassCode.trim()}
+                  className="bg-cyan-600 hover:bg-cyan-500 text-white"
+                >
+                  {isJoiningClass ? <Loader2 className="w-4 h-4 animate-spin" /> : "Unirme"}
+                </Button>
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-white/10">
+                <p className="text-xs font-bold uppercase text-slate-400">Mis clases inscritas</p>
+                {studentClassrooms.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-2">Aún no perteneces a ningún grupo.</p>
+                ) : (
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
+                    {studentClassrooms.map((sc: any) => (
+                      <div key={sc.classroomId || sc.id} className="p-2.5 rounded-lg bg-slate-950/70 border border-white/10 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-white truncate">{sc.classroomName || sc.name}</div>
+                          <div className="text-xs text-slate-400 truncate">
+                            Profe: {sc.teacherName}{sc.schoolName ? ` · ${sc.schoolName}` : ""}
+                          </div>
+                        </div>
+                        <Badge className={sc.status === "pending" ? "bg-amber-500/20 text-amber-300 text-[10px]" : "bg-emerald-500/20 text-emerald-300 text-[10px]"}>
+                          {sc.status === "pending" ? "Pendiente" : "Activo"}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </DialogContent>

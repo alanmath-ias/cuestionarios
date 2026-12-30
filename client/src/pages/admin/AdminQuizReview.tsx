@@ -12,17 +12,22 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { ZoomableImage } from "@/components/ui/ZoomableImage";
 
-function AdminQuizReview() {
+function AdminQuizReview({ mode = 'admin' }: { mode?: 'admin' | 'teacher' }) {
+  const isTeacherMode = mode === 'teacher';
   const { progressId } = useParams<{ progressId: string }>();
   const [_, setLocation] = useLocation();
   const [feedbackText, setFeedbackText] = useState('');
   const [isReviewed, setIsReviewed] = useState(false);
   const queryClient = useQueryClient();
 
+  const reviewedEndpoint = isTeacherMode
+    ? `/api/teacher/submissions/${progressId}/reviewed`
+    : `/api/quiz-submissions/${progressId}/reviewed`;
+
   const handleMarkReviewed = async (checked: boolean) => {
     if (checked) {
       try {
-        const res = await fetch(`/api/quiz-submissions/${progressId}/reviewed`, {
+        const res = await fetch(reviewedEndpoint, {
           method: 'PATCH'
         });
         if (!res.ok) throw new Error('Error al marcar como revisado');
@@ -73,7 +78,7 @@ function AdminQuizReview() {
       }
 
       // Mark as reviewed
-      const reviewedRes = await fetch(`/api/quiz-submissions/${progressId}/reviewed`, {
+      const reviewedRes = await fetch(reviewedEndpoint, {
         method: 'PATCH'
       });
 
@@ -157,7 +162,7 @@ function AdminQuizReview() {
             variant="ghost"
             size="icon"
             className="mr-3 text-slate-400 hover:text-white hover:bg-white/5"
-            onClick={() => window.history.back()}
+            onClick={() => setLocation(isTeacherMode ? '/teacher/grade' : '/admin/calificar')}
           >
             <ArrowLeft className="h-5 w-5" />
           </Button>

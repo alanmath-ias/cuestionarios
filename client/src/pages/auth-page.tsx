@@ -43,7 +43,26 @@ export default function AuthPage() {
   const [registeredName, setRegisteredName] = useState('');
   const [showNotFoundDialog, setShowNotFoundDialog] = useState(false);
   const [isParent, setIsParent] = useState(false);
+  const [isTeacher, setIsTeacher] = useState(false);
+  const [institution, setInstitution] = useState('');
   const [childName, setChildName] = useState('');
+  const urlJoinCode = searchParams.get('join')?.toUpperCase() || '';
+  const urlSchoolCode = searchParams.get('school')?.toUpperCase() || '';
+  const [pendingJoinCode, setPendingJoinCode] = useState(() => urlJoinCode || localStorage.getItem('pendingJoinCode') || '');
+  const [pendingSchoolCode, setPendingSchoolCode] = useState(() => urlSchoolCode || localStorage.getItem('pendingSchoolJoinCode') || '');
+
+  useEffect(() => {
+    if (urlJoinCode) {
+      localStorage.setItem('pendingJoinCode', urlJoinCode);
+      setPendingJoinCode(urlJoinCode);
+    }
+    if (urlSchoolCode) {
+      localStorage.setItem('pendingSchoolJoinCode', urlSchoolCode);
+      setPendingSchoolCode(urlSchoolCode);
+      setIsTeacher(true);
+      setIsParent(false);
+    }
+  }, [urlJoinCode, urlSchoolCode]);
 
   const { data: user } = useQuery<User>({
     queryKey: ['/api/user'],
@@ -90,7 +109,9 @@ export default function AuthPage() {
         title: 'Inicio de sesión correcto',
         description: '¡Bienvenido a AlanMath!',
       });
-      setLocation('/');
+      const hasPendingInvite =
+        !!localStorage.getItem('pendingSchoolJoinCode') || !!localStorage.getItem('pendingJoinCode');
+      setLocation(hasPendingInvite ? '/welcome' : '/');
     } catch (error) {
       console.error('Login error:', error);
       toast({
@@ -115,6 +136,8 @@ export default function AuthPage() {
         name,
         email,
         isParent,
+        isTeacher,
+        institution: isTeacher && institution.trim() ? institution.trim() : undefined,
         childName: isParent ? childName : undefined
       });
 
@@ -126,7 +149,9 @@ export default function AuthPage() {
       setName('');
       setEmail('');
       setChildName('');
+      setInstitution('');
       setIsParent(false);
+      setIsTeacher(false);
       sessionStorage.removeItem('registerIntentRole');
 
       toast({
@@ -136,9 +161,15 @@ export default function AuthPage() {
 
       setRegistrationSuccess(true);
 
-      // Redirect based on role
-      if (isParent || newUser.role === 'parent') {
+      // Redirect based on role / pending invite
+      const hasPendingSchool = !!localStorage.getItem('pendingSchoolJoinCode');
+      const hasPendingClass = !!localStorage.getItem('pendingJoinCode');
+      if (hasPendingSchool || hasPendingClass) {
+        setLocation('/welcome');
+      } else if (isParent || newUser.role === 'parent') {
         setLocation('/parent-dashboard');
+      } else if (isTeacher || newUser.role === 'teacher') {
+        setLocation('/teacher');
       } else {
         setLocation('/welcome');
       }
@@ -195,6 +226,15 @@ export default function AuthPage() {
         </div>
 
         <div className="bg-slate-900/50 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl p-8">
+          {(pendingSchoolCode || pendingJoinCode) && (
+            <div className="mb-5 p-3 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-xs text-indigo-200 text-center">
+              {pendingSchoolCode ? (
+                <>Tienes una invitación docente pendiente (<strong className="font-mono text-white">{pendingSchoolCode}</strong>). Al ingresar te vincularemos automáticamente al colegio.</>
+              ) : (
+                <>Al ingresar te unirás automáticamente a la clase <strong className="font-mono text-white">{pendingJoinCode}</strong>.</>
+              )}
+            </div>
+          )}
           <div className="flex justify-center mb-8 bg-slate-950/50 p-1 rounded-lg">
             <button
               className={`flex-1 py-2 px-4 rounded-md text-sm font-medium transition-all ${showLoginForm
@@ -342,47 +382,83 @@ export default function AuthPage() {
                 </div>
               </div>
 
-              {/* Opción para Padres */}
-              <div className="pt-2">
-                <div
-                  className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col gap-3 ${isParent
-                    ? 'bg-indigo-500/10 border-indigo-500/30'
-                    : 'bg-slate-950/30 border-slate-800 hover:border-slate-700'
+              {/* Selector de tipo de cuenta */}
+              <div className="pt-2 space-y-2.5">
+                <p className="text-xs font-medium text-slate-400">Tipo de cuenta</p>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { setIsParent(false); setIsTeacher(false); }}
+                    className={`p-2.5 rounded-xl border text-center transition-all text-xs font-semibold ${
+                      !isParent && !isTeacher
+                        ? 'bg-blue-500/15 border-blue-500/50 text-blue-200'
+                        : 'bg-slate-950/30 border-slate-800 text-slate-400 hover:border-slate-700'
                     }`}
-                  onClick={() => setIsParent(!isParent)}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className={`p-2 rounded-lg transition-colors ${isParent ? 'bg-indigo-500 text-white' : 'bg-slate-800 text-slate-400'}`}>
-                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-users"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
-                      </div>
-                      <div>
-                        <p className="text-sm font-semibold text-slate-200">¿Eres padre de familia?</p>
-                        <p className="text-xs text-slate-500">Activa esta opción para vincularte con tu hijo.</p>
-                      </div>
-                    </div>
-                    <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all ${isParent ? 'border-indigo-500 bg-indigo-500' : 'border-slate-700'}`}>
-                      {isParent && <div className="w-2 h-2 bg-white rounded-full" />}
-                    </div>
-                  </div>
-
-                  {isParent && (
-                    <div className="space-y-2 pt-2 border-t border-indigo-500/20" onClick={(e) => e.stopPropagation()}>
-                      <label className="text-xs font-medium text-indigo-300" htmlFor="child-name">
-                        Nombre completo de tu hijo/a
-                      </label>
-                      <input
-                        className="w-full bg-slate-950/80 border border-indigo-500/30 rounded-lg py-2 px-3 text-slate-200 placeholder:text-slate-600 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all text-sm"
-                        id="child-name"
-                        type="text"
-                        placeholder="Ej: Alan Pérez"
-                        value={childName}
-                        onChange={(e) => setChildName(e.target.value)}
-                        required={isParent}
-                      />
-                    </div>
-                  )}
+                  >
+                    Estudiante
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setIsParent(true); setIsTeacher(false); }}
+                    className={`p-2.5 rounded-xl border text-center transition-all text-xs font-semibold ${
+                      isParent
+                        ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-200'
+                        : 'bg-slate-950/30 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    Padre
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setIsTeacher(true); setIsParent(false); }}
+                    className={`p-2.5 rounded-xl border text-center transition-all text-xs font-semibold ${
+                      isTeacher
+                        ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-200'
+                        : 'bg-slate-950/30 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    Profesor
+                  </button>
                 </div>
+
+                {isParent && (
+                  <div className="p-3 rounded-xl border bg-indigo-500/10 border-indigo-500/30 space-y-2">
+                    <label className="text-xs font-medium text-indigo-300" htmlFor="child-name">
+                      Nombre completo de tu hijo/a
+                    </label>
+                    <input
+                      className="w-full bg-slate-950/80 border border-indigo-500/30 rounded-lg py-2 px-3 text-slate-200 placeholder:text-slate-600 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all text-sm"
+                      id="child-name"
+                      type="text"
+                      placeholder="Ej: Alan Pérez"
+                      value={childName}
+                      onChange={(e) => setChildName(e.target.value)}
+                      required={isParent}
+                    />
+                  </div>
+                )}
+
+                {isTeacher && (
+                  <div className="p-3 rounded-xl border bg-cyan-500/10 border-cyan-500/30 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-cyan-200">Profesor Independiente</span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                        Prueba gratis 14 días
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-300">
+                      Incluye hasta 5 estudiantes, 2 grupos y 2 materias asignables durante tu prueba.
+                    </p>
+                    <input
+                      className="w-full bg-slate-950/80 border border-cyan-500/30 rounded-lg py-2 px-3 text-slate-200 placeholder:text-slate-600 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition-all text-sm"
+                      id="teacher-institution"
+                      type="text"
+                      placeholder="Institución o marca personal (opcional)"
+                      value={institution}
+                      onChange={(e) => setInstitution(e.target.value)}
+                    />
+                  </div>
+                )}
               </div>
               <Button
                 type="submit"
@@ -411,7 +487,9 @@ export default function AuthPage() {
               className="w-full mt-4 bg-white text-black hover:bg-slate-200 border-transparent font-bold relative group overflow-hidden"
               onClick={() => {
                 const intent = showLoginForm ? 'login' : 'register';
-                if (!showLoginForm && isParent) {
+                if (!showLoginForm && isTeacher) {
+                  sessionStorage.setItem('registerIntentRole', 'teacher');
+                } else if (!showLoginForm && isParent) {
                   sessionStorage.setItem('registerIntentRole', 'parent');
                 } else {
                   sessionStorage.removeItem('registerIntentRole');
@@ -425,7 +503,7 @@ export default function AuthPage() {
             </Button>
             {!showLoginForm && (
               <p className="text-[10px] text-slate-500 text-center mt-2 italic">
-                ¡Acceso instantáneo y más seguro con Google! Si eres padre, activa la opción de arriba o elígelo en el siguiente paso.
+                ¡Acceso instantáneo y más seguro con Google! Si eres padre o profesor, elige tu rol arriba o en el siguiente paso.
               </p>
             )}
           </div>

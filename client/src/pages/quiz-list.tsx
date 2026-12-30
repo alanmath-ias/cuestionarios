@@ -342,6 +342,19 @@ function QuizList() {
   const { openVideo } = useVideoPlayer();
   const { session } = useSession();
   const isAdmin = session?.role === 'admin';
+  const isStudentForOverlay = session?.role === 'student' || session?.role === 'user';
+
+  const { data: mapOverlay } = useQuery<any>({
+    queryKey: [`/api/student/map-overlay/${categoryId}`, selectedGrade || ""],
+    queryFn: async () => {
+      const res = await fetch(`/api/student/map-overlay/${categoryId}?grade=${encodeURIComponent(selectedGrade || "")}`, {
+        credentials: "include",
+      });
+      if (!res.ok) return null;
+      return res.json();
+    },
+    enabled: !!categoryId && !isNaN(Number(categoryId)) && isStudentForOverlay,
+  });
 
   const { data: nodeMappingsData = [] } = useQuery<any[]>({
     queryKey: [`/api/node-mappings/${categoryId}`],
@@ -1229,6 +1242,7 @@ function QuizList() {
                 allQuizzesForAdmin={allQuizzesForAdmin || []}
                 gradeLevel={selectedGrade}
                 onNodeClick={handleNodeClick}
+                mapOverlay={mapOverlay}
               />
             ) : (
               <RoadmapView
@@ -1506,6 +1520,24 @@ function QuizList() {
                     q.title.toLowerCase().includes(quizSearchQuery.toLowerCase())
                   );
 
+                  // Prepend teacher custom quizzes attached to this node (Fase 5 Overlay)
+                  const overlayCustomIds: number[] =
+                    activeDialogNode && mapOverlay?.customNodeQuizzes?.[activeDialogNode.id]
+                      ? mapOverlay.customNodeQuizzes[activeDialogNode.id].map(Number)
+                      : [];
+                  const overlayCustomQuizzes: any[] =
+                    overlayCustomIds.length > 0 && Array.isArray(mapOverlay?.customQuizzesMeta)
+                      ? mapOverlay.customQuizzesMeta
+                          .filter((q: any) => overlayCustomIds.includes(Number(q.id)))
+                          .filter((q: any) => q.title.toLowerCase().includes(quizSearchQuery.toLowerCase()))
+                          .map((q: any) => ({ ...q, _isTeacherCustom: true }))
+                      : [];
+                  const existingIds = new Set(overlayCustomQuizzes.map((q: any) => Number(q.id)));
+                  quizzesForSub = [
+                    ...overlayCustomQuizzes,
+                    ...quizzesForSub.filter((q: any) => !existingIds.has(Number(q.id))),
+                  ];
+
                   if (quizzesForSub.length === 0 && isAdmin) {
                     console.warn(`[DEBUG] No se encontraron cuestionarios para el nodo ${selectedNode?.id}. Intentando fallback...`);
                   }
@@ -1547,7 +1579,14 @@ function QuizList() {
                                   {isCompleted ? <CheckCircle2 className="h-5 w-5" /> : <BookOpen className="h-5 w-5" />}
                                 </div>
                                 <div>
-                                  <h4 className={cn("font-semibold text-sm line-clamp-2", isHighlighted ? "text-blue-100" : "text-slate-200")}>{quiz.title}</h4>
+                                  <h4 className={cn("font-semibold text-sm line-clamp-2 flex items-center gap-2 flex-wrap", isHighlighted ? "text-blue-100" : "text-slate-200")}>
+                                    <span>{quiz.title}</span>
+                                    {(quiz as any)._isTeacherCustom && (
+                                      <span className="text-[9px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-bold uppercase tracking-wider shrink-0">
+                                        Actividad de tu Profe
+                                      </span>
+                                    )}
+                                  </h4>
                                   <p className="text-xs text-slate-500 line-clamp-none">{quiz.description}</p>
                                 </div>
                               </div>

@@ -15,6 +15,10 @@ interface SessionData {
   subscriptionPlan?: string;
   subscriptionEndDate?: string | null;
   isPremium?: boolean;
+  effectivePremium?: boolean;
+  premiumSource?: string | null;
+  premiumSponsorName?: string | null;
+  teacherProfile?: any;
 }
 
 export function useSession() {
@@ -29,7 +33,7 @@ export function useSession() {
 
         if (response.ok) {
           const userData = await response.json();
-          const isUserPremiumFlag = isUserPremium(userData);
+          const isUserPremiumFlag = Boolean(userData.isPremium ?? userData.effectivePremium ?? isUserPremium(userData));
 
           setSession({
             userId: userData.id,
@@ -44,6 +48,10 @@ export function useSession() {
             subscriptionPlan: userData.subscriptionPlan,
             subscriptionEndDate: userData.subscriptionEndDate,
             isPremium: isUserPremiumFlag,
+            effectivePremium: isUserPremiumFlag,
+            premiumSource: userData.premiumSource || null,
+            premiumSponsorName: userData.premiumSponsorName || null,
+            teacherProfile: userData.teacherProfile || null,
           });
         } else {
           setSession(null);

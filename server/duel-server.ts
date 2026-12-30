@@ -7,6 +7,7 @@ import { generateAiQuizData } from './ai-utils.js';
 import { db } from './db.js';
 import { users, duels, quizzes, questions as questionsTable, answers, friendships, messages } from '../shared/schema.js';
 import { eq, sql, or, and, inArray } from 'drizzle-orm';
+import { getAccessibleStudentIds } from './teacher-service.js';
 
 interface DuelPlayer {
   userId: number;
@@ -1279,7 +1280,23 @@ export class DuelServer {
   // --- Managed Challenge Methods ---
 
   private async handleManagedCreate(adminId: number, payload: any) {
-    const { studentIds, wager, creditsMode, prizeConfig, advantages = {}, quizConfig, questionsCount = 10 } = payload;
+    const { studentIds: rawStudentIds, wager, creditsMode, prizeConfig, advantages = {}, quizConfig, questionsCount = 10 } = payload;
+
+    const actor = await storage.getUser(adminId);
+    if (!actor || (actor.role !== 'admin' && actor.role !== 'teacher')) {
+      this.sendToUser(adminId, { type: 'managed:error', payload: { message: 'No autorizado para crear retos gestionados.' } });
+      return;
+    }
+
+    let studentIds: number[] = Array.isArray(rawStudentIds) ? rawStudentIds.map(Number).filter((n) => Number.isFinite(n) && n > 0) : [];
+    if (actor.role === 'teacher') {
+      const accessible = (await getAccessibleStudentIds({ id: actor.id, role: actor.role })) || new Set<number>();
+      studentIds = studentIds.filter((sid) => accessible.has(sid));
+      if (studentIds.length === 0) {
+        this.sendToUser(adminId, { type: 'managed:error', payload: { message: 'Solo puedes invitar estudiantes de tus grupos activos.' } });
+        return;
+      }
+    }
     
     // NEW: Cleanup any existing active managed challenges for this admin to avoid ghost states
     const existingChallenges = Array.from(this.activeManagedChallenges.entries())
@@ -1997,7 +2014,13 @@ export class DuelServer {
 
   private async handleManagedDelete(adminId: number, payload: { challengeId: number }) {
       const { challengeId } = payload;
-      
+
+      const actor = await storage.getUser(adminId);
+      const ch = await storage.getManagedChallenge(challengeId);
+      if (!actor || (actor.role !== 'admin' && (!ch || Number(ch.adminId) !== Number(adminId)))) {
+          return;
+      }
+
       // 1. Notify participants if it's an active room
       const room = this.activeManagedChallenges.get(challengeId);
       if (room && Number(room.adminId) === Number(adminId)) {

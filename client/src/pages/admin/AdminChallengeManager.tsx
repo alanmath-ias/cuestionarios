@@ -43,7 +43,8 @@ const PendingCountdown = ({ expiresAt }: { expiresAt?: number }) => {
     );
 };
 
-export default function AdminChallengeManager() {
+export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admin' | 'teacher' }) {
+    const isTeacherMode = mode === 'teacher';
     const duelContext = useDuel();
     const { 
         createManagedChallenge, 
@@ -88,12 +89,38 @@ export default function AdminChallengeManager() {
     const [lastCancelledChallengeId, setLastCancelledChallengeId] = useState<number | null>(null);
 
     // Queries
-    const { data: allUsers = [] } = useQuery<User[]>({ queryKey: ["/api/admin/users"] });
+    const { data: allUsers = [] } = useQuery<User[]>({
+        queryKey: [isTeacherMode ? "/api/teacher/students" : "/api/admin/users"],
+    });
     const { data: allQuizzes = [] } = useQuery<Quiz[]>({ queryKey: ["/api/quizzes"] });
+    const { data: teacherClassroomsData } = useQuery<any>({
+        queryKey: ["/api/teacher/classrooms"],
+        enabled: isTeacherMode,
+    });
     const { data: challengeHistory = [], refetch: refetchHistory } = useQuery<any[]>({ 
-        queryKey: ["/api/admin/managed-challenges"],
+        queryKey: [isTeacherMode ? "/api/teacher/managed-challenges" : "/api/admin/managed-challenges"],
         enabled: true // always enabled so we get history on mount
     });
+
+    const handleAddClassroomStudents = async (classroomId: number) => {
+        try {
+            const res = await fetch(`/api/teacher/classrooms/${classroomId}/detail`, { credentials: 'include' });
+            if (!res.ok) return;
+            const detail = await res.json();
+            const activeMembers = (detail?.members || []).filter((m: any) => m.status === 'active');
+            const toAdd: User[] = activeMembers.map((m: any) => {
+                const found = allUsers.find((u: any) => u.id === m.studentId);
+                return found || ({ id: m.studentId, name: m.name, username: m.username, email: m.email, role: 'student' } as User);
+            });
+            setSelectedStudents((prev) => {
+                const ids = new Set(prev.map((p) => p.id));
+                return [...prev, ...toAdd.filter((s) => !ids.has(s.id))];
+            });
+            toast({ title: "Grupo agregado", description: `Se agregaron los estudiantes activos de ${detail?.classroom?.name || "la clase"}.` });
+        } catch {
+            toast({ title: "Error", description: "No se pudo cargar el grupo.", variant: "destructive" });
+        }
+    };
 
     // Auto-refetch history when a challenge ends to update leaderboard
     React.useEffect(() => {
@@ -289,7 +316,7 @@ export default function AdminChallengeManager() {
     const handleDeleteAllHistory = async () => {
         if (!confirm("¿Borrar TODO el historial de retos? Esta acción no se puede deshacer.")) return;
         try {
-            const res = await fetch('/api/admin/managed-challenges', { method: 'DELETE' });
+            const res = await fetch(isTeacherMode ? '/api/teacher/managed-challenges' : '/api/admin/managed-challenges', { method: 'DELETE' });
             if (res.ok) {
                 toast({ title: "Historial borrado", description: "Todos los retos han sido eliminados." });
                 refetchHistory();
@@ -363,6 +390,21 @@ export default function AdminChallengeManager() {
                                 </div>
 
                                 <div className="space-y-2 relative">
+                                    {isTeacherMode && Array.isArray(teacherClassroomsData?.classrooms) && teacherClassroomsData.classrooms.length > 0 && (
+                                        <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                                            <span className="text-[10px] font-bold uppercase text-cyan-300 mr-1">Agregar grupo completo:</span>
+                                            {teacherClassroomsData.classrooms.map((cls: any) => (
+                                                <button
+                                                    type="button"
+                                                    key={cls.id}
+                                                    onClick={() => handleAddClassroomStudents(cls.id)}
+                                                    className="text-[11px] px-2.5 py-1 rounded-full bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 font-semibold transition"
+                                                >
+                                                    + {cls.name} ({cls.studentCount})
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
                                     <div className="relative group">
                                         <Users className="absolute left-4 top-3.5 w-5 h-5 text-indigo-400/60 group-focus-within:text-indigo-400 transition-colors" />
                                         <Input

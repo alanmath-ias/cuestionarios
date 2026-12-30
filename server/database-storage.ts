@@ -1,3 +1,4 @@
+import { hashPassword } from "./password-utils.js";
 import {
   users, categories, quizzes, questions, answers, studentProgress, studentAnswers,
   type User, type InsertUser,
@@ -1350,7 +1351,7 @@ export class DatabaseStorage implements IStorage {
     // Insertar hijo
     const [childUser] = await this.db.insert(users).values({
       username: child.username,
-      password: child.password,
+      password: hashPassword(child.password),
       name: child.name,
       email: child.email,
       role: 'student'
@@ -1359,7 +1360,7 @@ export class DatabaseStorage implements IStorage {
     // Insertar padre
     const [parentUser] = await this.db.insert(users).values({
       username: parent.username,
-      password: parent.password,
+      password: hashPassword(parent.password),
       name: parent.name,
       email: parent.email,
       role: 'parent'

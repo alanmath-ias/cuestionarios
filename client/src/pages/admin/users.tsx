@@ -16,7 +16,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Loader2, ArrowLeft, Trash2, Eye, Search, BookOpen, Coins, LogIn, Gift, Trophy, ChevronRight, MessageCircle, Sparkles, MoreVertical, Crown, Calendar, Zap, Mail } from "lucide-react";
+import { Loader2, ArrowLeft, Trash2, Eye, Search, BookOpen, Coins, LogIn, Gift, Trophy, ChevronRight, MessageCircle, Sparkles, MoreVertical, Crown, Calendar, Zap, Mail, GraduationCap, Building2 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { AwardsDialog } from "@/components/dashboard/AwardsDialog";
 import { motion } from "framer-motion";
@@ -79,6 +79,7 @@ function UserActionsDropdown({
   onSendMessage,
   onDeleteUser,
   onToggleWeeklyReport,
+  onPromoteToTeacher,
   weeklyReportPending,
   canDelete,
 }: {
@@ -89,6 +90,7 @@ function UserActionsDropdown({
   onSendMessage: () => void;
   onDeleteUser: () => void;
   onToggleWeeklyReport?: (enabled: boolean) => void;
+  onPromoteToTeacher?: () => void;
   weeklyReportPending?: boolean;
   canDelete: boolean;
 }) {
@@ -170,6 +172,19 @@ function UserActionsDropdown({
           <span>Mensaje</span>
         </DropdownMenuItem>
 
+        {user.role !== "admin" && user.role !== "teacher" && onPromoteToTeacher && (
+          <DropdownMenuItem
+            onClick={() => {
+              setOpen(false);
+              onPromoteToTeacher();
+            }}
+            className="cursor-pointer flex items-center gap-2.5 px-3 py-2 rounded text-cyan-300 hover:text-cyan-200 hover:bg-cyan-500/10 focus:bg-cyan-500/10 focus:text-cyan-200"
+          >
+            <GraduationCap className="h-4 w-4 text-cyan-400" />
+            <span>Convertir en Profesor</span>
+          </DropdownMenuItem>
+        )}
+
         {user.role === "parent" && onToggleWeeklyReport && (
           <>
             <DropdownMenuSeparator className="bg-white/10 my-1" />
@@ -222,6 +237,7 @@ export default function UsersAdmin() {
   const [highlightId, setHighlightId] = useState<number | null>(null);
   const rowRefs = useRef<{ [key: number]: HTMLTableRowElement | null }>({});
   const [searchQuery, setSearchQuery] = useState("");
+  const [originFilter, setOriginFilter] = useState<"all" | "direct" | "teachers" | "teacher_students" | "school">("all");
 
   useEffect(() => {
     const params = new URLSearchParams(searchString);
@@ -244,11 +260,18 @@ export default function UsersAdmin() {
     (a.username || "").localeCompare(b.username || "")
   ) : [];
 
-  const filteredUsers = sortedUsers.filter(user =>
-    user.username?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    user.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    user.id.toString().includes(searchQuery)
-  );
+  const filteredUsers = sortedUsers.filter(user => {
+    if (originFilter === "direct" && !(user.originType === "direct_student" || user.originType === "direct_parent")) return false;
+    if (originFilter === "teachers" && !(user.role === "teacher")) return false;
+    if (originFilter === "teacher_students" && user.originType !== "teacher_student") return false;
+    if (originFilter === "school" && !(user.originType === "school_student" || user.originType === "school_teacher")) return false;
+    return (
+      user.username?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      user.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      user.originLabel?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      user.id.toString().includes(searchQuery)
+    );
+  });
 
   useEffect(() => {
     if (highlightId && rowRefs.current[highlightId]) {
@@ -492,6 +515,35 @@ export default function UsersAdmin() {
     },
   });
 
+  const promoteToTeacherMutation = useMutation({
+    mutationFn: async (userId: number) => {
+      await apiRequest("POST", "/api/admin/teachers", {
+        userId,
+        maxStudents: 30,
+        maxClassrooms: 5,
+        maxCategories: 3,
+        sponsorsPremium: true,
+        canCreateQuizzes: true,
+        subscriptionStatus: "active",
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/teachers"] });
+      toast({
+        title: "Usuario promovido a Profesor",
+        description: "Ya puedes ajustar sus cupos y colegio desde Profesores.",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
   const toggleWeeklyReportMutation = useMutation({
     mutationFn: async ({ userId, weeklyReportEnabled }: { userId: number; weeklyReportEnabled: boolean }) => {
       await apiRequest("PATCH", `/api/admin/users/${userId}/weekly-report-permission`, { weeklyReportEnabled });
@@ -563,21 +615,42 @@ export default function UsersAdmin() {
         </div>
 
         <Card className="bg-slate-900 border border-white/10 shadow-xl">
-          <CardHeader className="border-b border-white/5 bg-slate-900/50 flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="text-slate-200">Usuarios Registrados</CardTitle>
-              <CardDescription className="text-slate-400">
-                Lista de todos los usuarios y sus roles.
-              </CardDescription>
+          <CardHeader className="border-b border-white/5 bg-slate-900/50 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <CardTitle className="text-slate-200">Usuarios Registrados</CardTitle>
+                <CardDescription className="text-slate-400">
+                  Lista de todos los usuarios, sus roles y su origen (particular, profesor o colegio).
+                </CardDescription>
+              </div>
+              <div className="relative w-full sm:w-64">
+                <Search className="absolute left-2 top-2.5 h-4 w-4 text-slate-400" />
+                <Input
+                  placeholder="Buscar usuario o colegio..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-8 bg-slate-950 border-slate-800 text-slate-200 focus:ring-blue-500/50"
+                />
+              </div>
             </div>
-            <div className="relative w-64">
-              <Search className="absolute left-2 top-2.5 h-4 w-4 text-slate-400" />
-              <Input
-                placeholder="Buscar usuario..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-8 bg-slate-950 border-slate-800 text-slate-200 focus:ring-blue-500/50"
-              />
+            <div className="flex flex-wrap gap-2">
+              {[
+                { id: "all", label: `Todos (${sortedUsers.length})` },
+                { id: "direct", label: `Particulares (${sortedUsers.filter((u) => u.originType === "direct_student" || u.originType === "direct_parent").length})` },
+                { id: "teachers", label: `Profesores (${sortedUsers.filter((u) => u.role === "teacher").length})` },
+                { id: "teacher_students", label: `Alumnos de Profe (${sortedUsers.filter((u) => u.originType === "teacher_student").length})` },
+                { id: "school", label: `Colegios (${sortedUsers.filter((u) => u.originType === "school_student" || u.originType === "school_teacher").length})` },
+              ].map((tab) => (
+                <Button
+                  key={tab.id}
+                  size="sm"
+                  variant={originFilter === tab.id ? "default" : "outline"}
+                  onClick={() => setOriginFilter(tab.id as any)}
+                  className={originFilter === tab.id ? "bg-blue-600 hover:bg-blue-500 h-7 text-xs" : "border-white/10 text-slate-300 h-7 text-xs"}
+                >
+                  {tab.label}
+                </Button>
+              ))}
             </div>
           </CardHeader>
           <CardContent className="p-0 overflow-hidden">
@@ -608,6 +681,21 @@ export default function UsersAdmin() {
                       <div>
                         <div className="font-medium text-slate-200 flex items-center gap-2 flex-wrap">
                           <span>{user.username}</span>
+                          {user.originType === "school_student" || user.originType === "school_teacher" ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded-full font-semibold">
+                              <Building2 className="w-2.5 h-2.5" />
+                              {user.originLabel}
+                            </span>
+                          ) : user.originType === "independent_teacher" ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 px-2 py-0.5 rounded-full font-semibold">
+                              <GraduationCap className="w-2.5 h-2.5" />
+                              Profe Indep.
+                            </span>
+                          ) : user.originType === "teacher_student" ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] bg-teal-500/20 text-teal-300 border border-teal-500/30 px-2 py-0.5 rounded-full font-semibold">
+                              {user.originLabel}
+                            </span>
+                          ) : null}
                           {user.subscriptionStatus === "active" && (
                             <span className="inline-flex items-center gap-1 text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded-full font-bold shadow-[0_0_10px_rgba(245,158,11,0.2)]">
                               <Crown className="w-2.5 h-2.5 text-amber-400" />
@@ -763,6 +851,11 @@ export default function UsersAdmin() {
                               userId: user.id,
                               weeklyReportEnabled: checked,
                             });
+                          }}
+                          onPromoteToTeacher={() => {
+                            if (confirm(`¿Convertir a @${user.username} en Profesor?`)) {
+                              promoteToTeacherMutation.mutate(user.id);
+                            }
                           }}
                           weeklyReportPending={toggleWeeklyReportMutation.isPending}
                           onDeleteUser={() => setUserToDelete(user)}

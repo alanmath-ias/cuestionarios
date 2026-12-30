@@ -16,6 +16,7 @@ interface User {
   role?: string;
   hintCredits: number;
   tourStatus?: Record<string, boolean>;
+  teacherProfile?: { isSchoolCoordinator?: boolean } | null;
 }
 
 interface HeaderProps {
@@ -27,6 +28,9 @@ export function Header({ user, pendingCount }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [location] = useLocation();
   const isAdmin = user?.role === 'admin';
+  const isTeacher = user?.role === 'teacher';
+  const isCoordinator = Boolean(user?.teacherProfile?.isSchoolCoordinator);
+  const homeHref = user ? (isTeacher ? "/teacher" : isAdmin ? "/admin" : "/dashboard") : "/";
   const [showTourHint, setShowTourHint] = useState(false);
 
   // Consulta de cuestionarios completados del usuario (aprovecha la caché de react-query)
@@ -94,7 +98,7 @@ export function Header({ user, pendingCount }: HeaderProps) {
 
         {/* Logo + AlanMath + botón menú móvil */}
         <div className="flex items-center gap-4">
-          <Link href={user ? "/dashboard" : "/"} onClick={() => setMenuOpen(false)}>
+          <Link href={homeHref} onClick={() => setMenuOpen(false)}>
             <div className="flex items-center space-x-2 cursor-pointer group">
               <div className="relative">
                 <div className="header-logo-glow absolute inset-0 bg-blue-500/20 rounded-full blur-md group-hover:bg-blue-500/30 transition-all" />
@@ -127,11 +131,11 @@ export function Header({ user, pendingCount }: HeaderProps) {
         <nav className={`fixed inset-x-0 top-[65px] z-40 bg-slate-950/95 backdrop-blur-xl border-b border-white/10 md:static md:top-0 md:bg-transparent md:border-none md:backdrop-blur-none transition-all duration-300 ${menuOpen ? 'block' : 'hidden'} md:block`}>
           <ul className="flex flex-col md:flex-row gap-4 md:gap-6 p-6 md:p-0 items-start md:items-center text-sm md:text-sm font-medium">
             <li>
-              <Link href={user ? "/dashboard" : "/"} onClick={() => setMenuOpen(false)}>
+              <Link href={homeHref} onClick={() => setMenuOpen(false)}>
                 <span className="text-slate-300 hover:text-white transition-colors cursor-pointer">Inicio</span>
               </Link>
             </li>
-            {user && !isAdmin && (
+            {user && !isAdmin && !isTeacher && (
               <li>
                 <Link href="/social" onClick={() => setMenuOpen(false)}>
                   <span className={`text-slate-300 hover:text-white transition-colors cursor-pointer flex items-center gap-1.5 ${location === '/social' ? 'text-blue-400 font-bold' : ''}`}>
@@ -164,6 +168,16 @@ export function Header({ user, pendingCount }: HeaderProps) {
                   </Link>
                 </li>
                 <li>
+                  <Link href="/admin/schools" onClick={() => setMenuOpen(false)}>
+                    <span className="text-slate-300 hover:text-indigo-400 transition-colors cursor-pointer">Colegios</span>
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/admin/teachers" onClick={() => setMenuOpen(false)}>
+                    <span className="text-slate-300 hover:text-cyan-400 transition-colors cursor-pointer">Profesores</span>
+                  </Link>
+                </li>
+                <li>
                   <Link href="/admin/calificar" onClick={() => setMenuOpen(false)}>
                     <span className="text-slate-300 hover:text-blue-400 transition-colors cursor-pointer">Calificar</span>
                   </Link>
@@ -180,6 +194,43 @@ export function Header({ user, pendingCount }: HeaderProps) {
                     <span className="text-xs font-bold">Magia</span>
                   </button>
                 </li>
+              </>
+            )}
+
+            {isTeacher && (
+              <>
+                <li>
+                  <Link href="/teacher/classrooms" onClick={() => setMenuOpen(false)}>
+                    <span className="text-slate-300 hover:text-cyan-400 transition-colors cursor-pointer">Mis Grupos</span>
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/teacher/maps" onClick={() => setMenuOpen(false)}>
+                    <span className="text-slate-300 hover:text-emerald-400 transition-colors cursor-pointer">Mapas</span>
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/teacher/grade" onClick={() => setMenuOpen(false)}>
+                    <span className="text-slate-300 hover:text-amber-400 transition-colors cursor-pointer">Calificar</span>
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/teacher/challenges" onClick={() => setMenuOpen(false)}>
+                    <span className="text-slate-300 hover:text-purple-400 transition-colors cursor-pointer">Retos</span>
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/teacher/quizzes" onClick={() => setMenuOpen(false)}>
+                    <span className="text-slate-300 hover:text-blue-400 transition-colors cursor-pointer">Mis Quizzes</span>
+                  </Link>
+                </li>
+                {isCoordinator && (
+                  <li>
+                    <Link href="/teacher/school" onClick={() => setMenuOpen(false)}>
+                      <span className="text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer font-semibold">Mi Colegio</span>
+                    </Link>
+                  </li>
+                )}
               </>
             )}
 

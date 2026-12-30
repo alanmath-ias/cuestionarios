@@ -5,7 +5,7 @@ import { customAlphabet } from 'nanoid';
 import { parse } from 'url';
 import { storage } from './storage.js';
 import { ensureFreshSubscriptionStatus } from './subscription-service.js';
-import { isUserPremium } from '../shared/subscription-utils.js';
+import { resolveEffectivePremium } from './teacher-service.js';
 
 const generateShareCode = customAlphabet('23456789abcdefghjkmnpqrstuvwxyz', 8);
 
@@ -543,7 +543,8 @@ export function setupLiveQuizRoutes(apiRouter: Router) {
       }
 
       const freshUser = await ensureFreshSubscriptionStatus(user);
-      const isPremium = isUserPremium(freshUser);
+      const effective = await resolveEffectivePremium(freshUser);
+      const isPremium = effective.isPremium;
       if (!isPremium) {
         return res.status(403).json({
           message: 'La función de transmisión en vivo está disponible exclusivamente para usuarios AlanMath Premium.',

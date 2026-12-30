@@ -10,7 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/hooks/use-toast';
-import { hasActiveSubscription } from '@shared/subscription-utils';
+import { hasActiveSubscription, type PremiumSource } from '@shared/subscription-utils';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { useLocation } from 'wouter';
 import { User, Mail, Shield, GraduationCap, ArrowLeft, UserCircle, Pencil, Save, X, Zap, Check, Lock, AlertTriangle, Palette, Sparkles, Camera, Loader2, Trash2 } from 'lucide-react';
@@ -34,6 +34,10 @@ interface User {
   email?: string;
   role?: string;
   subscriptionStatus?: string;
+  effectivePremium?: boolean;
+  isPremium?: boolean;
+  premiumSource?: PremiumSource | null;
+  premiumSponsorName?: string | null;
   subscriptionPlan?: string;
   subscriptionEndDate?: string;
   totalReports?: number;
@@ -234,7 +238,13 @@ export default function ProfilePage() {
     return null;
   }
 
-  const isPremium = hasActiveSubscription(user);
+  const isPremium = Boolean(user?.effectivePremium ?? user?.isPremium ?? hasActiveSubscription(user));
+  const premiumSourceLabel =
+    user?.premiumSource === 'school'
+      ? `Cubierto por tu colegio${user?.premiumSponsorName ? ` (${user.premiumSponsorName})` : ''}`
+      : user?.premiumSource === 'teacher'
+      ? `Cubierto por tu profesor${user?.premiumSponsorName ? ` (${user.premiumSponsorName})` : ''}`
+      : null;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-50 relative overflow-hidden">
@@ -593,7 +603,11 @@ export default function ProfilePage() {
                   </div>
                   <p className="text-slate-200 max-w-md">
                     {isPremium
-                      ? `Tu suscripción está activa hasta el ${new Date(user.subscriptionEndDate!).toLocaleDateString()}. Disfruta de acceso ilimitado.`
+                      ? premiumSourceLabel
+                        ? `${premiumSourceLabel}. Disfruta de acceso ilimitado a todas las funciones Premium.`
+                        : user.subscriptionEndDate
+                        ? `Tu suscripción está activa hasta el ${new Date(user.subscriptionEndDate!).toLocaleDateString()}. Disfruta de acceso ilimitado.`
+                        : "Tu acceso Premium está activo. Disfruta de acceso ilimitado."
                       : "Estás usando la versión gratuita. Actualiza a Premium para desbloquear todo el contenido y explicaciones detalladas."}
                   </p>
                 </div>

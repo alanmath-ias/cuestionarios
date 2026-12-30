@@ -1,3 +1,4 @@
+import { lazy, Suspense, useEffect } from "react";
 import { Switch, Route, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -13,23 +14,11 @@ import ProfilePage from "@/pages/profile";
 import UserReports from "@/pages/user-reports";
 import AuthPage from "@/pages/auth-page";
 import WelcomePage from "@/pages/welcome";
-import CategoriesAdmin from "@/pages/admin/categories";
-import QuizzesAdmin from "@/pages/admin/quizzes";
-import QuestionsAdmin from "@/pages/admin/questions";
-import UsersAdmin from "@/pages/admin/users";
-import AdminDashboard from "@/pages/admin/AdminDashboard";
 import HistoryPage from "@/pages/history";
 import SocialPage from "@/pages/social";
-import AdminChallengeManager from "@/pages/admin/AdminChallengeManager";
 import { PageLayout } from "@/components/layout/page-layout";
 import { useQuery } from "@tanstack/react-query";
 import { User } from "@/types/types";
-import { useEffect } from "react";
-import AllUsersCategoriesAdmin from './pages/admin/AllUsersCategoriesAdmin';
-
-import AdminQuizReview from './pages/admin/AdminQuizReview';
-import AdminReports from './pages/admin/reports';
-import SendEmail from './pages/admin/SendEmail';
 import { AdminBreadcrumbs } from "@/components/admin/AdminBreadcrumbs";
 import { Button } from "@/components/ui/button";
 import { LogOut } from "lucide-react";
@@ -40,16 +29,7 @@ import { apiRequest } from "@/lib/queryClient";
 import TrainingPage from "@/pages/training/[categoryId]";
 import TrainingPageSub from "@/pages/training2/[categoryId]/[subcategoryId]";
 
-{/*chat gpt calificar*/ }
-import Calificar from "@/pages/admin/Calificar";
-import subcategories from "./pages/admin/subcategories";
-import RegistrarPadres from "@/pages/admin/RegistrarPadres";
-import ParentDashboard from "@/pages/parent/parentDashboard";
-import AiQuizzesAdmin from '@/pages/admin/ai-quizzes';
-
 import EncuestaPage from '@/pages/EncuestaPage';
-
-// En tu router.tsx o App.tsx
 import PublicActiveQuiz from '@/pages/PublicActiveQuiz';
 import PublicQuizResults from '@/pages/PublicQuizResults';
 import PreviewQuiz from '@/pages/PreviewQuiz';
@@ -61,6 +41,33 @@ import LandingPage from "@/pages/landing-page";
 import SubscriptionPage from "@/pages/subscription";
 import PaymentSuccessPage from "@/pages/payment-success";
 import PaymentFailurePage from "@/pages/payment-failure";
+import JoinClassroomPage from "@/pages/JoinClassroom";
+import JoinSchoolPage from "@/pages/JoinSchool";
+
+// Code-splitting por rol (reduce significativamente el bundle inicial para estudiantes)
+const CategoriesAdmin = lazy(() => import("@/pages/admin/categories"));
+const QuizzesAdmin = lazy(() => import("@/pages/admin/quizzes"));
+const QuestionsAdmin = lazy(() => import("@/pages/admin/questions"));
+const UsersAdmin = lazy(() => import("@/pages/admin/users"));
+const AdminDashboard = lazy(() => import("@/pages/admin/AdminDashboard"));
+const AdminChallengeManager = lazy(() => import("@/pages/admin/AdminChallengeManager"));
+const AllUsersCategoriesAdmin = lazy(() => import("./pages/admin/AllUsersCategoriesAdmin"));
+const AdminQuizReview = lazy(() => import("./pages/admin/AdminQuizReview"));
+const AdminReports = lazy(() => import("./pages/admin/reports"));
+const SendEmail = lazy(() => import("./pages/admin/SendEmail"));
+const Calificar = lazy(() => import("@/pages/admin/Calificar"));
+const subcategories = lazy(() => import("./pages/admin/subcategories"));
+const RegistrarPadres = lazy(() => import("@/pages/admin/RegistrarPadres"));
+const AiQuizzesAdmin = lazy(() => import("@/pages/admin/ai-quizzes"));
+const AdminSchoolsPage = lazy(() => import("@/pages/admin/schools"));
+const AdminTeachersPage = lazy(() => import("@/pages/admin/teachers"));
+const ParentDashboard = lazy(() => import("@/pages/parent/parentDashboard"));
+const TeacherDashboard = lazy(() => import("@/pages/teacher/TeacherDashboard"));
+const TeacherClassrooms = lazy(() => import("@/pages/teacher/TeacherClassrooms"));
+const TeacherClassroomDetail = lazy(() => import("@/pages/teacher/TeacherClassroomDetail"));
+const TeacherMapsExplorer = lazy(() => import("@/pages/teacher/TeacherMapsExplorer"));
+const TeacherQuizzes = lazy(() => import("@/pages/teacher/TeacherQuizzes"));
+const TeacherSchoolView = lazy(() => import("@/pages/teacher/TeacherSchoolView"));
 import { DuelProvider } from "@/hooks/use-duel";
 import { VideoProvider } from "@/components/video/FloatingVideoPlayer";
 import { DuelOverlay } from "@/components/social/DuelOverlay";
@@ -123,6 +130,8 @@ function ProtectedRoute({ component: Component, ...rest }: { component: any, pat
         navigate('/auth'); // Redirige a la página de inicio de sesión si no está autenticado y no es un cuestionario público
       } else if (user?.role === 'admin' && rest.path === '/') {
         navigate('/admin'); // Redirige a /admin si el usuario es administrador
+      } else if (user?.role === 'teacher' && (rest.path === '/' || rest.path === '/dashboard')) {
+        navigate('/teacher');
       } else if (user?.role === 'parent') {
         // Allow parents to access specific routes like quiz, results, and category
         const allowedParentRoutes = ['/parent-dashboard', '/quiz/', '/results/', '/category/', '/profile'];
@@ -162,7 +171,7 @@ function ProtectedRoute({ component: Component, ...rest }: { component: any, pat
 
   // En caso de roles incorrectos que están esperando el redireccionamiento del useEffect
   // Usamos el mismo spinner para que el usuario sepa que la app está trabajando
-  if (user?.role === 'admin' && rest.path === '/') {
+  if ((user?.role === 'admin' && rest.path === '/') || (user?.role === 'teacher' && (rest.path === '/' || rest.path === '/dashboard'))) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-slate-950">
         <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
@@ -222,6 +231,51 @@ function AdminProtectedRoute({ component: Component, ...rest }: { component: any
   );
 }
 
+function TeacherProtectedRoute({ component: Component, ...rest }: { component: any, path: string }) {
+  const { data: user, isLoading } = useQuery<User>({
+    queryKey: ['/api/user'],
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const [_, navigate] = useLocation();
+
+  useEffect(() => {
+    if (!isLoading) {
+      if (!user) {
+        navigate('/auth');
+      } else if (user.role !== 'teacher' && user.role !== 'admin') {
+        navigate('/');
+      }
+    }
+  }, [user, isLoading, navigate]);
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-slate-950">
+        <div className="text-center">
+          <h2 className="text-2xl font-semibold mb-4 text-white">Cargando...</h2>
+          <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-cyan-500 mx-auto"></div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user || (user.role !== 'teacher' && user.role !== 'admin')) {
+    return null;
+  }
+
+  return (
+    <PageLayout>
+      <Component {...rest} />
+    </PageLayout>
+  );
+}
+
+const TeacherGradePage = () => <Calificar mode="teacher" />;
+const TeacherReviewPage = () => <AdminQuizReview mode="teacher" />;
+const TeacherChallengesPage = () => <AdminChallengeManager mode="teacher" />;
+
 function RootRoute() {
   const { data: user, isLoading } = useQuery<User>({
     queryKey: ['/api/user'],
@@ -232,7 +286,15 @@ function RootRoute() {
 
   useEffect(() => {
     if (!isLoading && user) {
-      navigate('/dashboard');
+      const hasPendingInvite =
+        !!localStorage.getItem('pendingSchoolJoinCode') || !!localStorage.getItem('pendingJoinCode');
+      if (hasPendingInvite) {
+        navigate('/welcome');
+      } else if (user.role === 'teacher') {
+        navigate('/teacher');
+      } else {
+        navigate('/dashboard');
+      }
     }
   }, [user, isLoading, navigate]);
 
@@ -260,6 +322,13 @@ function RootRoute() {
 
 function Router() {
   return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center min-h-screen bg-slate-950">
+          <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500" />
+        </div>
+      }
+    >
     <Switch>
       <Route path="/auth">
         {() => <AuthPage />}
@@ -299,6 +368,14 @@ function Router() {
       {/* Certificados verificables públicos — sin autenticación */}
       <Route path="/certificado/:code">
         {() => <CertificateView />}
+      </Route>
+
+      {/* Invitaciones públicas de clases y colegios */}
+      <Route path="/join/:code">
+        {() => <JoinClassroomPage />}
+      </Route>
+      <Route path="/join-school/:code">
+        {() => <JoinSchoolPage />}
       </Route>
 
 
@@ -380,6 +457,41 @@ function Router() {
       <Route path="/admin/challenge-manager">
         {() => <AdminProtectedRoute component={AdminChallengeManager} path="/admin/challenge-manager" />}
       </Route>
+      <Route path="/admin/schools">
+        {() => <AdminProtectedRoute component={AdminSchoolsPage} path="/admin/schools" />}
+      </Route>
+      <Route path="/admin/teachers">
+        {() => <AdminProtectedRoute component={AdminTeachersPage} path="/admin/teachers" />}
+      </Route>
+
+      {/* Rutas de Profesor (B2T / B2B) */}
+      <Route path="/teacher">
+        {() => <TeacherProtectedRoute component={TeacherDashboard} path="/teacher" />}
+      </Route>
+      <Route path="/teacher/classrooms">
+        {() => <TeacherProtectedRoute component={TeacherClassrooms} path="/teacher/classrooms" />}
+      </Route>
+      <Route path="/teacher/classrooms/:id">
+        {(params) => <TeacherProtectedRoute component={TeacherClassroomDetail} path={`/teacher/classrooms/${params.id}`} />}
+      </Route>
+      <Route path="/teacher/maps">
+        {() => <TeacherProtectedRoute component={TeacherMapsExplorer} path="/teacher/maps" />}
+      </Route>
+      <Route path="/teacher/grade">
+        {() => <TeacherProtectedRoute component={TeacherGradePage} path="/teacher/grade" />}
+      </Route>
+      <Route path="/teacher/review/:progressId">
+        {() => <TeacherProtectedRoute component={TeacherReviewPage} path="/teacher/review/:progressId" />}
+      </Route>
+      <Route path="/teacher/quizzes">
+        {() => <TeacherProtectedRoute component={TeacherQuizzes} path="/teacher/quizzes" />}
+      </Route>
+      <Route path="/teacher/challenges">
+        {() => <TeacherProtectedRoute component={TeacherChallengesPage} path="/teacher/challenges" />}
+      </Route>
+      <Route path="/teacher/school">
+        {() => <TeacherProtectedRoute component={TeacherSchoolView} path="/teacher/school" />}
+      </Route>
 
       <Route path="/admin/AdminDashboard">
         {() => <AdminProtectedRoute component={AdminDashboard} path="/admin/AdminDashboard" />}
@@ -440,6 +552,7 @@ function Router() {
         {() => <PageLayout><NotFound /></PageLayout>}
       </Route>
     </Switch>
+    </Suspense>
   );
 }
 

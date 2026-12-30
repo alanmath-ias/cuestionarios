@@ -297,3 +297,57 @@ export async function sendWeeklyParentReportEmail(email: string, data: WeeklyPar
         return false;
     }
 }
+
+/**
+ * Notifies the AlanMath admin when an independent teacher signs up for a 14-day trial.
+ */
+export async function sendTeacherSignupAdminEmail(data: {
+    teacherName: string;
+    teacherEmail: string;
+    username: string;
+    institution?: string | null;
+}) {
+    if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
+        console.warn("⚠️ SMTP not configured. Skipping teacher signup admin alert.");
+        return;
+    }
+
+    try {
+        const transporter = nodemailer.createTransport({
+            host: process.env.SMTP_HOST,
+            port: parseInt(process.env.SMTP_PORT || "587"),
+            secure: parseInt(process.env.SMTP_PORT || "587") === 465,
+            auth: {
+                user: process.env.SMTP_USER,
+                pass: process.env.SMTP_PASS,
+            },
+        });
+
+        await transporter.sendMail({
+            from: `"AlanMath" <${process.env.SMTP_USER}>`,
+            to: process.env.SMTP_USER,
+            subject: `👨‍🏫 Nuevo Profesor Independiente (Prueba 14 días): ${data.teacherName}`,
+            html: `
+              <div style="font-family: Arial, sans-serif; max-width: 580px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden;">
+                <div style="background: linear-gradient(135deg, #0f172a, #1e3a8a); padding: 20px; color: #fff; text-align: center;">
+                  <h2 style="margin: 0;">Nuevo Profesor Independiente</h2>
+                  <p style="margin: 6px 0 0; font-size: 13px; color: #bfdbfe;">Prueba gratis activada (14 días · 5 alumnos · 2 materias)</p>
+                </div>
+                <div style="padding: 20px; color: #334155; font-size: 14px;">
+                  <p><strong>Nombre:</strong> ${data.teacherName}</p>
+                  <p><strong>Usuario:</strong> ${data.username}</p>
+                  <p><strong>Correo:</strong> ${data.teacherEmail}</p>
+                  <p><strong>Institución / Referencia:</strong> ${data.institution || "Independiente"}</p>
+                  <div style="margin-top: 20px; text-align: center;">
+                    <a href="https://app.alanmath.com/admin/teachers" style="display: inline-block; background-color: #2563eb; color: #fff; padding: 11px 22px; text-decoration: none; border-radius: 8px; font-weight: bold;">
+                      Ver en Panel Admin →
+                    </a>
+                  </div>
+                </div>
+              </div>
+            `,
+        });
+    } catch (error) {
+        console.error("❌ Error sending teacher signup admin email:", error);
+    }
+}

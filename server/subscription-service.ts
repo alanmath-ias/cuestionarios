@@ -2,6 +2,7 @@ import { and, eq, gt, isNotNull, lt } from "drizzle-orm";
 import { db } from "./db.js";
 import { users, User } from "../shared/schema.js";
 import { isSubscriptionExpired } from "../shared/subscription-utils.js";
+import { expireOverdueSchoolsAndTeachers } from "./teacher-service.js";
 
 let expiryInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -37,6 +38,8 @@ export async function expireOverdueSubscriptions(): Promise<number> {
         updated.map((u) => `${u.username} (#${u.id})`).join(", ")
       );
     }
+
+    await expireOverdueSchoolsAndTeachers();
 
     return updated.length;
   } catch (err) {

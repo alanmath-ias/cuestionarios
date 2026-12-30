@@ -1,7 +1,13 @@
+export type PremiumSource = "admin" | "personal" | "school" | "teacher" | null;
+
 export interface SubscriptionFields {
   role?: string | null;
   subscriptionStatus?: string | null;
   subscriptionEndDate?: string | Date | null;
+  effectivePremium?: boolean | null;
+  isPremium?: boolean | null;
+  premiumSource?: PremiumSource;
+  premiumSponsorName?: string | null;
 }
 
 /**
@@ -31,6 +37,16 @@ export function hasActiveSubscription(
   user?: SubscriptionFields | null,
   now: Date = new Date()
 ): boolean {
+  if (!user) return false;
+  if (user.effectivePremium === true) return true;
+  if (user.subscriptionStatus !== "active") return false;
+  return !isSubscriptionExpired(user.subscriptionStatus, user.subscriptionEndDate, now);
+}
+
+export function hasPersonalActiveSubscription(
+  user?: SubscriptionFields | null,
+  now: Date = new Date()
+): boolean {
   if (!user || user.subscriptionStatus !== "active") return false;
   return !isSubscriptionExpired(user.subscriptionStatus, user.subscriptionEndDate, now);
 }
@@ -40,6 +56,8 @@ export function isUserPremium(
   now: Date = new Date()
 ): boolean {
   if (!user) return false;
-  if (user.role === "admin" || user.role === "teacher") return true;
-  return hasActiveSubscription(user, now);
+  if (user.role === "admin") return true;
+  if (typeof user.effectivePremium === "boolean") return user.effectivePremium;
+  if (user.role === "teacher") return true;
+  return hasPersonalActiveSubscription(user, now);
 }
