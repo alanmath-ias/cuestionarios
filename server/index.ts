@@ -93,7 +93,7 @@ export const sessionMiddleware = session({
   saveUninitialized: false,
   cookie: {
     httpOnly: true,
-    secure: isProduction && process.env.COOKIE_SECURE !== "false",
+    secure: isProduction && process.env.COOKIE_SECURE !== "false" ? "auto" : false,
     sameSite: "lax",
     maxAge: 86400000, // 1 día
   },
