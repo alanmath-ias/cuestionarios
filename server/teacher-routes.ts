@@ -580,6 +580,23 @@ export function registerTeacherRoutes(
         .where(eq(teacherProfiles.userId, userId))
         .returning();
 
+      if (body.subscriptionStatus !== undefined || body.subscriptionEndDate !== undefined || body.isActive !== undefined || body.maxStudents !== undefined) {
+        const effectiveActive = updated.subscriptionStatus === "active" && updated.isActive !== false;
+        const endDateStr = updated.subscriptionEndDate ? new Date(updated.subscriptionEndDate).toISOString() : null;
+        await db
+          .update(users)
+          .set({
+            subscriptionStatus: effectiveActive ? "active" : updated.subscriptionStatus,
+            subscriptionPlan: effectiveActive
+              ? updated.maxStudents == null
+                ? "teacher_unlimited"
+                : "teacher_pro"
+              : null,
+            subscriptionEndDate: endDateStr,
+          })
+          .where(eq(users.id, userId));
+      }
+
       res.json(updated);
     } catch (err) {
       console.error("[admin/teachers PATCH]", err);

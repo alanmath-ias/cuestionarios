@@ -29,6 +29,8 @@ import {
   Users,
   BookOpen,
   MessageCircle,
+  Crown,
+  Sparkles,
 } from "lucide-react";
 
 interface TeacherRow {
@@ -80,6 +82,7 @@ export default function AdminTeachersPage() {
   const [createForm, setCreateForm] = useState(emptyCreate);
   const [editing, setEditing] = useState<TeacherRow | null>(null);
   const [editForm, setEditForm] = useState<any>({});
+  const [premiumTeacher, setPremiumTeacher] = useState<TeacherRow | null>(null);
 
   const { data: teachers = [], isLoading } = useQuery<TeacherRow[]>({
     queryKey: ["/api/admin/teachers"],
@@ -131,6 +134,26 @@ export default function AdminTeachersPage() {
       toast({ title: "Error", description: err?.message || "No se pudo actualizar.", variant: "destructive" });
     },
   });
+
+  const quickPlanMutation = useMutation({
+    mutationFn: async ({ teacherId, payload }: { teacherId: number; payload: Record<string, any> }) =>
+      apiRequest("PATCH", `/api/admin/teachers/${teacherId}`, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/teachers"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+      setPremiumTeacher(null);
+      toast({ title: "Plan actualizado", description: "El estado Premium del profesor se ha actualizado correctamente." });
+    },
+    onError: (err: any) => {
+      toast({ title: "Error", description: err?.message || "No se pudo actualizar el plan.", variant: "destructive" });
+    },
+  });
+
+  const addDaysIso = (days: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    return d.toISOString();
+  };
 
   const openEdit = (t: TeacherRow) => {
     setEditing(t);
@@ -308,6 +331,19 @@ export default function AdminTeachersPage() {
                         : "Sin fecha límite"}
                     </span>
                     <div className="flex items-center gap-1 shrink-0">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className={`h-7 w-7 transition-colors ${
+                          t.subscriptionStatus === "active" && t.isActive
+                            ? "text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 hover:text-amber-300 border border-amber-500/30 shadow-[0_0_8px_rgba(245,158,11,0.2)]"
+                            : "text-slate-400 hover:text-amber-400 hover:bg-slate-800"
+                        }`}
+                        title="Plan / Premium — Clic para activar o cambiar"
+                        onClick={() => setPremiumTeacher(t)}
+                      >
+                        <Crown className="h-3.5 w-3.5" />
+                      </Button>
                       <Button
                         size="icon"
                         variant="ghost"
@@ -536,6 +572,152 @@ export default function AdminTeachersPage() {
                 {updateMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                 Guardar cambios
               </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Quick Teacher Premium Dialog */}
+        <Dialog open={!!premiumTeacher} onOpenChange={(o) => !o && setPremiumTeacher(null)}>
+          <DialogContent className="bg-slate-900 border-white/10 text-white max-w-md">
+            <DialogHeader className="pr-10">
+              <DialogTitle className="flex items-center gap-2 text-amber-400">
+                <Crown className="h-5 w-5" />
+                Plan / Premium: {premiumTeacher?.name}
+              </DialogTitle>
+              <DialogDescription className="text-slate-400">
+                Activa o ajusta rápidamente el acceso Premium de este profesor (también se sincroniza con su cuenta de usuario).
+              </DialogDescription>
+            </DialogHeader>
+            {premiumTeacher && (
+              <div className="space-y-2.5 py-2">
+                <Button
+                  type="button"
+                  disabled={quickPlanMutation.isPending}
+                  onClick={() =>
+                    quickPlanMutation.mutate({
+                      teacherId: premiumTeacher.id,
+                      payload: {
+                        subscriptionStatus: "active",
+                        isActive: true,
+                        sponsorsPremium: true,
+                        canCreateQuizzes: true,
+                        maxStudents: null,
+                        maxClassrooms: null,
+                        maxCategories: null,
+                        subscriptionEndDate: null,
+                      },
+                    })
+                  }
+                  className="w-full justify-start h-auto py-3 px-4 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200"
+                  variant="outline"
+                >
+                  <Sparkles className="h-4 w-4 mr-3 text-amber-400 shrink-0" />
+                  <div className="text-left">
+                    <div className="font-bold text-sm">Premium Ilimitado</div>
+                    <div className="text-[11px] text-amber-200/70">Sin vencimiento · Alumnos, grupos y materias ilimitados</div>
+                  </div>
+                </Button>
+
+                <Button
+                  type="button"
+                  disabled={quickPlanMutation.isPending}
+                  onClick={() =>
+                    quickPlanMutation.mutate({
+                      teacherId: premiumTeacher.id,
+                      payload: {
+                        subscriptionStatus: "active",
+                        isActive: true,
+                        sponsorsPremium: true,
+                        canCreateQuizzes: true,
+                        maxStudents: 30,
+                        maxClassrooms: 10,
+                        maxCategories: 5,
+                        subscriptionEndDate: addDaysIso(365),
+                      },
+                    })
+                  }
+                  className="w-full justify-start h-auto py-3 px-4 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-200"
+                  variant="outline"
+                >
+                  <Crown className="h-4 w-4 mr-3 text-emerald-400 shrink-0" />
+                  <div className="text-left">
+                    <div className="font-bold text-sm">Plan Pro (1 año)</div>
+                    <div className="text-[11px] text-emerald-200/70">30 alumnos · 10 grupos · 5 materias</div>
+                  </div>
+                </Button>
+
+                <Button
+                  type="button"
+                  disabled={quickPlanMutation.isPending}
+                  onClick={() =>
+                    quickPlanMutation.mutate({
+                      teacherId: premiumTeacher.id,
+                      payload: {
+                        subscriptionStatus: "active",
+                        isActive: true,
+                        sponsorsPremium: true,
+                        canCreateQuizzes: true,
+                        maxStudents: 15,
+                        maxClassrooms: 5,
+                        maxCategories: 3,
+                        subscriptionEndDate: addDaysIso(30),
+                      },
+                    })
+                  }
+                  className="w-full justify-start h-auto py-3 px-4 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-200"
+                  variant="outline"
+                >
+                  <GraduationCap className="h-4 w-4 mr-3 text-cyan-400 shrink-0" />
+                  <div className="text-left">
+                    <div className="font-bold text-sm">Plan Básico (30 días)</div>
+                    <div className="text-[11px] text-cyan-200/70">15 alumnos · 5 grupos · 3 materias</div>
+                  </div>
+                </Button>
+
+                <Button
+                  type="button"
+                  disabled={quickPlanMutation.isPending}
+                  onClick={() =>
+                    quickPlanMutation.mutate({
+                      teacherId: premiumTeacher.id,
+                      payload: {
+                        subscriptionStatus: "trial",
+                        isActive: true,
+                        sponsorsPremium: true,
+                        canCreateQuizzes: true,
+                        maxStudents: 10,
+                        maxClassrooms: 2,
+                        maxCategories: 3,
+                        subscriptionEndDate: addDaysIso(14),
+                      },
+                    })
+                  }
+                  className="w-full justify-start h-auto py-3 px-4 bg-slate-800/60 hover:bg-slate-800 border border-white/10 text-slate-200"
+                  variant="outline"
+                >
+                  <Pencil className="h-4 w-4 mr-3 text-slate-400 shrink-0" />
+                  <div className="text-left">
+                    <div className="font-bold text-sm">Pasar a Prueba (14 días)</div>
+                    <div className="text-[11px] text-slate-400">10 alumnos · 2 grupos · 3 materias</div>
+                  </div>
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="w-full text-xs text-cyan-300 hover:text-cyan-200 mt-1"
+                  onClick={() => {
+                    const target = premiumTeacher;
+                    setPremiumTeacher(null);
+                    openEdit(target);
+                  }}
+                >
+                  Configuración personalizada...
+                </Button>
+              </div>
+            )}
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setPremiumTeacher(null)}>Cerrar</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

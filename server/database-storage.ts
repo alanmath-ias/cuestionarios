@@ -1468,6 +1468,9 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteUser(id: number): Promise<void> {
+    if (Number(id) === 1 || Number(id) === 2) {
+      throw new Error("Esta cuenta está protegida y no puede eliminarse.");
+    }
     // 1. Limpiar respuestas de todos sus progresos
     await this.db.delete(studentAnswers).where(
       inArray(
