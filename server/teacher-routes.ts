@@ -22,6 +22,7 @@ import {
   userCategories,
   userQuizzes,
   managedChallenges,
+  managedChallengeParticipants,
 } from "../shared/schema.js";
 import {
   generateJoinCode,
@@ -37,10 +38,12 @@ import {
   assignCategoriesAdditive,
   enrollStudentInClassroom,
   createTrialTeacherProfile,
+  ensureClassroomChatColumns,
   DEFAULT_TRIAL_MAX_STUDENTS,
   DEFAULT_TRIAL_MAX_CLASSROOMS,
   DEFAULT_TRIAL_MAX_CATEGORIES,
 } from "./teacher-service.js";
+import { DuelServer } from "./duel-server.js";
 import { sendTeacherSignupAdminEmail } from "./email-utils.js";
 import { generateAiQuizData } from "./ai-utils.js";
 import { hashPassword } from "./password-utils.js";
@@ -65,6 +68,10 @@ export function registerTeacherRoutes(
   requireAdmin: (req: Request, res: Response, next: () => void) => Promise<any>,
   requireAuth: (req: Request, res: Response, next: () => void) => any
 ) {
+  ensureClassroomChatColumns().catch((err) =>
+    console.error("[teacher-routes] Error ensuring classroom chat columns:", err)
+  );
+
   // Middleware: Teacher or Admin
   const requireTeacherOrAdmin = async (req: Request, res: Response, next: () => void) => {
     const userId = req.session.userId;
@@ -753,6 +760,10 @@ export function registerTeacherRoutes(
       if (!result.ok) {
         return res.status(result.code).json({ message: result.message });
       }
+      if (result.status === "active" && DuelServer.instance) {
+        DuelServer.instance.broadcastToUser(cls.teacherId, { type: "social:refresh" });
+        DuelServer.instance.broadcastToUser(studentId, { type: "social:refresh" });
+      }
 
       res.json({
         success: true,
@@ -1173,7 +1184,13 @@ export function registerTeacherRoutes(
       if (body.grade !== undefined) patch.grade = body.grade ? String(body.grade).trim() : null;
       if (body.joinEnabled !== undefined) patch.joinEnabled = Boolean(body.joinEnabled);
       if (body.requiresApproval !== undefined) patch.requiresApproval = Boolean(body.requiresApproval);
+      if (body.allowStudentChat !== undefined) patch.allowStudentChat = Boolean(body.allowStudentChat);
+      if (body.allowExternalSearch !== undefined) patch.allowExternalSearch = Boolean(body.allowExternalSearch);
       if (body.isArchived !== undefined) patch.isArchived = Boolean(body.isArchived);
+
+      const chatPolicyChanged =
+        (body.allowStudentChat !== undefined && Boolean(body.allowStudentChat) !== Boolean((cls as any).allowStudentChat)) ||
+        (body.allowExternalSearch !== undefined && Boolean(body.allowExternalSearch) !== Boolean((cls as any).allowExternalSearch));
 
       if (body.defaultCategoryIds !== undefined) {
         const cleanCats: number[] = Array.isArray(body.defaultCategoryIds)
@@ -1213,6 +1230,15 @@ export function registerTeacherRoutes(
       }
 
       const [updated] = await db.update(classrooms).set(patch).where(eq(classrooms.id, id)).returning();
+      if (chatPolicyChanged && DuelServer.instance) {
+        const activeMembers = await db
+          .select({ studentId: classroomMembers.studentId })
+          .from(classroomMembers)
+          .where(and(eq(classroomMembers.classroomId, id), eq(classroomMembers.status, "active")));
+        for (const m of activeMembers) {
+          DuelServer.instance.broadcastToUser(m.studentId, { type: "social:refresh" });
+        }
+      }
       res.json(updated);
     } catch (err) {
       console.error("[teacher/classrooms PATCH]", err);
@@ -1345,6 +1371,7 @@ export function registerTeacherRoutes(
             lastActivityAt: m.last_activity_at || null,
             streak: Number(streak || 0),
             categoryIds: catsByUser.get(Number(m.student_id)) || [],
+            isOnline: DuelServer.instance?.isUserOnline(Number(m.student_id)) || false,
           };
         }),
         assignments: assignmentRows.map((a) => ({
@@ -1386,6 +1413,10 @@ export function registerTeacherRoutes(
       if (status === "active") {
         const result = await enrollStudentInClassroom(classroomId, studentId, { skipApproval: true });
         if (!result.ok) return res.status(result.code).json({ message: result.message });
+        if (DuelServer.instance) {
+          DuelServer.instance.broadcastToUser(cls.teacherId, { type: "social:refresh" });
+          DuelServer.instance.broadcastToUser(studentId, { type: "social:refresh" });
+        }
         return res.json({ success: true, status: "active" });
       }
 
@@ -1393,6 +1424,11 @@ export function registerTeacherRoutes(
         .update(classroomMembers)
         .set({ status: "removed" })
         .where(and(eq(classroomMembers.classroomId, classroomId), eq(classroomMembers.studentId, studentId)));
+
+      if (DuelServer.instance) {
+        DuelServer.instance.broadcastToUser(cls.teacherId, { type: "social:refresh" });
+        DuelServer.instance.broadcastToUser(studentId, { type: "social:refresh" });
+      }
 
       res.json({ success: true, status: "removed" });
     } catch (err) {
@@ -1885,6 +1921,7 @@ export function registerTeacherRoutes(
           hintCredits: Number(r.hint_credits || 0),
           classroomIds: Array.isArray(r.classroom_ids) ? r.classroom_ids.map(Number) : [],
           classroomNames: Array.isArray(r.classroom_names) ? r.classroom_names : [],
+          isOnline: DuelServer.instance?.isUserOnline(Number(r.id)) || false,
         }))
       );
     } catch (err) {
@@ -1893,13 +1930,84 @@ export function registerTeacherRoutes(
     }
   });
 
+  apiRouter.post("/teacher/classrooms/:id/announce", requireTeacherOrAdmin, async (req: Request, res: Response) => {
+    const actor = (req as any).actor;
+    const classroomId = Number(req.params.id);
+    if (!Number.isFinite(classroomId)) return res.status(400).json({ message: "ID inválido." });
+    const rawContent = String(req.body?.content || "").trim();
+    if (!rawContent || rawContent.length > 1500) {
+      return res.status(400).json({ message: "El anuncio debe tener entre 1 y 1500 caracteres." });
+    }
+    try {
+      const cls = await getOwnedClassroom({ id: actor.id, role: actor.role }, classroomId);
+      if (!cls) return res.status(403).json({ message: "No tienes permiso sobre este grupo." });
+
+      const activeMembers = await db
+        .select({ studentId: classroomMembers.studentId })
+        .from(classroomMembers)
+        .where(and(eq(classroomMembers.classroomId, classroomId), eq(classroomMembers.status, "active")));
+
+      const formatted = `📢 [${cls.name}]: ${rawContent}`;
+      let sentCount = 0;
+      for (const m of activeMembers) {
+        const msg = await storage.saveChatMessage(actor.id, m.studentId, formatted);
+        sentCount++;
+        if (DuelServer.instance) {
+          DuelServer.instance.broadcastToUser(m.studentId, { type: "chat:receive", payload: msg });
+          DuelServer.instance.broadcastToUser(actor.id, { type: "chat:receive", payload: msg });
+        }
+      }
+      res.json({ success: true, sentCount });
+    } catch (err) {
+      console.error("[teacher/classrooms/:id/announce]", err);
+      res.status(500).json({ message: "Error enviando anuncio al grupo." });
+    }
+  });
+
   apiRouter.get("/teacher/managed-challenges", requireTeacherOrAdmin, async (req: Request, res: Response) => {
     const actor = (req as any).actor;
     try {
-      const list =
-        actor.role === "admin"
-          ? await db.select().from(managedChallenges).orderBy(desc(managedChallenges.id))
-          : await storage.getManagedChallengesByAdmin(actor.id);
+      let list: any[];
+      if (actor.role === "admin") {
+        const rows = await db.select().from(managedChallenges).orderBy(desc(managedChallenges.id));
+        if (rows.length === 0) {
+          list = [];
+        } else {
+          const allParticipants = await db
+            .select({
+              id: managedChallengeParticipants.id,
+              challengeId: managedChallengeParticipants.challengeId,
+              userId: managedChallengeParticipants.userId,
+              status: managedChallengeParticipants.status,
+              score: managedChallengeParticipants.score,
+              rank: managedChallengeParticipants.rank,
+              pointsHandicap: managedChallengeParticipants.pointsHandicap,
+              timeHandicap: managedChallengeParticipants.timeHandicap,
+              finishedAt: managedChallengeParticipants.finishedAt,
+              user: {
+                id: users.id,
+                name: users.name,
+                username: users.username,
+              },
+            })
+            .from(managedChallengeParticipants)
+            .innerJoin(users, eq(managedChallengeParticipants.userId, users.id))
+            .where(inArray(managedChallengeParticipants.challengeId, rows.map((r) => r.id)));
+
+          const byChallenge = new Map<number, any[]>();
+          for (const p of allParticipants) {
+            const group = byChallenge.get(p.challengeId);
+            if (group) group.push(p);
+            else byChallenge.set(p.challengeId, [p]);
+          }
+          list = rows.map((ch) => ({
+            ...ch,
+            participants: byChallenge.get(ch.id) || [],
+          }));
+        }
+      } else {
+        list = await storage.getManagedChallengesByAdmin(actor.id);
+      }
       res.json([...list].sort((a: any, b: any) => b.id - a.id));
     } catch (err) {
       console.error("[teacher/managed-challenges]", err);
@@ -1975,6 +2083,9 @@ export function registerTeacherRoutes(
 
         await enrollStudentInClassroom(classroomId, newUser.id, { skipApproval: true });
         createdCredentials.push({ id: newUser.id, name: fullName, username, password });
+      }
+      if (createdCredentials.length > 0 && DuelServer.instance) {
+        DuelServer.instance.broadcastToUser(cls.teacherId, { type: "social:refresh" });
       }
 
       res.status(201).json({ success: true, students: createdCredentials });

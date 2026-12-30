@@ -28,6 +28,7 @@ import {
   ArrowLeft,
   Users,
   BookOpen,
+  MessageCircle,
 } from "lucide-react";
 
 interface TeacherRow {
@@ -300,15 +301,40 @@ export default function AdminTeachersPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-1 border-t border-white/5">
-                    <span className="text-slate-400">
+                  <div className="flex items-center justify-between pt-1 border-t border-white/5 gap-2">
+                    <span className="text-slate-400 truncate">
                       {t.subscriptionEndDate
                         ? `Vence: ${new Date(t.subscriptionEndDate).toLocaleDateString()}`
                         : "Sin fecha límite"}
                     </span>
-                    <Button size="sm" variant="ghost" className="h-7 text-cyan-300 hover:text-cyan-200" onClick={() => openEdit(t)}>
-                      <Pencil className="h-3.5 w-3.5 mr-1" /> Editar
-                    </Button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-7 w-7 text-blue-300 hover:text-blue-200 hover:bg-blue-500/10"
+                        title="Chatear con este profesor"
+                        onClick={() =>
+                          window.dispatchEvent(
+                            new CustomEvent("open-chat", {
+                              detail: {
+                                friend: {
+                                  id: t.id,
+                                  name: t.name,
+                                  username: t.username,
+                                  role: "teacher",
+                                  schoolName: t.schoolName || null,
+                                },
+                              },
+                            })
+                          )
+                        }
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button size="sm" variant="ghost" className="h-7 text-cyan-300 hover:text-cyan-200" onClick={() => openEdit(t)}>
+                        <Pencil className="h-3.5 w-3.5 mr-1" /> Editar
+                      </Button>
+                    </div>
                   </div>
                 </CardContent>
               </Card>

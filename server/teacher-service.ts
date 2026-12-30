@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "./db.js";
 import {
   users,
@@ -9,6 +9,7 @@ import {
   classroomAssignments,
   userCategories,
   userQuizzes,
+  friendships,
   User,
   School,
   TeacherProfile,
@@ -809,4 +810,230 @@ export async function getUserOriginMap() {
   for (const t of tRows) teacherMap.set(Number(t.user_id), t);
 
   return { studentOrigins: map, teacherOrigins: teacherMap };
+}
+
+// ── Chat, visibilidad y controles de convivencia por grupo ───────────────────
+
+export async function ensureClassroomChatColumns(): Promise<void> {
+  await db.execute(sql`ALTER TABLE classrooms ADD COLUMN IF NOT EXISTS allow_student_chat BOOLEAN NOT NULL DEFAULT true`);
+  await db.execute(sql`ALTER TABLE classrooms ADD COLUMN IF NOT EXISTS allow_external_search BOOLEAN NOT NULL DEFAULT true`);
+}
+
+export interface StudentChatPolicy {
+  canChatWithStudents: boolean;
+  allowExternalSearch: boolean;
+  pausedByClassroomName: string | null;
+  restrictedClassroomName: string | null;
+  activeClassroomIds: number[];
+  activeSchoolIds: number[];
+}
+
+export async function getStudentChatPolicy(studentId: number): Promise<StudentChatPolicy> {
+  const rows = Array.from(
+    await db.execute(sql`
+      SELECT
+        c.id AS classroom_id,
+        c.name AS classroom_name,
+        c.allow_student_chat,
+        c.allow_external_search,
+        COALESCE(c.school_id, tp.school_id) AS school_id
+      FROM classroom_members cm
+      JOIN classrooms c ON c.id = cm.classroom_id AND c.is_archived = false
+      LEFT JOIN teacher_profiles tp ON tp.user_id = c.teacher_id
+      WHERE cm.student_id = ${studentId}
+        AND cm.status = 'active'
+    `)
+  ) as any[];
+
+  if (rows.length === 0) {
+    return {
+      canChatWithStudents: true,
+      allowExternalSearch: true,
+      pausedByClassroomName: null,
+      restrictedClassroomName: null,
+      activeClassroomIds: [],
+      activeSchoolIds: [],
+    };
+  }
+
+  let canChatWithStudents = true;
+  let allowExternalSearch = true;
+  let pausedByClassroomName: string | null = null;
+  let restrictedClassroomName: string | null = null;
+  const classroomIds = new Set<number>();
+  const schoolIds = new Set<number>();
+
+  for (const r of rows) {
+    classroomIds.add(Number(r.classroom_id));
+    if (r.school_id) schoolIds.add(Number(r.school_id));
+    if (r.allow_student_chat === false && canChatWithStudents) {
+      canChatWithStudents = false;
+      pausedByClassroomName = r.classroom_name || "un grupo";
+    }
+    if (r.allow_external_search === false && allowExternalSearch) {
+      allowExternalSearch = false;
+      restrictedClassroomName = r.classroom_name || "un grupo";
+    }
+  }
+
+  return {
+    canChatWithStudents,
+    allowExternalSearch,
+    pausedByClassroomName,
+    restrictedClassroomName,
+    activeClassroomIds: Array.from(classroomIds),
+    activeSchoolIds: Array.from(schoolIds),
+  };
+}
+
+export async function getPeerStudentIds(studentId: number): Promise<Set<number>> {
+  const policy = await getStudentChatPolicy(studentId);
+  const peers = new Set<number>();
+  if (policy.activeClassroomIds.length === 0 && policy.activeSchoolIds.length === 0) {
+    return peers;
+  }
+
+  if (policy.activeClassroomIds.length > 0) {
+    const rows = Array.from(
+      await db.execute(sql`
+        SELECT DISTINCT cm.student_id
+        FROM classroom_members cm
+        JOIN classrooms c ON c.id = cm.classroom_id AND c.is_archived = false
+        WHERE cm.status = 'active'
+          AND cm.student_id != ${studentId}
+          AND cm.classroom_id IN (${sql.join(policy.activeClassroomIds.map((id) => sql`${id}`), sql`, `)})
+      `)
+    ) as any[];
+    for (const r of rows) peers.add(Number(r.student_id));
+  }
+
+  if (policy.activeSchoolIds.length > 0) {
+    const rows = Array.from(
+      await db.execute(sql`
+        SELECT DISTINCT cm.student_id
+        FROM classroom_members cm
+        JOIN classrooms c ON c.id = cm.classroom_id AND c.is_archived = false
+        LEFT JOIN teacher_profiles tp ON tp.user_id = c.teacher_id
+        WHERE cm.status = 'active'
+          AND cm.student_id != ${studentId}
+          AND COALESCE(c.school_id, tp.school_id) IN (${sql.join(policy.activeSchoolIds.map((id) => sql`${id}`), sql`, `)})
+      `)
+    ) as any[];
+    for (const r of rows) peers.add(Number(r.student_id));
+  }
+
+  return peers;
+}
+
+export async function canUserSearchOrRequestStudent(
+  requesterId: number,
+  targetId: number
+): Promise<{ allowed: boolean; reason?: string }> {
+  const [reqPolicy, targetPolicy] = await Promise.all([
+    getStudentChatPolicy(requesterId),
+    getStudentChatPolicy(targetId),
+  ]);
+
+  if (reqPolicy.allowExternalSearch && targetPolicy.allowExternalSearch) {
+    return { allowed: true };
+  }
+
+  const peerIds = await getPeerStudentIds(requesterId);
+  if (peerIds.has(targetId)) {
+    return { allowed: true };
+  }
+
+  return {
+    allowed: false,
+    reason: "Este grupo solo permite conectar con compañeros del mismo grupo o colegio.",
+  };
+}
+
+export async function canUsersChat(
+  senderId: number,
+  receiverId: number
+): Promise<{ allowed: boolean; reason?: string }> {
+  const rows = await db
+    .select({ id: users.id, role: users.role })
+    .from(users)
+    .where(inArray(users.id, [senderId, receiverId]));
+
+  const sender = rows.find((u) => u.id === senderId);
+  const receiver = rows.find((u) => u.id === receiverId);
+  if (!sender || !receiver) {
+    return { allowed: false, reason: "Usuario no encontrado." };
+  }
+
+  const friendshipRows = await db
+    .select({ id: friendships.id, status: friendships.status })
+    .from(friendships)
+    .where(
+      or(
+        and(eq(friendships.userId, senderId), eq(friendships.friendId, receiverId)),
+        and(eq(friendships.userId, receiverId), eq(friendships.friendId, senderId))
+      )
+    );
+
+  if (friendshipRows.some((f) => f.status === "blocked")) {
+    return { allowed: false, reason: "No puedes enviar mensajes a este usuario." };
+  }
+
+  const isAcceptedFriend = friendshipRows.some((f) => f.status === "accepted");
+
+  if (sender.role === "admin" || receiver.role === "admin") {
+    return { allowed: true };
+  }
+
+  if (
+    (sender.role === "teacher" && receiver.role === "student") ||
+    (sender.role === "student" && receiver.role === "teacher")
+  ) {
+    const teacherId = sender.role === "teacher" ? senderId : receiverId;
+    const studentId = sender.role === "student" ? senderId : receiverId;
+    const memRows = Array.from(
+      await db.execute(sql`
+        SELECT 1
+        FROM classroom_members cm
+        JOIN classrooms c ON c.id = cm.classroom_id AND c.is_archived = false
+        WHERE cm.student_id = ${studentId}
+          AND c.teacher_id = ${teacherId}
+          AND cm.status = 'active'
+        LIMIT 1
+      `)
+    );
+    if (memRows.length > 0 || isAcceptedFriend) {
+      return { allowed: true };
+    }
+    return { allowed: false, reason: "Solo puedes chatear con estudiantes de tus grupos activos." };
+  }
+
+  if (sender.role === "teacher" && receiver.role === "teacher") {
+    const profiles = await db
+      .select({ userId: teacherProfiles.userId, schoolId: teacherProfiles.schoolId })
+      .from(teacherProfiles)
+      .where(inArray(teacherProfiles.userId, [senderId, receiverId]));
+    const p1 = profiles.find((p) => p.userId === senderId);
+    const p2 = profiles.find((p) => p.userId === receiverId);
+    if ((p1?.schoolId && p2?.schoolId && p1.schoolId === p2.schoolId) || isAcceptedFriend) {
+      return { allowed: true };
+    }
+    return { allowed: false, reason: "Solo puedes chatear con colegas de tu mismo colegio o amigos." };
+  }
+
+  if (sender.role === "student" && receiver.role === "student") {
+    if (!isAcceptedFriend) {
+      return { allowed: false, reason: "Deben ser amigos para chatear." };
+    }
+    const [sPolicy, rPolicy] = await Promise.all([
+      getStudentChatPolicy(senderId),
+      getStudentChatPolicy(receiverId),
+    ]);
+    if (!sPolicy.canChatWithStudents || !rPolicy.canChatWithStudents) {
+      return { allowed: false, reason: "El chat entre compañeros está pausado temporalmente por el profesor." };
+    }
+    return { allowed: true };
+  }
+
+  if (isAcceptedFriend) return { allowed: true };
+  return { allowed: false, reason: "No tienes permiso para enviar mensajes a este usuario." };
 }

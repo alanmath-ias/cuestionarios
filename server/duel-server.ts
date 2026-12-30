@@ -5,9 +5,9 @@ import { sessionStore, sessionSecret } from './index.js';
 import { storage } from './storage.js';
 import { generateAiQuizData } from './ai-utils.js';
 import { db } from './db.js';
-import { users, duels, quizzes, questions as questionsTable, answers, friendships, messages } from '../shared/schema.js';
+import { users, duels, quizzes, questions as questionsTable, answers, friendships, messages, managedChallengeParticipants } from '../shared/schema.js';
 import { eq, sql, or, and, inArray } from 'drizzle-orm';
-import { getAccessibleStudentIds } from './teacher-service.js';
+import { getAccessibleStudentIds, canUsersChat } from './teacher-service.js';
 
 interface DuelPlayer {
   userId: number;
@@ -38,6 +38,7 @@ interface DuelRoom {
     time?: { value: number; targetId: number };
   };
   questionsCount: number;
+  roundTransitioning?: boolean;
   finalResults?: any;
 }
 
@@ -72,6 +73,7 @@ interface ManagedChallengeRoom {
   currentRoundAnswers: { userId: number; answerId: number }[];
   bonusCredits: { [userId: number]: number };
   questionsCount: number;
+  roundTransitioning?: boolean;
   timerId?: NodeJS.Timeout;
   pendingTimerId?: NodeJS.Timeout;
   pendingExpiresAt?: number;
@@ -85,6 +87,9 @@ export class DuelServer {
   private activeManagedChallenges = new Map<number, ManagedChallengeRoom>();
   private adminSockets = new Set<WebSocket>();
   private duelTimers = new Map<number, NodeJS.Timeout>();
+  private startingDuels = new Set<number>();
+  private startingDuelUsers = new Set<number>();
+  private pendingDuelTurn = new Map<number, number>();
   // Temporarily stores final results for finished challenges so admin can recover them on reconnect (TTL: 5 min)
   private recentlyFinishedChallenges = new Map<number, { adminId: number; resultsMsg: any; expiresAt: number }>();
 
@@ -121,17 +126,53 @@ export class DuelServer {
   }
 
   private cleanupStaleDuels() {
-      const now = Date.now();
-      for (const [duelId, room] of this.activeDuels.entries()) {
+      for (const [duelId, room] of Array.from(this.activeDuels.entries())) {
           const isChallengerActive = this.isUserOnline(room.challenger.userId);
           const isReceiverActive = this.isUserOnline(room.receiver.userId);
 
-          // If both are gone for more than 5 minutes or duel is stuck in progress without any action
           if (!isChallengerActive && !isReceiverActive) {
               console.log(`🧹 [CLEANUP] Removing stale duel ${duelId}`);
+              if (this.duelTimers.has(duelId)) {
+                  clearTimeout(this.duelTimers.get(duelId)!);
+                  this.duelTimers.delete(duelId);
+              }
               this.activeDuels.delete(duelId);
+              if (room.status !== 'finished') {
+                  db.update(duels).set({ status: 'cancelled' }).where(eq(duels.id, duelId)).catch(() => {});
+              }
+              if (room.quizId) {
+                  storage.deleteQuiz(room.quizId).catch(() => {});
+              }
               this.broadcastDuelListToAdmins();
           }
+      }
+
+      const now = Date.now();
+      const STALE_MANAGED_MS = 30 * 60 * 1000;
+      let removedManaged = false;
+      for (const [challengeId, room] of Array.from(this.activeManagedChallenges.entries())) {
+          if (room.status !== 'in_progress' && room.status !== 'ready') continue;
+          const isIdle = room.questionStartTime > 0 && now - room.questionStartTime > STALE_MANAGED_MS;
+          if (!isIdle) continue;
+          const hostOnline = this.isUserOnline(room.adminId);
+          const anyPlayerOnline = Array.from(room.players.keys()).some((uid) => this.isUserOnline(uid));
+          if (!hostOnline && !anyPlayerOnline) {
+              console.log(`🧹 [CLEANUP] Removing abandoned managed challenge ${challengeId}`);
+              if (room.pendingTimerId) {
+                  clearTimeout(room.pendingTimerId);
+                  room.pendingTimerId = undefined;
+              }
+              this.activeManagedChallenges.delete(challengeId);
+              if (room.history.length > 0) {
+                  storage.updateManagedChallenge(challengeId, { status: 'finished' }).catch(() => {});
+              } else {
+                  storage.deleteManagedChallenge(challengeId).catch(() => {});
+              }
+              removedManaged = true;
+          }
+      }
+      if (removedManaged) {
+          this.broadcastManagedChallengeListToAdmins();
       }
   }
 
@@ -186,6 +227,20 @@ export class DuelServer {
         this.adminSockets.add(socket);
         console.log(`🛡️ [ADMIN] Admin ${user.username} connected. Total admin sockets: ${this.adminSockets.size}`);
         this.broadcastDuelListToAdmins();
+        this.broadcastManagedChallengeListToAdmins();
+    } else if (user.role === 'teacher') {
+        const ownActive = Array.from(this.activeManagedChallenges.values())
+          .filter(room => Number(room.adminId) === Number(userId))
+          .map(room => ({
+            id: room.id,
+            status: room.status,
+            adminId: room.adminId,
+            playerCount: room.players.size,
+            topic: room.topic || "Reto Grupal"
+          }));
+        if (ownActive.length > 0 && socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: 'admin:managed_list', payload: ownActive }));
+        }
     }
     console.log(`🔌 [SOCKET] User ${user.username} (ID: ${userId}) connected. Total sockets: ${this.userSockets.size}`);
 
@@ -256,6 +311,12 @@ export class DuelServer {
             this.userSockets.delete(userId);
             // Only broadcast offline if NO sockets remain
             this.broadcastStatus(userId, false);
+            // Unblock any in-progress managed challenge waiting on this disconnected student
+            for (const [challengeId, room] of this.activeManagedChallenges.entries()) {
+                if (room.status === 'in_progress' && room.players.has(userId)) {
+                    this.checkManagedRoundAdvance(challengeId);
+                }
+            }
         }
       }
       this.adminSockets.delete(socket);
@@ -350,6 +411,12 @@ export class DuelServer {
         case 'managed:submit_answer':
           await this.processManagedAnswer(userId, payload);
           break;
+        case 'managed:leave':
+          await this.handleManagedLeave(userId, payload);
+          break;
+        case 'managed:skip_question':
+          await this.handleManagedSkipQuestion(userId, payload);
+          break;
         case 'managed:delete':
           await this.handleManagedDelete(userId, payload);
           break;
@@ -363,12 +430,64 @@ export class DuelServer {
 
   private async handleChallenge(challengerId: number, payload: { receiverId: number; wager: number; topic?: string; isRevenge?: boolean; handicap?: any; questionsCount?: number }) {
     const { receiverId, wager, topic, isRevenge, handicap, questionsCount } = payload;
-    
-    // Safety: Cleanup any active duels involving these users to avoid ghost states
-    for (const [duelId, room] of this.activeDuels.entries()) {
-        if (room.challenger.userId === challengerId || room.receiver.userId === challengerId ||
-            room.challenger.userId === receiverId || room.receiver.userId === receiverId) {
-            console.log(`♻️ [REMATCH] Cleaning up stale duel ${duelId} for new challenge`);
+
+    const targetId = Number(receiverId);
+    if (!Number.isFinite(targetId) || targetId <= 0 || targetId === Number(challengerId)) {
+      this.sendToUser(challengerId, { type: 'duel:error', payload: { message: 'Oponente inválido.' } });
+      return;
+    }
+
+    const parsedWager = Number(wager);
+    if (!Number.isFinite(parsedWager) || !Number.isInteger(parsedWager) || parsedWager < 0) {
+      this.sendToUser(challengerId, { type: 'duel:error', payload: { message: 'La apuesta debe ser un número entero mayor o igual a 0.' } });
+      return;
+    }
+    const safeQuestionsCount = Math.max(5, Math.min(12, Math.floor(Number(questionsCount) || 5)));
+
+    const [challenger, receiver] = await Promise.all([
+      storage.getUser(challengerId),
+      storage.getUser(targetId),
+    ]);
+    if (!challenger || !receiver) {
+      this.sendToUser(challengerId, { type: 'duel:error', payload: { message: 'Usuario no encontrado.' } });
+      return;
+    }
+    if (challenger.role !== 'student' || receiver.role !== 'student') {
+      this.sendToUser(challengerId, { type: 'duel:error', payload: { message: 'Los duelos 1v1 solo están disponibles entre estudiantes.' } });
+      return;
+    }
+
+    const friendshipRows = await db
+      .select({ status: friendships.status })
+      .from(friendships)
+      .where(
+        or(
+          and(eq(friendships.userId, challengerId), eq(friendships.friendId, targetId)),
+          and(eq(friendships.userId, targetId), eq(friendships.friendId, challengerId))
+        )
+      );
+    if (friendshipRows.some((f) => f.status === 'blocked') || !friendshipRows.some((f) => f.status === 'accepted')) {
+      this.sendToUser(challengerId, { type: 'duel:error', payload: { message: 'Deben ser amigos para retarse a un duelo.' } });
+      return;
+    }
+
+    // Safety: Prevent destroying live duels; only clean up stale finished rooms
+    for (const [duelId, room] of Array.from(this.activeDuels.entries())) {
+        const involvesChallenger = room.challenger.userId === challengerId || room.receiver.userId === challengerId;
+        const involvesTarget = room.challenger.userId === targetId || room.receiver.userId === targetId;
+        if (involvesChallenger || involvesTarget) {
+            if (room.status !== 'finished') {
+                this.sendToUser(challengerId, {
+                    type: 'duel:error',
+                    payload: {
+                        message: involvesChallenger
+                            ? 'Ya tienes un duelo en curso.'
+                            : 'El oponente ya está en un duelo activo.'
+                    }
+                });
+                return;
+            }
+            console.log(`♻️ [REMATCH] Cleaning up stale finished duel ${duelId} for new challenge`);
             this.activeDuels.delete(duelId);
             if (this.duelTimers.has(duelId)) {
                 clearTimeout(this.duelTimers.get(duelId));
@@ -377,45 +496,58 @@ export class DuelServer {
         }
     }
 
-    const challenger = await storage.getUser(challengerId);
-    const receiverSocket = this.userSockets.get(receiverId);
+    const receiverSocket = this.userSockets.get(targetId);
 
-    console.log(`📢 [CHALLENGE] From ${challengerId} (${challenger?.name}) to ${receiverId}. Socket found: ${!!receiverSocket}`);
+    console.log(`📢 [CHALLENGE] From ${challengerId} (${challenger.name}) to ${targetId}. Socket found: ${!!receiverSocket}`);
 
     if (!receiverSocket) {
-        console.warn(`⚠️ [CHALLENGE] Target user ${receiverId} not found in socket map. Active users:`, Array.from(this.userSockets.keys()));
+        console.warn(`⚠️ [CHALLENGE] Target user ${targetId} not found in socket map. Active users:`, Array.from(this.userSockets.keys()));
         this.sendToUser(challengerId, { type: 'duel:error', payload: { message: 'El oponente no está en línea' } });
         return;
     }
 
     // Check credits
-    if (challenger!.hintCredits < wager) {
+    if (challenger.hintCredits < parsedWager) {
         this.sendToUser(challengerId, { type: 'duel:error', payload: { message: 'No tienes suficientes créditos' } });
         return;
     }
 
     // Create duel in DB
+    const safeHandicap = this.sanitizeDuelHandicap(handicap, challengerId, targetId);
     const [newDuel] = await db.insert(duels).values({
       challengerId,
-      receiverId,
+      receiverId: targetId,
       status: 'inviting',
-      wager,
-      questionsCount: questionsCount || 5,
+      wager: parsedWager,
+      questionsCount: safeQuestionsCount,
       topic: topic || 'Matemáticas Generales',
-      handicap: handicap || null
+      handicap: safeHandicap
     }).returning();
 
-    const receiver = await storage.getUser(receiverId);
+    this.pendingDuelTurn.set(newDuel.id, targetId);
+
+    this.sendToUser(challengerId, {
+      type: 'duel:challenge_sent',
+      payload: {
+        duelId: newDuel.id,
+        receiverId: targetId,
+        receiverName: receiver.name || "Oponente",
+        wager: parsedWager,
+        questionsCount: newDuel.questionsCount,
+        topic: newDuel.topic,
+        handicap: newDuel.handicap
+      }
+    });
     
-    this.sendToUser(receiverId, {
+    this.sendToUser(targetId, {
       type: 'duel:invited',
       payload: {
         duelId: newDuel.id,
         challengerId: challengerId,
-        receiverId: receiverId,
-        challengerName: challenger!.name,
-        receiverName: receiver?.name || "Oponente",
-        wager,
+        receiverId: targetId,
+        challengerName: challenger.name,
+        receiverName: receiver.name || "Oponente",
+        wager: parsedWager,
         questionsCount: newDuel.questionsCount,
         topic: topic || 'Matemáticas Generales',
         isRevenge: !!isRevenge,
@@ -426,21 +558,75 @@ export class DuelServer {
     this.broadcastDuelListToAdmins();
   }
 
+  private sanitizeDuelHandicap(handicap: any, challengerId: number, receiverId: number) {
+    if (!handicap || typeof handicap !== 'object') return null;
+    const sanitized: any = {};
+    const validTargets = new Set<number>([Number(challengerId), Number(receiverId)]);
+    if (handicap.points) {
+      const pVal = Number(handicap.points.value);
+      const pTarget = Number(handicap.points.targetId);
+      if (Number.isFinite(pVal) && Number.isInteger(pVal) && pVal > 0 && pVal <= 10 && validTargets.has(pTarget)) {
+        sanitized.points = { value: pVal, targetId: pTarget };
+      }
+    }
+    if (handicap.time) {
+      const tVal = Number(handicap.time.value);
+      const tTarget = Number(handicap.time.targetId);
+      if (Number.isFinite(tVal) && Number.isInteger(tVal) && tVal > 0 && tVal <= 30 && validTargets.has(tTarget)) {
+        sanitized.time = { value: tVal, targetId: tTarget };
+      }
+    }
+    return Object.keys(sanitized).length > 0 ? sanitized : null;
+  }
+
   private async processResponse(userId: number, payload: { duelId: number; action: 'accept' | 'reject' | 'counter'; wager?: number; handicap?: any; questionsCount?: number }) {
     const { duelId, action, wager, handicap, questionsCount } = payload;
     const duelRecord = await db.query.duels.findFirst({ where: eq(duels.id, duelId) });
 
     if (!duelRecord) return;
+    const isParticipant =
+      Number(userId) === Number(duelRecord.challengerId) ||
+      Number(userId) === Number(duelRecord.receiverId);
+    if (!isParticipant || duelRecord.status !== 'inviting') {
+      return;
+    }
+    if (this.startingDuels.has(duelId)) {
+      return;
+    }
+
+    if (wager !== undefined) {
+      const parsedWager = Number(wager);
+      if (!Number.isFinite(parsedWager) || !Number.isInteger(parsedWager) || parsedWager < 0) {
+        this.sendToUser(userId, { type: 'duel:error', payload: { message: 'La apuesta debe ser un número entero mayor o igual a 0.' } });
+        return;
+      }
+    }
+
+    const safeQuestionsCount =
+      questionsCount !== undefined
+        ? Math.max(5, Math.min(12, Number(questionsCount) || duelRecord.questionsCount || 5))
+        : undefined;
 
     if (action === 'reject') {
+      this.pendingDuelTurn.delete(duelId);
       await db.update(duels).set({ status: 'cancelled' }).where(eq(duels.id, duelId));
       const message = { type: 'duel:rejected', payload: { duelId, receiverId: duelRecord.receiverId } };
       this.sendToUser(duelRecord.challengerId, message);
       this.sendToUser(duelRecord.receiverId, message);
     } else if (action === 'counter') {
-      const updatedWager = wager !== undefined ? wager : duelRecord.wager;
-      const updatedHandicap = handicap !== undefined ? handicap : duelRecord.handicap;
-      const updatedQuestionsCount = questionsCount !== undefined ? questionsCount : duelRecord.questionsCount;
+      const expectedResponder = this.pendingDuelTurn.get(duelId) ?? Number(duelRecord.receiverId);
+      if (Number(userId) !== expectedResponder) {
+        this.sendToUser(userId, { type: 'duel:error', payload: { message: 'Esperando la respuesta de tu oponente.' } });
+        return;
+      }
+
+      const updatedWager = wager !== undefined ? Number(wager) : duelRecord.wager;
+      const updatedQuestionsCount = safeQuestionsCount !== undefined ? safeQuestionsCount : duelRecord.questionsCount;
+
+      let updatedHandicap: any = duelRecord.handicap ?? null;
+      if (handicap !== undefined) {
+        updatedHandicap = this.sanitizeDuelHandicap(handicap, Number(duelRecord.challengerId), Number(duelRecord.receiverId));
+      }
 
       await db.update(duels).set({ 
         wager: updatedWager,
@@ -449,6 +635,7 @@ export class DuelServer {
       }).where(eq(duels.id, duelId));
       
       const targetId = Number(userId === duelRecord.challengerId ? duelRecord.receiverId : duelRecord.challengerId);
+      this.pendingDuelTurn.set(duelId, targetId);
       console.log(`📢 [COUNTER] User ${userId} countered. Wager: ${updatedWager}, Handicap:`, updatedHandicap);
       const challenger = await storage.getUser(duelRecord.challengerId);
       const receiver = await storage.getUser(duelRecord.receiverId);
@@ -459,6 +646,7 @@ export class DuelServer {
         receiverId: duelRecord.receiverId,
         challengerName: challenger?.name || "Retador",
         receiverName: receiver?.name || "Oponente",
+        topic: duelRecord.topic || 'Matemáticas Generales',
         wager: updatedWager,
         handicap: updatedHandicap,
         questionsCount: updatedQuestionsCount
@@ -470,16 +658,59 @@ export class DuelServer {
       this.sendToUser(userId, { type: 'duel:counter_sent', payload: counterPayload });
 
     } else if (action === 'accept') {
-      const updateData: any = {};
-      if (wager !== undefined) updateData.wager = wager;
-      if (handicap !== undefined) updateData.handicap = handicap;
-      if (questionsCount !== undefined) updateData.questionsCount = questionsCount;
-
-      if (Object.keys(updateData).length > 0) {
-        await db.update(duels).set(updateData).where(eq(duels.id, duelId));
-        console.log(`📢 [ACCEPT WITH UPDATES] Updated duel ${duelId} params:`, updateData);
+      const expectedResponder = this.pendingDuelTurn.get(duelId) ?? Number(duelRecord.receiverId);
+      if (Number(userId) !== expectedResponder) {
+        this.sendToUser(userId, { type: 'duel:error', payload: { message: 'Esperando la respuesta de tu oponente.' } });
+        return;
       }
-      await this.startDuel(duelId);
+
+      // Always accept the exact terms stored in DB; changes must go through 'counter'.
+      const finalWager = Number(duelRecord.wager || 0);
+      const [challenger, receiver] = await Promise.all([
+        storage.getUser(duelRecord.challengerId),
+        storage.getUser(duelRecord.receiverId),
+      ]);
+      if (!challenger || !receiver || challenger.hintCredits < finalWager || receiver.hintCredits < finalWager) {
+        const errMsg = { type: 'duel:error', payload: { message: 'Alguno de los jugadores no tiene créditos suficientes para esta apuesta.' } };
+        this.sendToUser(duelRecord.challengerId, errMsg);
+        this.sendToUser(duelRecord.receiverId, errMsg);
+        return;
+      }
+
+      const cId = Number(duelRecord.challengerId);
+      const rId = Number(duelRecord.receiverId);
+      const isUserBusy =
+        this.startingDuelUsers.has(cId) ||
+        this.startingDuelUsers.has(rId) ||
+        Array.from(this.activeDuels.values()).some(
+          (room) =>
+            room.status !== 'finished' &&
+            (Number(room.challenger.userId) === cId ||
+              Number(room.receiver.userId) === cId ||
+              Number(room.challenger.userId) === rId ||
+              Number(room.receiver.userId) === rId)
+        );
+      if (isUserBusy) {
+        const busyMsg = {
+          type: 'duel:error',
+          payload: { message: 'Uno de los jugadores ya está en otro duelo activo.', clearInvite: true },
+        };
+        this.sendToUser(duelRecord.challengerId, busyMsg);
+        this.sendToUser(duelRecord.receiverId, busyMsg);
+        return;
+      }
+
+      this.startingDuels.add(duelId);
+      this.startingDuelUsers.add(cId);
+      this.startingDuelUsers.add(rId);
+      this.pendingDuelTurn.delete(duelId);
+      try {
+        await this.startDuel(duelId);
+      } finally {
+        this.startingDuels.delete(duelId);
+        this.startingDuelUsers.delete(cId);
+        this.startingDuelUsers.delete(rId);
+      }
     }
   }
 
@@ -718,7 +949,7 @@ export class DuelServer {
       // Mark duel as cancelled in DB
       await db.update(duels).set({ status: 'cancelled' }).where(eq(duels.id, duelId));
       // Notify both users directly by ID (room may not be in activeDuels yet)
-      const errorMsg = { type: 'duel:error', payload: { message: 'Error al generar el duelo. Intenta de nuevo.' } };
+      const errorMsg = { type: 'duel:error', payload: { message: 'Error al generar el duelo. Intenta de nuevo.', clearInvite: true } };
       this.sendToUser(duelRecord.challengerId, errorMsg);
       this.sendToUser(duelRecord.receiverId, errorMsg);
     }
@@ -726,11 +957,13 @@ export class DuelServer {
 
   private sendNextQuestion(duelId: number) {
     const room = this.activeDuels.get(duelId);
-    if (!room || room.currentQuestionIndex >= room.questions.length) {
+    if (!room || room.status === 'finished') return;
+    if (room.currentQuestionIndex >= room.questions.length) {
         this.finishDuel(duelId);
         return;
     }
 
+    room.roundTransitioning = false;
     room.failedUserIds = []; // Reset for new question
     room.currentRoundAnswers = []; // Reset selections
 
@@ -746,7 +979,8 @@ export class DuelServer {
         content: question.content,
         options: question.options.map((o: any) => ({ id: o.id, content: o.content })),
         scores: room.scores, // Safety sync
-        startTime: room.questionStartTime
+        startTime: room.questionStartTime,
+        elapsedMs: 0
       }
     });
     this.broadcastDuelListToAdmins();
@@ -758,7 +992,8 @@ export class DuelServer {
 
   private handleQuestionTimeout(duelId: number, questionIndex: number) {
       const room = this.activeDuels.get(duelId);
-      if (!room || room.status !== 'in_progress' || room.currentQuestionIndex !== questionIndex) return;
+      if (!room || room.status !== 'in_progress' || room.currentQuestionIndex !== questionIndex || room.roundTransitioning) return;
+      room.roundTransitioning = true;
 
       console.log(`⏰ [TIMEOUT] Question ${questionIndex + 1} timed out for room ${duelId}. Forcing next...`);
       
@@ -785,7 +1020,25 @@ export class DuelServer {
   private async processAnswer(userId: number, payload: { duelId: number; questionIndex: number; answerId: number }) {
     const { duelId, questionIndex, answerId } = payload;
     const room = this.activeDuels.get(duelId);
-    if (!room || room.status !== 'in_progress' || room.currentQuestionIndex !== questionIndex) return;
+    if (!room || room.status !== 'in_progress' || room.currentQuestionIndex !== questionIndex || room.roundTransitioning) return;
+
+    const isParticipant =
+      Number(userId) === Number(room.challenger.userId) ||
+      Number(userId) === Number(room.receiver.userId);
+    if (!isParticipant) return;
+
+    if (
+      room.failedUserIds.includes(userId) ||
+      room.currentRoundAnswers.some((a) => Number(a.userId) === Number(userId))
+    ) {
+      return;
+    }
+
+    // Enforce server-side time handicap delay (300ms network tolerance)
+    if (room.handicap?.time && room.handicap.time.value > 0 && Number(room.handicap.time.targetId) !== Number(userId)) {
+      const minWaitMs = Math.max(0, room.handicap.time.value * 1000 - 300);
+      if (Date.now() - room.questionStartTime < minWaitMs) return;
+    }
 
     const question = room.questions[questionIndex];
     const answer = question.options.find((o: any) => o.id === answerId);
@@ -795,6 +1048,7 @@ export class DuelServer {
     room.currentRoundAnswers.push({ userId, answerId });
 
     if (answer?.isCorrect) {
+        room.roundTransitioning = true;
         room.scores[userId]++;
         
         // Speed Bonus Logic (Updated to 4s)
@@ -868,9 +1122,13 @@ export class DuelServer {
             } 
         });
 
-        // Check if both users have now failed
-        if (room.failedUserIds.length >= 2) {
-            console.log(`🚫 [DUEL] Both users failed question ${questionIndex}. Moving on...`);
+        // Check if both users have now failed (or opponent is offline)
+        const opponentId = userId === room.challenger.userId ? room.receiver.userId : room.challenger.userId;
+        const opponentSocket = this.userSockets.get(opponentId);
+        const opponentOffline = !opponentSocket || opponentSocket.size === 0;
+        if (room.failedUserIds.length >= 2 || opponentOffline) {
+            room.roundTransitioning = true;
+            console.log(`🚫 [DUEL] Round ${questionIndex} ended (both failed or opponent offline). Moving on...`);
             this.broadcastToDuel(duelId, {
                 type: 'duel:round_result',
                 payload: {
@@ -898,7 +1156,11 @@ export class DuelServer {
             });
 
             room.currentQuestionIndex++;
-            setTimeout(() => this.sendNextQuestion(duelId), 3000);
+            if (room.currentQuestionIndex >= room.questions.length || opponentOffline) {
+                setTimeout(() => this.finishDuel(duelId), 1000);
+            } else {
+                setTimeout(() => this.sendNextQuestion(duelId), 3000);
+            }
         }
     }
   }
@@ -910,7 +1172,8 @@ export class DuelServer {
     }
 
     const room = this.activeDuels.get(duelId);
-    if (!room) return;
+    if (!room || room.status === 'finished') return;
+    room.status = 'finished';
 
     const s1 = room.scores[room.challenger.userId];
     const s2 = room.scores[room.receiver.userId];
@@ -926,10 +1189,10 @@ export class DuelServer {
         if (winnerId) {
             const loserId = winnerId === room.challenger.userId ? room.receiver.userId : room.challenger.userId;
             const winnerBonus = room.bonusCredits[winnerId] || 0;
-            const finalWager = room.wager + winnerBonus;
+            const finalWager = Math.max(0, room.wager + winnerBonus);
 
-            // Loser pays credits (base + winner's speed bonuses)
-            await tx.execute(sql`UPDATE users SET hint_credits = hint_credits - ${finalWager} WHERE id = ${loserId}`);
+            // Loser pays credits (base + winner's speed bonuses), floored at 0
+            await tx.execute(sql`UPDATE users SET hint_credits = GREATEST(0, hint_credits - ${finalWager}) WHERE id = ${loserId}`);
             // Winner gets credits AND +1 win
             await tx.execute(sql`UPDATE users SET hint_credits = hint_credits + ${finalWager}, duel_wins = duel_wins + 1 WHERE id = ${winnerId}`);
             
@@ -1027,6 +1290,11 @@ export class DuelServer {
             return;
         }
 
+        const isParticipant =
+            Number(userId) === Number(room.challenger.userId) ||
+            Number(userId) === Number(room.receiver.userId);
+        if (!isParticipant) return;
+
         console.log(`👋 [ABANDON] User ${userId} abandoned duel ${duelId}.`);
 
         if (room.status === 'in_progress') {
@@ -1054,6 +1322,26 @@ export class DuelServer {
             clearTimeout(this.duelTimers.get(duelId)!);
             this.duelTimers.delete(duelId);
         }
+    } else {
+        // Handle cancelling pre-start ('inviting') duels not yet in activeDuels
+        const numericDuelId = Number(duelId);
+        if (!Number.isFinite(numericDuelId) || numericDuelId <= 0) return;
+        const duelRecord = await db.query.duels.findFirst({ where: eq(duels.id, numericDuelId) });
+        if (!duelRecord || duelRecord.status !== 'inviting') return;
+        const isParticipant =
+            Number(userId) === Number(duelRecord.challengerId) ||
+            Number(userId) === Number(duelRecord.receiverId);
+        if (!isParticipant) return;
+
+        this.pendingDuelTurn.delete(numericDuelId);
+        await db.update(duels).set({ status: 'cancelled' }).where(eq(duels.id, numericDuelId));
+        const rejectMsg = {
+            type: 'duel:rejected',
+            payload: { duelId: numericDuelId, receiverId: duelRecord.receiverId, cancelledBy: userId }
+        };
+        this.sendToUser(duelRecord.challengerId, rejectMsg);
+        this.sendToUser(duelRecord.receiverId, rejectMsg);
+        this.broadcastDuelListToAdmins();
     }
   }
 
@@ -1072,14 +1360,40 @@ export class DuelServer {
 
   private async processChatMessage(senderId: number, payload: { receiverId: number; content: string }) {
     const receiverId = Number(payload.receiverId);
-    const content = payload.content;
+    const content = typeof payload.content === 'string' ? payload.content.trim() : '';
 
-    if (!content || !receiverId) {
+    if (!receiverId) {
       console.warn(`[Chat] Invalid payload from ${senderId}:`, payload);
+      return;
+    }
+    if (!content) {
+      this.sendToUser(senderId, {
+        type: 'chat:error',
+        payload: { message: 'El mensaje no puede estar vacío.', receiverId },
+      });
+      return;
+    }
+    if (content.length > 2000) {
+      this.sendToUser(senderId, {
+        type: 'chat:error',
+        payload: { message: 'El mensaje es demasiado largo (máximo 2000 caracteres).', receiverId },
+      });
       return;
     }
 
     try {
+      const check = await canUsersChat(Number(senderId), receiverId);
+      if (!check.allowed) {
+        this.sendToUser(senderId, {
+          type: 'chat:error',
+          payload: {
+            message: check.reason || 'No tienes permiso para enviar mensajes a este usuario.',
+            receiverId,
+          },
+        });
+        return;
+      }
+
       const message = await storage.saveChatMessage(Number(senderId), receiverId, content);
       
       // Notify sender
@@ -1099,8 +1413,17 @@ export class DuelServer {
   }
 
   private async processChatEdit(senderId: number, payload: { messageId: number; content: string }) {
+    const content = typeof payload.content === 'string' ? payload.content.trim() : '';
+    if (!content) {
+      this.sendToUser(senderId, { type: 'chat:error', payload: { message: 'El mensaje no puede estar vacío.' } });
+      return;
+    }
+    if (content.length > 2000) {
+      this.sendToUser(senderId, { type: 'chat:error', payload: { message: 'El mensaje es demasiado largo (máximo 2000 caracteres).' } });
+      return;
+    }
     try {
-      const updated = await storage.editChatMessage(payload.messageId, senderId, payload.content);
+      const updated = await storage.editChatMessage(payload.messageId, senderId, content);
       if (updated) {
         const msg = { type: 'chat:edited', payload: updated };
         this.sendToUser(updated.senderId, msg);
@@ -1183,18 +1506,33 @@ export class DuelServer {
   private sendSyncState(userId: number, room: DuelRoom) {
     const isChallenger = room.challenger.userId === userId;
     const opponentName = isChallenger ? room.receiver.username : room.challenger.username;
+    const curQ = room.questions[room.currentQuestionIndex];
+    const allWrongAnswers = (room.currentRoundAnswers || [])
+      .filter((a) => {
+        const opt = curQ?.options?.find((o: any) => Number(o.id) === Number(a.answerId));
+        return opt && !opt.isCorrect;
+      })
+      .map((a) => ({
+        userId: a.userId,
+        answerId: a.answerId,
+        userName: Number(a.userId) === Number(room.challenger.userId) ? room.challenger.username : room.receiver.username,
+      }));
 
     const payload = {
         duelId: room.id,
         status: room.status,
         opponentName,
+        challenger: { userId: room.challenger.userId, username: room.challenger.username },
+        receiver: { userId: room.receiver.userId, username: room.receiver.username },
         questionsCount: room.questions.length,
         currentQuestion: {
             index: room.currentQuestionIndex,
-            content: room.questions[room.currentQuestionIndex]?.content || "",
-            options: room.questions[room.currentQuestionIndex]?.options || [],
-            startTime: room.questionStartTime
+            content: curQ?.content || "",
+            options: (curQ?.options || []).map((o: any) => ({ id: o.id, content: o.content })),
+            startTime: room.questionStartTime,
+            elapsedMs: Math.max(0, Date.now() - (room.questionStartTime || Date.now()))
         },
+        allWrongAnswers,
         scores: room.scores,
         topic: room.topic,
         history: room.history,
@@ -1210,6 +1548,8 @@ export class DuelServer {
 
     const duelList = Array.from(this.activeDuels.values()).map(room => ({
         id: room.id,
+        challengerId: room.challenger.userId,
+        receiverId: room.receiver.userId,
         challengerName: room.challenger.username,
         receiverName: room.receiver.username,
         status: room.status,
@@ -1281,6 +1621,25 @@ export class DuelServer {
 
   private async handleManagedCreate(adminId: number, payload: any) {
     const { studentIds: rawStudentIds, wager, creditsMode, prizeConfig, advantages = {}, quizConfig, questionsCount = 10 } = payload;
+    const safeWager = Math.max(0, Math.floor(Number(wager) || 0));
+    const safeQuestionsCount = Math.max(5, Math.min(12, Math.floor(Number(questionsCount) || 10)));
+    const safeWinners: { 1: number; 2: number; 3: number } = {
+      1: Math.max(0, Math.floor(Number(prizeConfig?.winners?.[1]) || 0)),
+      2: Math.max(0, Math.floor(Number(prizeConfig?.winners?.[2]) || 0)),
+      3: Math.max(0, Math.floor(Number(prizeConfig?.winners?.[3]) || 0)),
+    };
+    const safeLosers: Record<number, number> = {};
+    if (prizeConfig?.losers && typeof prizeConfig.losers === 'object') {
+      for (const [uid, amt] of Object.entries(prizeConfig.losers)) {
+        const numericUid = Number(uid);
+        if (Number.isFinite(numericUid) && numericUid > 0) {
+          safeLosers[numericUid] = Math.max(0, Math.floor(Number(amt) || 0));
+        }
+      }
+    }
+    const safePrizeConfig = { winners: safeWinners, losers: safeLosers };
+    const safeCreditsMode: 'redistribute' | 'system_pay' =
+      creditsMode === 'redistribute' ? 'redistribute' : 'system_pay';
 
     const actor = await storage.getUser(adminId);
     if (!actor || (actor.role !== 'admin' && actor.role !== 'teacher')) {
@@ -1298,58 +1657,116 @@ export class DuelServer {
       }
     }
     
-    // NEW: Cleanup any existing active managed challenges for this admin to avoid ghost states
+    // Cleanly cancel any existing active managed challenges for this admin to avoid ghost states
     const existingChallenges = Array.from(this.activeManagedChallenges.entries())
         .filter(([_, room]) => room.adminId === adminId);
         
     for (const [id, oldRoom] of existingChallenges) {
-        console.log(`♻️ [MANAGED CLEANUP] Removing previous active challenge ${id} for admin ${adminId}`);
-        if (oldRoom.pendingTimerId) clearTimeout(oldRoom.pendingTimerId);
+        console.log(`♻️ [MANAGED CLEANUP] Replacing previous active challenge ${id} for admin ${adminId}`);
+        if (oldRoom.pendingTimerId) {
+            clearTimeout(oldRoom.pendingTimerId);
+            oldRoom.pendingTimerId = undefined;
+        }
+        const cancelMsg = {
+            type: 'managed:deleted',
+            payload: {
+                challengeId: id,
+                adminName: actor.name || actor.username || (actor.role === 'teacher' ? 'Tu Profesor' : 'El Administrador'),
+                message: actor.role === 'teacher'
+                    ? 'El profesor reemplazó este reto por uno nuevo.'
+                    : 'El administrador reemplazó este reto por uno nuevo.'
+            }
+        };
+        for (const player of oldRoom.players.values()) {
+            this.sendToUser(player.userId, cancelMsg);
+        }
         this.activeManagedChallenges.delete(id);
+        if (oldRoom.status !== 'finished') {
+            await storage.deleteManagedChallenge(id).catch(() => {});
+        }
     }
 
     
     // Extract actual config from the nested quizConfig object
-    const quizId = quizConfig?.type === 'database' ? quizConfig.quizId : null;
+    const quizId = quizConfig?.type === 'database' ? Number(quizConfig.quizId) : null;
     const aiTopic = quizConfig?.type === 'ai' ? quizConfig.topic : null;
     const aiInstructions = quizConfig?.type === 'ai' ? quizConfig.instructions : null;
+
+    let dbQuizTitle: string | null = null;
+    if (quizId) {
+      const dbQuiz = await storage.getQuiz(quizId);
+      if (!dbQuiz) {
+        this.sendToUser(adminId, { type: 'managed:error', payload: { message: 'El cuestionario seleccionado no existe.' } });
+        return;
+      }
+      if (
+        actor.role === 'teacher' &&
+        !dbQuiz.isPublic &&
+        dbQuiz.createdByUserId != null &&
+        Number(dbQuiz.createdByUserId) !== Number(actor.id)
+      ) {
+        this.sendToUser(adminId, { type: 'managed:error', payload: { message: 'No tienes permiso sobre este cuestionario.' } });
+        return;
+      }
+      dbQuizTitle = dbQuiz.title;
+    }
+    const displayTopic = aiTopic || dbQuizTitle || "Reto Grupal";
     
     try {
       const challenge = await storage.createManagedChallenge({
         adminId,
         quizId: quizId || null,
         aiTopic: aiTopic || null,
-        wager,
-        creditsMode,
-        questionsCount,
-        prizeConfig,
+        wager: safeWager,
+        creditsMode: safeCreditsMode,
+        questionsCount: safeQuestionsCount,
+        prizeConfig: safePrizeConfig,
         status: 'pending'
       });
 
       const playerMap = new Map<number, ManagedChallengePlayer>();
-      const admin = await storage.getUser(adminId);
-      
+      const invitedUsers = studentIds.length > 0
+        ? await db.select().from(users).where(inArray(users.id, studentIds))
+        : [];
+      const userById = new Map(invitedUsers.map((u) => [Number(u.id), u]));
+
+      const participantRows: Array<{
+        challengeId: number;
+        userId: number;
+        status: string;
+        pointsHandicap: number;
+        timeHandicap: number;
+      }> = [];
+
       for (const studentId of studentIds) {
-        const user = await storage.getUser(studentId);
+        const user = userById.get(Number(studentId));
         if (user) {
-          await storage.addParticipantToChallenge({
+          const playerAdvantage = advantages[studentId] || { points: 0, timeDelay: 0 };
+          const pointsHandicap = Math.max(0, Number(playerAdvantage.points || 0));
+          const timeHandicap = Math.max(0, Number(playerAdvantage.timeDelay || 0));
+
+          participantRows.push({
             challengeId: challenge.id,
             userId: studentId,
-            status: 'pending'
+            status: 'pending',
+            pointsHandicap,
+            timeHandicap
           });
-          
-          const playerAdvantage = advantages[studentId] || { points: 0, timeDelay: 0 };
-          
+
           playerMap.set(studentId, {
             userId: studentId,
             username: user.name,
             status: 'pending',
-            score: playerAdvantage.points || 0,
+            score: pointsHandicap,
             currentIndex: 0,
-            pointsHandicap: playerAdvantage.points || 0,
-            timeHandicap: playerAdvantage.timeDelay || 0
+            pointsHandicap,
+            timeHandicap
           });
         }
+      }
+
+      if (participantRows.length > 0) {
+        await db.insert(managedChallengeParticipants).values(participantRows);
       }
 
       const participantsSummary = (studentIds as number[]).map((sId: number) => {
@@ -1369,11 +1786,12 @@ export class DuelServer {
             type: 'managed:invited',
             payload: {
               challengeId: challenge.id,
-              adminName: admin?.name || "Administrador",
-              wager,
-              creditsMode,
-              prizeConfig,
-              topic: aiTopic || "Reto Administrado",
+              adminName: actor.name || (actor.role === 'teacher' ? 'Tu Profesor' : 'Administrador'),
+              creatorRole: actor.role,
+              wager: safeWager,
+              creditsMode: safeCreditsMode,
+              prizeConfig: safePrizeConfig,
+              topic: displayTopic,
               participantIds: studentIds,
               participants: participantsSummary
             }
@@ -1390,20 +1808,21 @@ export class DuelServer {
         adminSocket: null,
         players: playerMap,
         status: 'pending',
-        wager,
-        creditsMode,
-        questionsCount,
-        prizeConfig,
+        wager: safeWager,
+        creditsMode: safeCreditsMode,
+        questionsCount: safeQuestionsCount,
+        prizeConfig: safePrizeConfig,
         quizId: quizId || undefined,
         currentQuestionIndex: 0,
         questions: [],
         questionStartTime: 0,
         history: [],
-        topic: aiTopic || undefined,
+        topic: displayTopic,
         instructions: aiInstructions || undefined,
         failedUserIds: [],
         currentRoundAnswers: [],
         bonusCredits: {},
+        roundTransitioning: false,
         pendingExpiresAt,
         pendingTimerId: setTimeout(async () => {
             await this.checkManagedPendingTimeout(challenge.id);
@@ -1418,14 +1837,16 @@ export class DuelServer {
           type: 'managed:sync',
           payload: {
               challengeId: room.id,
-              topic: room.topic || "Reto Administrado",
+              topic: room.topic || "Reto Grupal",
               status: room.status,
               pendingExpiresAt: room.pendingExpiresAt,
               players: Array.from(room.players.values()).map(p => ({
                   userId: p.userId,
                   username: p.username,
                   status: p.status,
-                  score: p.score
+                  score: p.score,
+                  pointsHandicap: p.pointsHandicap,
+                  timeHandicap: p.timeHandicap
               })),
               scores: Object.fromEntries(Array.from(room.players.values()).map(p => [p.userId, p.score])),
               currentQuestionIndex: room.currentQuestionIndex,
@@ -1445,19 +1866,12 @@ export class DuelServer {
   private async handleManagedRespond(userId: number, payload: { challengeId: number; action: 'accept' | 'abandon' }) {
     const { challengeId, action } = payload;
     const room = this.activeManagedChallenges.get(challengeId);
-    if (!room) return;
+    if (!room || room.status !== 'pending') return;
 
     const player = room.players.get(userId);
     if (!player) return;
 
     player.status = action === 'accept' ? 'ready' : 'abandoned';
-    
-    // Update DB status for participant
-    const participants = await storage.getParticipantsByChallenge(challengeId);
-    const pRecord = participants.find(p => p.userId === userId);
-    if (pRecord) {
-        await storage.updateParticipantStatus(pRecord.id, player.status);
-    }
 
     const updateMsg = {
         type: 'managed:player_update',
@@ -1469,8 +1883,16 @@ export class DuelServer {
         }
     };
 
-    // Notify everyone including Admin
+    // Notify everyone including Admin immediately from memory
     this.broadcastToManaged(challengeId, updateMsg);
+
+    // Single direct DB update without JOIN/SELECT
+    await db.update(managedChallengeParticipants)
+      .set({ status: player.status })
+      .where(and(
+        eq(managedChallengeParticipants.challengeId, challengeId),
+        eq(managedChallengeParticipants.userId, userId)
+      ));
 
     // If ALL participants have explicitly abandoned/ignored, cancel automatically immediately
     if (room.status === 'pending') {
@@ -1485,7 +1907,7 @@ export class DuelServer {
   private async handleManagedStart(adminId: number, payload: { challengeId: number }) {
     const { challengeId } = payload;
     const room = this.activeManagedChallenges.get(challengeId);
-    if (!room || room.adminId !== adminId) return;
+    if (!room || room.adminId !== adminId || room.status !== 'pending') return;
 
     if (room.pendingTimerId) {
         clearTimeout(room.pendingTimerId);
@@ -1511,6 +1933,40 @@ export class DuelServer {
         return;
     }
 
+    // Rescale 'redistribute' prize pool to match only the students who actually joined
+    if (room.creditsMode === 'redistribute' && room.prizeConfig?.winners && room.prizeConfig?.losers) {
+        const actualPot = Array.from(room.players.keys()).reduce(
+            (sum, uid) => sum + Math.max(0, Number(room.prizeConfig.losers[uid] || 0)),
+            0
+        );
+        const slots = Math.min(3, room.players.size);
+        let origActiveSum = 0;
+        let origTotalSum = 0;
+        for (let r = 1; r <= 3; r++) {
+            const val = Math.max(0, Number(room.prizeConfig.winners[r] || 0));
+            origTotalSum += val;
+            if (r <= slots) origActiveSum += val;
+        }
+        if (origTotalSum !== actualPot || origActiveSum !== actualPot) {
+            const scaledWinners: Record<number, number> = { 1: 0, 2: 0, 3: 0 };
+            if (slots === 1) {
+                scaledWinners[1] = actualPot;
+            } else if (origActiveSum > 0) {
+                let assigned = 0;
+                for (let r = 1; r <= slots; r++) {
+                    const orig = Math.max(0, Number(room.prizeConfig.winners[r] || 0));
+                    const share = Math.floor((actualPot * orig) / origActiveSum);
+                    scaledWinners[r] = share;
+                    assigned += share;
+                }
+                scaledWinners[1] += Math.max(0, actualPot - assigned);
+            } else {
+                scaledWinners[1] = actualPot;
+            }
+            room.prizeConfig = { ...room.prizeConfig, winners: scaledWinners };
+        }
+    }
+
     room.status = 'ready';
     await storage.updateManagedChallenge(challengeId, { status: 'ready' });
 
@@ -1523,9 +1979,24 @@ export class DuelServer {
       let questionsList: any[] = [];
       if (room.quizId) {
           const qs = await storage.getQuestionsByQuiz(room.quizId);
-          for (const q of qs) {
-              const opts = await storage.getAnswersByQuestion(q.id);
-              questionsList.push({ ...q, options: opts });
+          if (qs.length > 0) {
+              const allOpts = await db.select().from(answers).where(inArray(answers.questionId, qs.map((q) => q.id)));
+              const optsByQuestion = new Map<number, any[]>();
+              for (const opt of allOpts) {
+                  const list = optsByQuestion.get(opt.questionId);
+                  if (list) list.push(opt);
+                  else optsByQuestion.set(opt.questionId, [opt]);
+              }
+              for (const q of qs) {
+                  const opts = optsByQuestion.get(q.id);
+                  if (opts && opts.length >= 2) {
+                      questionsList.push({
+                          ...q,
+                          imageUrl: q.imageUrl || null,
+                          options: this.shuffleArray([...opts]),
+                      });
+                  }
+              }
           }
       } else if (room.topic) {
           let quizData: any;
@@ -1545,9 +2016,9 @@ export class DuelServer {
               quizData = await this.generateFallbackQuiz(room.topic, room.questionsCount || 8);
           }
           // MAP OPTIONS CAREFULLY & ENSURE ZERO DUPLICATES
-          questionsList = quizData.questions.map((q: any) => {
+          questionsList = quizData.questions.map((q: any, qIdx: number) => {
               const rawOptions = q.options.map((opt: any, idx: number) => ({
-                  id: idx,
+                  id: qIdx * 10 + idx + 1,
                   content: typeof opt === 'string' ? opt : (opt.content || opt.text),
                   isCorrect: typeof opt === 'string' ? (opt === q.correctAnswer) : !!opt.isCorrect
               }));
@@ -1564,7 +2035,7 @@ export class DuelServer {
                       }
                   }
                   seen.add(text.replace(/^¡\s*/, '¡').replace(/\s*¡$/, '¡').replace(/\s+/g, ' ').toLowerCase());
-                  return { ...opt, id: idx, content: text };
+                  return { ...opt, id: qIdx * 10 + idx + 1, content: text };
               });
               
               return {
@@ -1579,14 +2050,20 @@ export class DuelServer {
       if (questionsList.length > room.questionsCount) {
           questionsList = questionsList.slice(0, room.questionsCount);
       }
+
+      // Abort if the challenge was cancelled/replaced while questions were loading or generating
+      if (this.activeManagedChallenges.get(challengeId) !== room) {
+          console.log(`🛑 [MANAGED START] Challenge ${challengeId} was cancelled while preparing. Aborting start.`);
+          return;
+      }
       
       room.questions = questionsList;
       
       if (questionsList.length === 0) {
           console.warn('⚠️ [MANAGED] Attempted to start challenge with 0 questions. Topic:', room.topic);
-          this.sendToUser(adminId, { 
+          this.broadcastToManaged(challengeId, { 
               type: 'managed:error', 
-              payload: { message: 'No se pudieron generar preguntas. Revisa el tema e intenta de nuevo.' } 
+              payload: { message: 'No se pudieron generar preguntas válidas. Revisa el tema o cuestionario e intenta de nuevo.' } 
           });
           room.status = 'pending'; // Reset status
           await storage.updateManagedChallenge(challengeId, { status: 'pending' });
@@ -1624,19 +2101,24 @@ export class DuelServer {
       setTimeout(() => this.sendNextManagedQuestion(challengeId), 1500);
     } catch (error) {
       console.error('❌ [MANAGED] Error starting challenge:', error);
-      this.sendToUser(adminId, { type: 'managed:error', payload: { message: 'Error al iniciar el reto' } });
+      if (this.activeManagedChallenges.get(challengeId) !== room) return;
+      room.status = 'pending';
+      await storage.updateManagedChallenge(challengeId, { status: 'pending' }).catch(() => {});
+      this.broadcastToManaged(challengeId, { type: 'managed:error', payload: { message: 'Error al iniciar el reto. Intenta de nuevo.' } });
     }
   }
 
   private sendNextManagedQuestion(challengeId: number) {
     const room = this.activeManagedChallenges.get(challengeId);
-    if (!room || room.currentQuestionIndex >= room.questions.length) {
+    if (!room || room.status !== 'in_progress') return;
+    if (room.currentQuestionIndex >= room.questions.length) {
         this.finishManagedChallenge(challengeId);
         return;
     }
 
     room.failedUserIds = [];
     room.currentRoundAnswers = [];
+    room.roundTransitioning = false;
     room.questionStartTime = Date.now();
 
     const question = room.questions[room.currentQuestionIndex];
@@ -1645,9 +2127,11 @@ export class DuelServer {
         payload: {
             index: room.currentQuestionIndex,
             content: question.content,
+            imageUrl: question.imageUrl || null,
             options: question.options.map((o: any) => ({ id: o.id, content: o.content })),
             questionsCount: room.questions.length,
             startTime: room.questionStartTime,
+            elapsedMs: 0,
             scores: Object.fromEntries(Array.from(room.players.values()).map(p => [p.userId, p.score]))
         }
     };
@@ -1673,10 +2157,16 @@ export class DuelServer {
   private async processManagedAnswer(userId: number, payload: { challengeId: number; questionIndex: number; answerId: number }) {
     const { challengeId, questionIndex, answerId } = payload;
     const room = this.activeManagedChallenges.get(challengeId);
-    if (!room || room.status !== 'in_progress' || room.currentQuestionIndex !== questionIndex) return;
+    if (!room || room.status !== 'in_progress' || room.roundTransitioning || room.currentQuestionIndex !== questionIndex) return;
 
     const player = room.players.get(userId);
     if (!player || player.status !== 'ready') return;
+
+    // Enforce server-side time handicap delay (300ms network tolerance)
+    if (player.timeHandicap > 0) {
+      const minWaitMs = Math.max(0, player.timeHandicap * 1000 - 300);
+      if (Date.now() - room.questionStartTime < minWaitMs) return;
+    }
 
     const question = room.questions[questionIndex];
     const answer = question.options.find((o: any) => o.id === answerId);
@@ -1688,6 +2178,7 @@ export class DuelServer {
     room.currentRoundAnswers.push({ userId, answerId });
 
     if (answer?.isCorrect) {
+        room.roundTransitioning = true;
         player.score++;
         
         // WINNER! Broadcast to everyone so they know the round is over
@@ -1695,6 +2186,7 @@ export class DuelServer {
             type: 'managed:round_result',
             payload: {
                 winnerId: userId,
+                userId,
                 winnerName: player.username,
                 userName: player.username, // Standard key for feedback UI
                 scores: Object.fromEntries(Array.from(room.players.values()).map(p => [p.userId, p.score])),
@@ -1733,6 +2225,7 @@ export class DuelServer {
         // Add to history before moving to next round
         room.history.push({
             content: question.content,
+            imageUrl: question.imageUrl || null,
             options: question.options.map((o: any) => ({
                 id: o.id,
                 content: o.content,
@@ -1769,46 +2262,113 @@ export class DuelServer {
             } 
         });
 
-        // Check if everyone has failed
-        const activeParticipants = Array.from(room.players.values()).filter(p => p.status === 'ready');
-        if (room.failedUserIds.length >= activeParticipants.length) {
-            this.broadcastToManaged(challengeId, {
-                type: 'managed:round_result',
-                payload: {
-                    winnerId: null,
-                    scores: Object.fromEntries(Array.from(room.players.values()).map(p => [p.userId, p.score])),
-                    correctAnswerId: correctAnswer?.id,
-                    answerId: null
-                }
-            });
-
-            // Add to history on skip
-            room.history.push({
-                content: question.content,
-                options: question.options.map((o: any) => ({
-                    id: o.id,
-                    content: o.content,
-                    isCorrect: o.isCorrect,
-                    selections: room.currentRoundAnswers.filter(a => a.answerId === o.id).map(a => ({
-                        userId: a.userId,
-                        username: room.players.get(a.userId)?.username || "Desconocido"
-                    }))
-                }))
-            });
-
-            room.currentQuestionIndex++;
-            if (room.currentQuestionIndex >= room.questions.length) {
-                setTimeout(() => this.finishManagedChallenge(challengeId), 2000);
-            } else {
-                setTimeout(() => this.sendNextManagedQuestion(challengeId), 3000);
-            }
-        }
+        // Check if all active online participants have failed
+        this.checkManagedRoundAdvance(challengeId);
     }
+  }
+
+  private checkManagedRoundAdvance(challengeId: number, forceSkip: boolean = false) {
+    const room = this.activeManagedChallenges.get(challengeId);
+    if (!room || room.status !== 'in_progress' || room.roundTransitioning) return;
+    if (room.currentQuestionIndex >= room.questions.length) return;
+
+    const activeOnline = Array.from(room.players.values()).filter(
+      (p) => p.status === 'ready' && this.isUserOnline(p.userId)
+    );
+    const shouldAdvance =
+      forceSkip ||
+      (activeOnline.length > 0 && activeOnline.every((p) => room.failedUserIds.includes(p.userId)));
+
+    if (!shouldAdvance) return;
+    room.roundTransitioning = true;
+
+    const question = room.questions[room.currentQuestionIndex];
+    const correctAnswer = question.options.find((o: any) => o.isCorrect);
+
+    this.broadcastToManaged(challengeId, {
+        type: 'managed:round_result',
+        payload: {
+            winnerId: null,
+            scores: Object.fromEntries(Array.from(room.players.values()).map(p => [p.userId, p.score])),
+            correctAnswerId: correctAnswer?.id,
+            answerId: null
+        }
+    });
+
+    room.history.push({
+        content: question.content,
+        imageUrl: question.imageUrl || null,
+        options: question.options.map((o: any) => ({
+            id: o.id,
+            content: o.content,
+            isCorrect: o.isCorrect,
+            selections: room.currentRoundAnswers.filter(a => a.answerId === o.id).map(a => ({
+                userId: a.userId,
+                username: room.players.get(a.userId)?.username || "Desconocido"
+            }))
+        }))
+    });
+
+    room.currentQuestionIndex++;
+    if (room.currentQuestionIndex >= room.questions.length) {
+        setTimeout(() => this.finishManagedChallenge(challengeId), 2000);
+    } else {
+        setTimeout(() => this.sendNextManagedQuestion(challengeId), 3000);
+    }
+  }
+
+  private async handleManagedLeave(userId: number, payload: { challengeId: number }) {
+    const challengeId = Number(payload?.challengeId);
+    const room = this.activeManagedChallenges.get(challengeId);
+    if (!room) return;
+    const player = room.players.get(userId);
+    if (!player) return;
+
+    player.status = 'abandoned';
+    await db.update(managedChallengeParticipants)
+      .set({ status: 'abandoned' })
+      .where(and(
+        eq(managedChallengeParticipants.challengeId, challengeId),
+        eq(managedChallengeParticipants.userId, userId)
+      ));
+
+    this.broadcastToManaged(challengeId, {
+      type: 'managed:player_update',
+      payload: {
+        challengeId,
+        userId,
+        status: 'abandoned',
+        username: player.username,
+      },
+    });
+
+    if (room.status === 'in_progress') {
+      const anyRemaining = Array.from(room.players.values()).some(p => p.status !== 'abandoned');
+      if (!anyRemaining) {
+        if (room.history.length > 0) {
+          await this.finishManagedChallenge(challengeId);
+        } else {
+          await this.cancelManagedChallengeAutomatically(challengeId, 'Todos los participantes abandonaron el reto.');
+        }
+      } else {
+        this.checkManagedRoundAdvance(challengeId);
+      }
+    }
+  }
+
+  private async handleManagedSkipQuestion(actorId: number, payload: { challengeId: number }) {
+    const challengeId = Number(payload?.challengeId);
+    const room = this.activeManagedChallenges.get(challengeId);
+    if (!room || room.status !== 'in_progress') return;
+    if (Number(room.adminId) !== Number(actorId)) return;
+
+    console.log(`⏭️ [MANAGED SKIP] Host ${actorId} skipped question ${room.currentQuestionIndex + 1} in challenge ${challengeId}`);
+    this.checkManagedRoundAdvance(challengeId, true);
   }
 
   private async finishManagedChallenge(challengeId: number) {
     const room = this.activeManagedChallenges.get(challengeId);
-    if (!room) return;
+    if (!room || room.status === 'finished') return;
 
     room.status = 'finished';
     await storage.updateManagedChallenge(challengeId, { status: 'finished' });
@@ -1818,6 +2378,26 @@ export class DuelServer {
         .filter(p => p.status === 'ready' || p.status === 'finished')
         .sort((a, b) => b.score - a.score);
 
+    // Split prizes fairly across tied players using the combined prizes of their occupied ranks
+    const winnerPrizeByUserId: Record<number, number> = {};
+    let idx = 0;
+    while (idx < sortedPlayers.length) {
+        let endIdx = idx;
+        while (endIdx + 1 < sortedPlayers.length && sortedPlayers[endIdx + 1].score === sortedPlayers[idx].score) {
+            endIdx++;
+        }
+        let combinedPrize = 0;
+        for (let pos = idx + 1; pos <= endIdx + 1; pos++) {
+            combinedPrize += room.prizeConfig ? Number(room.prizeConfig.winners?.[pos] || 0) : 0;
+        }
+        const groupSize = endIdx - idx + 1;
+        const splitPrize = Math.floor(combinedPrize / groupSize);
+        for (let k = idx; k <= endIdx; k++) {
+            winnerPrizeByUserId[sortedPlayers[k].userId] = splitPrize;
+        }
+        idx = endIdx + 1;
+    }
+
     let currentRank = 1;
     const rankings = sortedPlayers.map((p, index) => {
         if (index > 0 && p.score < sortedPlayers[index-1].score) {
@@ -1826,8 +2406,7 @@ export class DuelServer {
         
         let creditChange = 0;
         const losersPenalty = room.prizeConfig ? Number(room.prizeConfig.losers[p.userId] || 0) : 0;
-        // Prizes based on ACTUAL position in the sorted list
-        const winnerPrize = room.prizeConfig ? Number(room.prizeConfig.winners[index + 1] || 0) : 0;
+        const winnerPrize = winnerPrizeByUserId[p.userId] || 0;
         const bonus = room.bonusCredits[p.userId] || 0;
         
         if (room.creditsMode === 'redistribute') {
@@ -1850,41 +2429,45 @@ export class DuelServer {
     if (sortedPlayers.length > 1) winners.push(sortedPlayers[1].userId);
     if (sortedPlayers.length > 2) winners.push(sortedPlayers[2].userId);
 
-    // Persist final scores and ranks to database for history
-    for (const r of rankings) {
-        await storage.updateParticipantScore(challengeId, r.id, r.score);
-    }
-    await storage.updateManagedChallenge(challengeId, { status: 'finished', winnerIds: winners });
+    // Persist final scores in parallel and mark challenge finished
+    await Promise.all([
+        ...rankings.map((r) => storage.updateParticipantScore(challengeId, r.id, r.score)),
+        storage.updateManagedChallenge(challengeId, { status: 'finished', winnerIds: winners }),
+    ]);
 
-    // Apply Credit Logic — all credits are distributed here at the end
-    await db.transaction(async (tx) => {
-        if (room.creditsMode === 'redistribute' && room.prizeConfig) {
-            // Losers pay
-            for (const [lId, amount] of Object.entries(room.prizeConfig.losers)) {
-                await tx.execute(sql`UPDATE users SET hint_credits = hint_credits - ${Number(amount)} WHERE id = ${Number(lId)}`);
-            }
-            // Winners get prizes
-            for (const [rank, amount] of Object.entries(room.prizeConfig.winners)) {
-                const playerAtRank = sortedPlayers[Number(rank) - 1];
-                if (playerAtRank) {
-                    await tx.execute(sql`UPDATE users SET hint_credits = hint_credits + ${Number(amount)} WHERE id = ${playerAtRank.userId}`);
-                }
-            }
-        } else if (room.creditsMode === 'system_pay' && room.prizeConfig) {
-            // Only winners get fixed system rewards
-            for (const [rank, amount] of Object.entries(room.prizeConfig.winners)) {
-                const playerAtRank = sortedPlayers[Number(rank) - 1];
-                if (playerAtRank) {
-                    await tx.execute(sql`UPDATE users SET hint_credits = hint_credits + ${Number(amount)} WHERE id = ${playerAtRank.userId}`);
-                }
+    // Consolidate net credit deltas so each player gets at most 1 SQL UPDATE inside the transaction
+    const netDeltaByUserId = new Map<number, number>();
+    const addDelta = (uid: number, delta: number) => {
+        if (!delta) return;
+        netDeltaByUserId.set(uid, (netDeltaByUserId.get(uid) || 0) + delta);
+    };
+
+    if (room.creditsMode === 'redistribute' && room.prizeConfig) {
+        for (const [lId, amount] of Object.entries(room.prizeConfig.losers)) {
+            const loserId = Number(lId);
+            if (room.players.has(loserId)) {
+                addDelta(loserId, -Number(amount));
             }
         }
-        // Apply accumulated speed bonuses for all players
-        for (const [playerId, bonusAmount] of Object.entries(room.bonusCredits)) {
-            if (bonusAmount > 0) {
-                await tx.execute(sql`UPDATE users SET hint_credits = hint_credits + ${bonusAmount} WHERE id = ${Number(playerId)}`);
-            } else if (bonusAmount < 0) {
-                await tx.execute(sql`UPDATE users SET hint_credits = CASE WHEN hint_credits + ${bonusAmount} >= 0 THEN hint_credits + ${bonusAmount} ELSE 0 END WHERE id = ${Number(playerId)}`);
+        for (const p of sortedPlayers) {
+            addDelta(p.userId, winnerPrizeByUserId[p.userId] || 0);
+        }
+    } else if (room.creditsMode === 'system_pay' && room.prizeConfig) {
+        for (const p of sortedPlayers) {
+            addDelta(p.userId, winnerPrizeByUserId[p.userId] || 0);
+        }
+    }
+    for (const [playerId, bonusAmount] of Object.entries(room.bonusCredits)) {
+        addDelta(Number(playerId), Number(bonusAmount || 0));
+    }
+
+    await db.transaction(async (tx) => {
+        for (const [uid, delta] of netDeltaByUserId.entries()) {
+            if (delta === 0) continue;
+            if (delta > 0) {
+                await tx.execute(sql`UPDATE users SET hint_credits = hint_credits + ${delta} WHERE id = ${uid}`);
+            } else {
+                await tx.execute(sql`UPDATE users SET hint_credits = GREATEST(0, hint_credits + ${delta}) WHERE id = ${uid}`);
             }
         }
     });
@@ -1949,12 +2532,32 @@ export class DuelServer {
   private async sendManagedSyncState(userId: number, room: ManagedChallengeRoom) {
       const player = room.players.get(userId);
       const adminUser = await storage.getUser(room.adminId);
+      const isHost = Number(room.adminId) === Number(userId);
+      const curQ = room.questions[room.currentQuestionIndex];
+      const allWrongAnswers = room.status === 'in_progress'
+          ? (room.currentRoundAnswers || [])
+              .filter((a) => {
+                  const opt = curQ?.options?.find((o: any) => Number(o.id) === Number(a.answerId));
+                  return opt && !opt.isCorrect;
+              })
+              .map((a) => ({
+                  userId: a.userId,
+                  answerId: a.answerId,
+                  userName: room.players.get(a.userId)?.username || "Alguien"
+              }))
+          : [];
       const currentQuestion = room.status === 'in_progress' ? {
           index: room.currentQuestionIndex,
-          content: room.questions[room.currentQuestionIndex]?.content,
-          options: room.questions[room.currentQuestionIndex]?.options?.map((o: any) => ({ id: o.id, content: o.content })),
+          content: curQ?.content,
+          imageUrl: curQ?.imageUrl || null,
+          options: curQ?.options?.map((o: any) => (
+              isHost
+                  ? { id: o.id, content: o.content, isCorrect: o.isCorrect }
+                  : { id: o.id, content: o.content }
+          )),
           questionsCount: room.questions.length,
-          startTime: room.questionStartTime
+          startTime: room.questionStartTime,
+          elapsedMs: Math.max(0, Date.now() - (room.questionStartTime || Date.now()))
       } : null;
 
       this.sendToUser(userId, {
@@ -1963,9 +2566,18 @@ export class DuelServer {
               challengeId: room.id,
               status: room.status,
               pendingExpiresAt: room.pendingExpiresAt,
-              adminName: adminUser?.username || "El Administrador",
+              adminName: adminUser?.name || adminUser?.username || (adminUser?.role === 'teacher' ? 'Tu Profesor' : 'El Administrador'),
+              creatorRole: adminUser?.role,
               topic: room.topic || "Cuestionario",
               wager: room.wager,
+              creditsMode: room.creditsMode,
+              prizeConfig: room.prizeConfig,
+              participants: Array.from(room.players.values()).map(p => ({
+                  userId: p.userId,
+                  username: p.username,
+                  pointsAdvantage: p.pointsHandicap || 0,
+                  timeAdvantage: p.timeHandicap || 0
+              })),
               players: Array.from(room.players.values()).map(p => ({
                   userId: p.userId,
                   username: p.username,
@@ -1974,6 +2586,7 @@ export class DuelServer {
                   pointsHandicap: p.pointsHandicap,
                   timeHandicap: p.timeHandicap
               })),
+              allWrongAnswers,
               scores: Object.fromEntries(Array.from(room.players.values()).map(p => [p.userId, p.score])),
               currentQuestionIndex: room.currentQuestionIndex,
               questionsCount: room.questions.length,
@@ -2010,6 +2623,20 @@ export class DuelServer {
       this.adminSockets.forEach(ws => {
           if (ws.readyState === WebSocket.OPEN) ws.send(msg);
       });
+
+      // Also push filtered list to each teacher creator so reconnect/navigation restores their room
+      const ownerIds = new Set<number>(list.map(c => Number(c.adminId)));
+      ownerIds.forEach(ownerId => {
+          const sockets = this.userSockets.get(ownerId);
+          if (!sockets) return;
+          const ownOnly = list.filter(c => Number(c.adminId) === ownerId);
+          const ownerMsg = JSON.stringify({ type: 'admin:managed_list', payload: ownOnly });
+          sockets.forEach(ws => {
+              if (!this.adminSockets.has(ws) && ws.readyState === WebSocket.OPEN) {
+                  ws.send(ownerMsg);
+              }
+          });
+      });
   }
 
   private async handleManagedDelete(adminId: number, payload: { challengeId: number }) {
@@ -2021,24 +2648,24 @@ export class DuelServer {
           return;
       }
 
-      // 1. Notify participants if it's an active room
+      // 1. Notify participants (and host) if it's an active room
       const room = this.activeManagedChallenges.get(challengeId);
-      if (room && Number(room.adminId) === Number(adminId)) {
+      if (room) {
           if (room.pendingTimerId) {
               clearTimeout(room.pendingTimerId);
               room.pendingTimerId = undefined;
           }
-          const adminUser = await storage.getUser(adminId);
+          const isTeacher = actor.role === 'teacher';
           this.broadcastToManaged(challengeId, {
               type: 'managed:deleted',
               payload: { 
                   challengeId, 
-                  adminName: adminUser?.username || "El Administrador",
-                  message: 'El administrador ha cancelado el lanzamiento del reto.' 
+                  adminName: actor.name || actor.username || (isTeacher ? "Tu Profesor" : "El Administrador"),
+                  message: isTeacher ? 'El profesor ha cancelado el lanzamiento del reto.' : 'El administrador ha cancelado el lanzamiento del reto.' 
               }
           });
           this.activeManagedChallenges.delete(challengeId);
-          console.log(`🗑️ [MANAGED DELETE] Admin ${adminId} deleted ACTIVE challenge ${challengeId}`);
+          console.log(`🗑️ [MANAGED DELETE] Actor ${adminId} deleted ACTIVE challenge ${challengeId} (owner: ${room.adminId})`);
       }
       
       // 2. Clear from DB (cascading participants)
@@ -2091,7 +2718,7 @@ export class DuelServer {
           type: 'managed:auto_cancelled_admin',
           payload: {
               challengeId,
-              adminName: adminUser?.username || adminUser?.name || "Administrador",
+              adminName: adminUser?.name || adminUser?.username || (adminUser?.role === 'teacher' ? "Profesor" : "Administrador"),
               reason,
               message: `El reto fue cancelado automáticamente: ${reason}`
           }

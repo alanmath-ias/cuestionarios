@@ -789,6 +789,8 @@ export const classrooms = pgTable("classrooms", {
 	joinCode: text("join_code").notNull().unique(),
 	joinEnabled: boolean("join_enabled").default(true).notNull(),
 	requiresApproval: boolean("requires_approval").default(false).notNull(),
+	allowStudentChat: boolean("allow_student_chat").default(true).notNull(),
+	allowExternalSearch: boolean("allow_external_search").default(true).notNull(),
 	isArchived: boolean("is_archived").default(false).notNull(),
 	createdAt: timestamp("created_at", { mode: "string" }).defaultNow().notNull(),
 });

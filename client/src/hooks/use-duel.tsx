@@ -57,6 +57,7 @@ interface DuelContextType {
   startManagedChallenge: (challengeId: number) => void;
   submitManagedAnswer: (challengeId: number, questionIndex: number, answerId: number) => void;
   spectateManagedChallenge: (challengeId: number) => void;
+  skipManagedQuestion: (challengeId: number) => void;
   activeManagedChallenges: any[];
   socket: WebSocket | null;
 }
@@ -96,8 +97,15 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
   const [activeManagedChallenges, setActiveManagedChallenges] = useState<any[]>([]);
 
   const reconnectTimeout = useRef<any>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const userRef = useRef<any>(user);
+  const intentionalCloseRef = useRef(false);
   const managedInviteRef = useRef<any>(null);
   const managedChallengeRef = useRef<any>(null);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   useEffect(() => {
     managedInviteRef.current = managedInvite;
@@ -105,15 +113,22 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
   }, [managedInvite, managedChallenge]);
 
   const connect = useCallback(() => {
-    if (!user) return;
+    if (!userRef.current?.userId) return;
 
+    if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
+      intentionalCloseRef.current = true;
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+
+    intentionalCloseRef.current = false;
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws/duels`;
     const ws = new WebSocket(wsUrl);
+    wsRef.current = ws;
 
     let lastMessageTime = Date.now();
     const heartbeatCheck = setInterval(() => {
-      // If we haven't heard from the server in 30s, the socket is likely "dead"
       if (Date.now() - lastMessageTime > 30000) {
         console.warn('⚠️ [SOCKET] No messages in 30s. Forcing reconnect...');
         clearInterval(heartbeatCheck);
@@ -136,26 +151,47 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
     ws.onclose = () => {
       console.log('❌ Duel WebSocket disconnected');
       clearInterval(heartbeatCheck);
-      setIsConnected(false);
-      setSocket(null);
-      // Attempt reconnect after 2 seconds (faster than 5s)
-      reconnectTimeout.current = setTimeout(connect, 2000);
+      if (wsRef.current === ws) {
+        wsRef.current = null;
+        setIsConnected(false);
+        setSocket(null);
+      }
+      if (!intentionalCloseRef.current && userRef.current?.userId) {
+        reconnectTimeout.current = setTimeout(connect, 2000);
+      }
     };
 
     setSocket(ws);
-  }, [user]);
+  }, []);
 
   useEffect(() => {
+    if (!user?.userId) {
+      if (reconnectTimeout.current) clearTimeout(reconnectTimeout.current);
+      if (wsRef.current) {
+        intentionalCloseRef.current = true;
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+      setSocket(null);
+      setIsConnected(false);
+      return;
+    }
+
     connect();
     return () => {
+      intentionalCloseRef.current = true;
       if (reconnectTimeout.current) clearTimeout(reconnectTimeout.current);
-      socket?.close();
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
     };
-  }, [user]);
+  }, [user?.userId, connect]);
 
   const handleWsMessage = (message: DuelMessage) => {
     const { type, payload } = message;
-    const myId = user?.userId;
+    const myId = userRef.current?.userId;
+    const myRole = userRef.current?.role;
     console.log(`📩 [WS MESSAGE] ${type}:`, payload);
 
     switch (type) {
@@ -181,6 +217,8 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
           status: 'in_progress',
           duelId: payload.duelId,
           opponentName: payload.opponentName,
+          challenger: payload.challenger,
+          receiver: payload.receiver,
           questionsCount: payload.questionsCount,
           currentQuestion: { index: 0, content: '', options: [] },
           scores: payload.scores || {},
@@ -224,14 +262,14 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
               title: "⚡ " + payload.winnerName + " acertó!",
               description: "Prepárate para la siguiente...",
           });
-        } else if (payload.correctAnswerId) {
+        } else if (payload.correctAnswerId != null) {
           toast({
               title: "⌛ Nadie acertó",
               description: "Se mostrará la respuesta correcta...",
               variant: "destructive"
           });
         }
-        setDuel((prev: any) => ({ 
+        setDuel((prev: any) => prev ? { 
             ...prev, 
             scores: payload.scores, 
             lastFeedback: { 
@@ -242,7 +280,7 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
                 speedBonus: payload.speedBonus,
                 isCorrect: payload.winnerId !== null 
             } 
-        }));
+        } : null);
 
         if (payload.speedBonus) {
             setSpeedBonusFlash(payload.winnerId === myId ? "Tú" : payload.winnerName);
@@ -250,13 +288,13 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
         }
         break;
       case 'duel:end':
-        setDuel((prev: any) => ({ 
+        setDuel((prev: any) => prev ? { 
             ...prev, 
             status: 'finished', 
             finalResults: payload,
             history: payload.history, // Match history for review
             lastFeedback: undefined // Clear feedback on end
-        }));
+        } : null);
         // Clear all pending challenges locally to refresh buttons
         setSentChallenges(new Set());
         // Invalidate queries to refresh credits and wins
@@ -268,12 +306,28 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
         setIsPreparing(false);
         setIsResponding(false);
         setSentChallengeInfo(null);
+        setSentChallenges(new Set());
+        if (payload?.clearInvite) {
+          setInvite(null);
+        }
         toast({
           title: "Error en el duelo",
           description: payload.message,
           variant: "destructive",
         });
         break;
+      case 'duel:challenge_sent':
+          setSentChallengeInfo((prev: any) => ({
+              ...(prev || {}),
+              duelId: payload.duelId,
+              receiverId: payload.receiverId,
+              receiverName: payload.receiverName || prev?.receiverName || 'Oponente',
+              topic: payload.topic || prev?.topic || 'Matemáticas',
+              wager: payload.wager ?? prev?.wager,
+              questionsCount: payload.questionsCount ?? prev?.questionsCount ?? 5,
+              handicap: prev?.handicap
+          }));
+          break;
       case 'duel:rejected':
           toast({ title: "Reto rechazado", description: "El desafío ha sido cancelado o rechazado." });
           setDuel(null);
@@ -332,6 +386,7 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
           queryClient.invalidateQueries({ queryKey: ["/api/social/pending-requests"] });
           queryClient.invalidateQueries({ queryKey: ["/api/social/friendships"] });
           queryClient.invalidateQueries({ queryKey: ["/api/notifications"] });
+          queryClient.invalidateQueries({ queryKey: ["/api/social/chat-policy"] });
           break;
       case 'duel:sync':
           setIsPreparing(false);
@@ -343,8 +398,10 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
           setLastChatMessage(payload); // Keep for legacy if needed
           queryClient.invalidateQueries({ queryKey: ["/api/social/chat", Number(payload.senderId)] });
           queryClient.invalidateQueries({ queryKey: ["/api/social/chat", Number(payload.receiverId)] });
-          queryClient.invalidateQueries({ queryKey: ["/api/user/unread-messages"] });
-          queryClient.invalidateQueries({ queryKey: ["/api/user/unread-messages/details"] });
+          if (Number(payload.senderId) !== Number(myId)) {
+            queryClient.invalidateQueries({ queryKey: ["/api/user/unread-messages"] });
+            queryClient.invalidateQueries({ queryKey: ["/api/user/unread-messages/details"] });
+          }
           break;
       case 'chat:edited':
           window.dispatchEvent(new CustomEvent('chat-edited', { detail: payload }));
@@ -353,6 +410,7 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
           window.dispatchEvent(new CustomEvent('chat-deleted', { detail: payload }));
           break;
       case 'chat:error':
+          window.dispatchEvent(new CustomEvent('chat-error', { detail: payload }));
           toast({
               title: "Error en el chat",
               description: payload.message,
@@ -379,6 +437,7 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
           break;
       case 'managed:started':
           setManagedInvite(null);
+          setIsResponding(false);
           setIsPreparing(true); // Trigger rotating tips transition
           setManagedCancellation(null);
           setManagedChallenge({
@@ -410,6 +469,8 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
           });
           break;
       case 'managed:results':
+          setIsResponding(false);
+          setIsPreparing(false);
           // Works even if managedChallenge is null (admin reconnected after the challenge ended)
           setManagedChallenge((prev: any) => ({
               ...(prev || { challengeId: payload.challengeId }),
@@ -418,13 +479,17 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
           }));
           queryClient.invalidateQueries({ queryKey: ["/api/user"] });
           queryClient.invalidateQueries({ queryKey: ["/api/admin/managed-challenges"] });
+          queryClient.invalidateQueries({ queryKey: ["/api/teacher/managed-challenges"] });
           break;
       case 'managed:sync':
+          setIsResponding(false);
           // If the sync arrives with a finished status AND results (recovery path), treat as managed:results
           if (payload.status === 'finished' && payload.results) {
               setManagedChallenge({ ...payload });
+              setIsPreparing(false);
               queryClient.invalidateQueries({ queryKey: ["/api/user"] });
               queryClient.invalidateQueries({ queryKey: ["/api/admin/managed-challenges"] });
+              queryClient.invalidateQueries({ queryKey: ["/api/teacher/managed-challenges"] });
               break;
           }
           setManagedChallenge(payload);
@@ -435,18 +500,29 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
               setManagedInvite({
                   challengeId: payload.challengeId,
                   adminName: payload.adminName || "El Profesor",
+                  creatorRole: payload.creatorRole,
                   topic: payload.topic,
                   wager: payload.wager,
-                  questionsCount: payload.questionsCount
+                  creditsMode: payload.creditsMode,
+                  prizeConfig: payload.prizeConfig,
+                  questionsCount: payload.questionsCount,
+                  participants: payload.participants || (payload.players || []).map((p: any) => ({
+                      userId: p.userId,
+                      username: p.username,
+                      pointsAdvantage: p.pointsHandicap || 0,
+                      timeAdvantage: p.timeHandicap || 0
+                  }))
               });
               setManagedCancellation(null);
           }
           break;
       case 'managed:preparing':
+          setIsResponding(false);
           setIsPreparing(true);
           setManagedInvite(null); // Clear invite so preparing cards render immediately
           break;
       case 'managed:question':
+          setIsResponding(false);
           setIsPreparing(false);
           setManagedChallenge((prev: any) => prev ? { 
               ...prev, 
@@ -490,10 +566,10 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
                 setManagedChallenge(null);
                 setIsPreparing(false);
                 setIsResponding(false);
-                // Only show cancellation overlay if we were actually part of it and not admin (admin manages it)
-                if (user?.role !== 'admin') {
+                // Only show cancellation overlay if we were actually part of it and not admin/teacher
+                if (myRole !== 'admin' && myRole !== 'teacher') {
                     setManagedCancellation({
-                        adminName: payload.adminName || "El Administrador",
+                        adminName: payload.adminName || "El Profesor",
                         message: payload.message
                     });
                 }
@@ -520,6 +596,9 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
              break;
       case 'managed:error':
           setManagedInvite(null);
+          setIsResponding(false);
+          setIsPreparing(false);
+          window.dispatchEvent(new CustomEvent('managed-error', { detail: payload }));
           toast({ title: "Aviso", description: payload.message || "Ocurrió un error en el reto.", variant: "destructive" });
           break;
     }
@@ -555,6 +634,7 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
         receiverName: receiverName || "Oponente",
         topic: topic || "Matemáticas",
         wager,
+        questionsCount: questionsCount || 5,
         handicap: {
             points: handicap?.points?.value || 0,
             time: handicap?.time?.value || 0,
@@ -582,6 +662,12 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
 
   const sendMessage = (receiverId: number, content: string) => {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
+      toast({
+        title: "Sin conexión",
+        description: "Reconectando al chat... Intenta enviar de nuevo en un momento.",
+        variant: "destructive",
+      });
+      window.dispatchEvent(new CustomEvent('chat-error', { detail: { receiverId, message: 'Sin conexión' } }));
       return;
     }
     socket.send(JSON.stringify({ type: 'chat:send', payload: { receiverId, content } }));
@@ -602,21 +688,32 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
   }, [queryClient]);
 
   const resetDuel = useCallback(() => {
-    if (duel?.duelId && !duel.isSpectator && duel.status !== 'finished') {
+    if (duel?.duelId && (duel.isSpectator || duel.status !== 'finished')) {
         socket?.send(JSON.stringify({ type: 'duel:abandon', payload: { duelId: duel.duelId } }));
     } else if (invite?.duelId && !duel?.duelId) {
         socket?.send(JSON.stringify({ type: 'duel:abandon', payload: { duelId: invite.duelId } }));
+    } else if (sentChallengeInfo?.duelId && !duel?.duelId) {
+        socket?.send(JSON.stringify({ type: 'duel:abandon', payload: { duelId: sentChallengeInfo.duelId } }));
     }
     setDuel(null);
     setInvite(null);
     setSentChallengeInfo(null);
     setSentChallenges(new Set()); // Clear pending markers
-  }, [socket, duel?.duelId, duel?.isSpectator, invite?.duelId]);
+  }, [socket, duel?.duelId, duel?.status, duel?.isSpectator, invite?.duelId, sentChallengeInfo?.duelId]);
   
   const leaveResults = useCallback((id: number) => {
     // Determine if it's a regular duel or a managed challenge
     if (managedChallenge && managedChallenge.challengeId === id) {
+        if (
+          managedChallenge.status === 'in_progress' &&
+          userRef.current?.role !== 'admin' &&
+          userRef.current?.role !== 'teacher'
+        ) {
+          socket?.send(JSON.stringify({ type: 'managed:leave', payload: { challengeId: id } }));
+        }
         setManagedChallenge(null);
+        setIsPreparing(false);
+        setIsResponding(false);
     } else {
         socket?.send(JSON.stringify({ type: 'duel:leave_results', payload: { duelId: id } }));
         setDuel(null);
@@ -656,9 +753,13 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
       socket?.send(JSON.stringify({ type: 'managed:spectate', payload: { challengeId } }));
   };
 
+  const skipManagedQuestion = (challengeId: number) => {
+      socket?.send(JSON.stringify({ type: 'managed:skip_question', payload: { challengeId } }));
+  };
+
   // AUTO-JOIN EFFECT: If a student refreshes and there is an active/pending managed challenge, notify them or sync
   useEffect(() => {
-      if (!user || user.role === 'admin' || !isConnected || !activeManagedChallenges.length || managedChallenge || managedInvite) return;
+      if (!user || user.role === 'admin' || user.role === 'teacher' || !isConnected || !activeManagedChallenges.length || managedChallenge || managedInvite) return;
       
       const pending = activeManagedChallenges.find(c => c.status === 'pending' || c.status === 'in_progress');
       if (pending) {
@@ -714,6 +815,7 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
     startManagedChallenge,
     submitManagedAnswer,
     spectateManagedChallenge,
+    skipManagedQuestion,
     activeManagedChallenges,
     socket
   }), [
@@ -724,7 +826,7 @@ export function DuelProvider({ children }: { children: React.ReactNode }) {
     leaveResults, activeDuels, spectateDuel, sentChallengeInfo, isResponding,
     speedBonusFlash, managedChallenge, managedInvite, setManagedInvite, managedCancellation, setManagedCancellation, createManagedChallenge,
     respondToManagedInvite, startManagedChallenge, submitManagedAnswer,
-    spectateManagedChallenge, activeManagedChallenges, socket, setManagedChallenge
+    spectateManagedChallenge, skipManagedQuestion, activeManagedChallenges, socket, setManagedChallenge
   ]);
 
   return (

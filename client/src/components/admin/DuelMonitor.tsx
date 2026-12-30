@@ -140,7 +140,7 @@ export const DuelMonitor: React.FC = () => {
                       <div className="flex flex-col items-start sm:items-end">
                           <span className="text-slate-500 text-[9px] uppercase tracking-widest">Puntaje</span>
                           <span className="text-indigo-400 font-black text-xl leading-none">
-                            {duel.scores[Object.keys(duel.scores)[0]] || 0} - {duel.scores[Object.keys(duel.scores)[1]] || 0}
+                            {(duel.challengerId != null ? duel.scores?.[duel.challengerId] : duel.scores?.[Object.keys(duel.scores || {})[0]]) || 0} - {(duel.receiverId != null ? duel.scores?.[duel.receiverId] : duel.scores?.[Object.keys(duel.scores || {})[1]]) || 0}
                           </span>
                       </div>
                       <Button 

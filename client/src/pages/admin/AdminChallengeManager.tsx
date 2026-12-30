@@ -56,6 +56,9 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
         managedCancellation,
         setManagedCancellation,
         spectateManagedChallenge, 
+        skipManagedQuestion,
+        onlineUsers,
+        setOnlineUsers,
         socket 
     } = duelContext;
     
@@ -91,11 +94,13 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
     // Queries
     const { data: allUsers = [] } = useQuery<User[]>({
         queryKey: [isTeacherMode ? "/api/teacher/students" : "/api/admin/users"],
+        staleTime: 0,
     });
     const { data: allQuizzes = [] } = useQuery<Quiz[]>({ queryKey: ["/api/quizzes"] });
     const { data: teacherClassroomsData } = useQuery<any>({
         queryKey: ["/api/teacher/classrooms"],
         enabled: isTeacherMode,
+        staleTime: 0,
     });
     const { data: challengeHistory = [], refetch: refetchHistory } = useQuery<any[]>({ 
         queryKey: [isTeacherMode ? "/api/teacher/managed-challenges" : "/api/admin/managed-challenges"],
@@ -121,6 +126,18 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
             toast({ title: "Error", description: "No se pudo cargar el grupo.", variant: "destructive" });
         }
     };
+
+    const preloadedClassroomRef = React.useRef(false);
+
+    useEffect(() => {
+        if (!isTeacherMode || preloadedClassroomRef.current) return;
+        const params = new URLSearchParams(window.location.search);
+        const cid = Number(params.get("classroomId"));
+        if (Number.isFinite(cid) && cid > 0) {
+            preloadedClassroomRef.current = true;
+            handleAddClassroomStudents(cid);
+        }
+    }, [isTeacherMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Auto-refetch history when a challenge ends to update leaderboard
     React.useEffect(() => {
@@ -178,12 +195,31 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
         suggestPrizeDistribution();
     }, [selectedStudents.length, wager, creditsMode]);
 
-    // Reset loading state when challenge officially starts
+    // Reset loading state when challenge officially starts, clears, or errors
     useEffect(() => {
-        if (managedChallenge?.status === 'in_progress') {
+        if (!managedChallenge || managedChallenge.status === 'in_progress' || managedChallenge.status === 'finished') {
             setIsStarting(false);
         }
-    }, [managedChallenge?.status]);
+    }, [managedChallenge]);
+
+    useEffect(() => {
+        const onManagedError = () => setIsStarting(false);
+        window.addEventListener("managed-error", onManagedError);
+        return () => window.removeEventListener("managed-error", onManagedError);
+    }, []);
+
+    // Seed onlineUsers from fetched users list so disconnects turn off cleanly
+    useEffect(() => {
+        if (!allUsers || allUsers.length === 0) return;
+        setOnlineUsers((prev) => {
+            const next = new Set(prev);
+            for (const u of allUsers as any[]) {
+                if (u.isOnline === true) next.add(Number(u.id));
+                else if (u.isOnline === false) next.delete(Number(u.id));
+            }
+            return next;
+        });
+    }, [allUsers, setOnlineUsers]);
 
     // AUTO-RECONNECT: If admin refreshes, re-attach to their active challenge
     useEffect(() => {
@@ -218,18 +254,22 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
 
     const currentPrizes = { 1: p1, 2: p2, 3: p3 };
 
-    const filteredUsers = (allUsers || []).filter(u => {
-        if (u.role !== 'student') return false;
-        if (selectedStudents.some(s => s.id === u.id)) return false;
+    const isStudentOnline = (u: any) => onlineUsers.has(Number(u.id));
 
-        // Show all if no search string
-        if (!studentSearch) return true;
+    const filteredUsers = (allUsers || [])
+        .filter(u => {
+            if (u.role !== 'student') return false;
+            if (selectedStudents.some(s => s.id === u.id)) return false;
 
-        const search = studentSearch.toLowerCase();
-        const name = (u.name || "").toLowerCase();
-        const username = (u.username || "").toLowerCase();
-        return name.includes(search) || username.includes(search);
-    });
+            // Show all if no search string
+            if (!studentSearch) return true;
+
+            const search = studentSearch.toLowerCase();
+            const name = (u.name || "").toLowerCase();
+            const username = (u.username || "").toLowerCase();
+            return name.includes(search) || username.includes(search);
+        })
+        .sort((a, b) => Number(isStudentOnline(b)) - Number(isStudentOnline(a)));
 
     const filteredQuizzes = (allQuizzes || []).filter(q => {
         const search = quizSearch.toLowerCase();
@@ -437,11 +477,21 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
                                                                 className="w-full text-left p-4 hover:bg-indigo-600/20 rounded-2xl flex items-center justify-between group transition-all border-2 border-transparent hover:border-indigo-500/30 mb-1"
                                                             >
                                                                 <div className="flex items-center gap-4">
-                                                                    <div className="w-12 h-12 rounded-xl bg-indigo-600/20 flex items-center justify-center text-indigo-300 font-black border border-indigo-500/20 group-hover:bg-indigo-600/30 group-hover:border-indigo-400 transitions-all">
+                                                                    <div className="relative w-12 h-12 rounded-xl bg-indigo-600/20 flex items-center justify-center text-indigo-300 font-black border border-indigo-500/20 group-hover:bg-indigo-600/30 group-hover:border-indigo-400 transitions-all">
                                                                         {u.name?.[0].toUpperCase() || u.username?.[0].toUpperCase()}
+                                                                        <span
+                                                                            className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-slate-900 ${isStudentOnline(u) ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]" : "bg-slate-600"}`}
+                                                                        />
                                                                     </div>
                                                                     <div>
-                                                                        <p className="font-bold text-white text-base group-hover:text-indigo-200 transition-colors">{u.name}</p>
+                                                                        <p className="font-bold text-white text-base group-hover:text-indigo-200 transition-colors flex items-center gap-2">
+                                                                            {u.name}
+                                                                            {isStudentOnline(u) && (
+                                                                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                                                                    En línea
+                                                                                </span>
+                                                                            )}
+                                                                        </p>
                                                                         <p className="text-[10px] text-slate-400 group-hover:text-indigo-300 font-black tracking-[0.2em] uppercase transition-colors">@{u.username}</p>
                                                                     </div>
                                                                 </div>
@@ -477,6 +527,7 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
                                                         }}
                                                         className="flex items-center gap-2 py-1.5 pl-3 pr-2 hover:bg-indigo-600/30 transition-all active:scale-95 group"
                                                     >
+                                                        <span className={`h-2 w-2 rounded-full shrink-0 ${isStudentOnline(s) ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" : "bg-slate-600"}`} title={isStudentOnline(s) ? "En línea" : "Desconectado"} />
                                                         <span className="text-xs font-medium uppercase tracking-tight">{s.name}</span>
                                                         
                                                         {/* Advantage Indicators */}
@@ -672,7 +723,7 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
                                                 type="number"
                                                 min={0}
                                                 value={wager}
-                                                onChange={(e) => setWager(Math.max(0, Number(e.target.value)))}
+                                                onChange={(e) => setWager(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
                                                 className="bg-slate-950 border-white/20 text-white font-black text-2xl h-14 text-center rounded-xl focus:ring-amber-500/50 transition-all"
                                             />
                                         </div>
@@ -729,9 +780,10 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
                                             />
                                             <Input
                                                 type="number"
+                                                min={0}
                                                 value={currentPrizes[1]}
                                                 max={totalPot}
-                                                onChange={(e) => setWinnersPrize({ ...winnersPrize, 1: Math.min(totalPot, Number(e.target.value)) })}
+                                                onChange={(e) => setWinnersPrize({ ...winnersPrize, 1: Math.max(0, Math.min(totalPot, Math.floor(Number(e.target.value) || 0))) })}
                                                 className="bg-slate-950 border-amber-500/30 text-white font-black text-center rounded-xl h-10"
                                             />
                                         </div>
@@ -751,10 +803,11 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
                                             />
                                             <Input
                                                 type="number"
+                                                min={0}
                                                 value={currentPrizes[2]}
                                                 max={Math.max(0, totalPot - currentPrizes[1])}
                                                 disabled={selectedStudents.length < 2}
-                                                onChange={(e) => setWinnersPrize({ ...winnersPrize, 2: Math.min(Math.max(0, totalPot - currentPrizes[1]), Number(e.target.value)) })}
+                                                onChange={(e) => setWinnersPrize({ ...winnersPrize, 2: Math.max(0, Math.min(Math.max(0, totalPot - currentPrizes[1]), Math.floor(Number(e.target.value) || 0))) })}
                                                 className={`bg-slate-950 border-slate-500/30 text-white font-black text-center rounded-xl h-10 ${selectedStudents.length < 2 ? 'opacity-50' : ''}`}
                                             />
                                         </div>
@@ -818,7 +871,7 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
                                 </div>
                             </CardTitle>
                             
-                            {managedChallenge && view === 'monitor' && (
+                            {managedChallenge && managedChallenge.status !== 'finished' && view === 'monitor' && (
                                 <div className="mt-4 flex items-center justify-between gap-4 py-3 px-4 bg-slate-950/50 rounded-xl border border-white/5">
                                     <div className="flex items-center gap-3">
                                         <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -1192,10 +1245,30 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
                                                      </div>
                                                  ) : (managedChallenge?.status === 'finished' && isReviewing) ? null : managedChallenge?.currentQuestion && (
                                                     <div className="mt-4 p-5 rounded-2xl bg-white/5 border border-white/10 animate-in fade-in slide-in-from-bottom-4">
-                                                        <div className="flex items-center gap-2 mb-3">
-                                                            <ClipboardList className="w-4 h-4 text-blue-400" />
-                                                            <span className="text-[10px] font-black text-blue-400 uppercase tracking-widest">MONITOR DE PREGUNTA</span>
+                                                        <div className="flex items-center justify-between gap-2 mb-3">
+                                                            <div className="flex items-center gap-2">
+                                                                <ClipboardList className="w-4 h-4 text-blue-400" />
+                                                                <span className="text-[10px] font-black text-blue-400 uppercase tracking-widest">MONITOR DE PREGUNTA</span>
+                                                            </div>
+                                                            {managedChallenge.status === 'in_progress' && (
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="outline"
+                                                                    size="sm"
+                                                                    onClick={() => skipManagedQuestion(managedChallenge.challengeId)}
+                                                                    className="h-7 px-2.5 text-[10px] font-black uppercase border-amber-500/30 text-amber-300 hover:bg-amber-500/15"
+                                                                >
+                                                                    Saltar pregunta
+                                                                </Button>
+                                                            )}
                                                         </div>
+                                                        {managedChallenge.currentQuestion.imageUrl && (
+                                                            <img
+                                                                src={managedChallenge.currentQuestion.imageUrl}
+                                                                alt="Imagen de la pregunta"
+                                                                className="max-h-40 w-auto mx-auto rounded-xl border border-white/10 object-contain mb-3 bg-white/5"
+                                                            />
+                                                        )}
                                                         <div className="text-base font-bold text-slate-100 mb-4 leading-[1.1]">
                                                             <ContentRenderer content={managedChallenge.currentQuestion.content} tight={true} />
                                                         </div>
@@ -1422,9 +1495,16 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
                                     <div className="space-y-6">
                                         <div className="flex items-center justify-between text-[10px] font-black text-slate-500 uppercase tracking-widest px-2">
                                             <span>PREGUNTA {reviewIndex + 1} DE {history.length}</span>
-                                            <span className="text-blue-400">MONITOR DE ADMINISTRADOR</span>
+                                            <span className="text-blue-400">{isTeacherMode ? "MONITOR DEL PROFESOR" : "MONITOR DE ADMINISTRADOR"}</span>
                                         </div>
                                         
+                                        {current.imageUrl && (
+                                            <img
+                                                src={current.imageUrl}
+                                                alt="Imagen de la pregunta"
+                                                className="max-h-48 w-auto mx-auto rounded-xl border border-white/10 object-contain bg-white/5"
+                                            />
+                                        )}
                                         <div className="bg-white/5 rounded-[2rem] p-6 border border-white/10 text-center text-white text-xl font-bold leading-tight shadow-inner">
                                             <ContentRenderer content={current.content} />
                                         </div>

@@ -45,6 +45,10 @@ import {
   getTeacherProfileWithSchool,
   getUserOriginMap,
   isDateNotExpired,
+  getStudentChatPolicy,
+  getPeerStudentIds,
+  canUserSearchOrRequestStudent,
+  canUsersChat,
 } from './teacher-service.js';
 import { hasPersonalActiveSubscription } from '../shared/subscription-utils.js';
 import { registerTeacherRoutes } from './teacher-routes.js';
@@ -53,7 +57,7 @@ import { registerTeacherRoutes } from './teacher-routes.js';
 
 //chat gpt dashboar personalizado
 import { User, studentAnswers } from "../shared/schema.js"; // Asegúrate de que este tipo esté bien definido
-import { userQuizzes, studentProgress, quizSubmissions, parents, certificates } from "../shared/schema.js";
+import { userQuizzes, studentProgress, quizSubmissions, parents, certificates, notifications } from "../shared/schema.js";
 import { desc } from "drizzle-orm";
 import nodemailer from "nodemailer";
 import crypto from "crypto";
@@ -2654,6 +2658,7 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
           effectivePremium,
           premiumSource,
           premiumSponsorName,
+          isOnline: DuelServer.instance?.isUserOnline(user.id) || false,
         };
       });
       res.json(safeUsers);
@@ -3051,10 +3056,66 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
     const { q } = req.query;
     if (!q || typeof q !== 'string') return res.json([]);
     try {
-      const usersFound = await storage.searchUsers(q, req.session.userId!);
+      const userId = req.session.userId!;
+      const currentUser = await storage.getUser(userId);
+      let usersFound: any[] = [];
+
+      if (currentUser?.role === 'student') {
+        const reqPolicy = await getStudentChatPolicy(userId);
+        const peerIds = await getPeerStudentIds(userId);
+
+        if (!reqPolicy.allowExternalSearch) {
+          // Filter in SQL BEFORE LIMIT 20 so peers are never crowded out
+          usersFound = await storage.searchUsers(q, userId, Array.from(peerIds));
+        } else {
+          usersFound = await storage.searchUsers(q, userId);
+          // Symmetrically hide students who belong to a closed classroom unless they are peers
+          const candidateIds = usersFound.map((u: any) => Number(u.id)).filter((id: number) => Number.isFinite(id) && id > 0);
+          if (candidateIds.length > 0) {
+            const restrictedRows = Array.from(
+              await db.execute(sql`
+                SELECT DISTINCT cm.student_id
+                FROM classroom_members cm
+                JOIN classrooms c ON c.id = cm.classroom_id AND c.is_archived = false
+                WHERE cm.status = 'active'
+                  AND c.allow_external_search = false
+                  AND cm.student_id IN (${sql.join(candidateIds.map((id) => sql`${id}`), sql`, `)})
+              `)
+            ) as any[];
+            const restrictedIds = new Set<number>(restrictedRows.map((r) => Number(r.student_id)));
+            usersFound = usersFound.filter((u: any) => !restrictedIds.has(Number(u.id)) || peerIds.has(Number(u.id)));
+          }
+        }
+      } else {
+        usersFound = await storage.searchUsers(q, userId);
+      }
+
       res.json(usersFound);
     } catch (error) {
+      console.error("Error in /social/search:", error);
       res.status(500).json({ message: "Error al buscar usuarios" });
+    }
+  });
+
+  apiRouter.get("/social/chat-policy", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const userId = req.session.userId!;
+      const currentUser = await storage.getUser(userId);
+      if (currentUser?.role === 'student') {
+        const policy = await getStudentChatPolicy(userId);
+        return res.json(policy);
+      }
+      return res.json({
+        canChatWithStudents: true,
+        allowExternalSearch: true,
+        pausedByClassroomName: null,
+        restrictedClassroomName: null,
+        activeClassroomIds: [],
+        activeSchoolIds: [],
+      });
+    } catch (error) {
+      console.error("Error fetching chat policy:", error);
+      res.status(500).json({ message: "Error al obtener política de chat" });
     }
   });
 
@@ -3102,6 +3163,17 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
     const userId = req.session.userId!;
 
     try {
+      const currentUser = await storage.getUser(userId);
+      if (currentUser?.role === 'student') {
+        const targetUser = await storage.getUser(targetId);
+        if (targetUser?.role === 'student') {
+          const check = await canUserSearchOrRequestStudent(userId, targetId);
+          if (!check.allowed) {
+            return res.status(403).json({ message: check.reason || "No puedes enviar solicitud a este usuario." });
+          }
+        }
+      }
+
       // 1. Verificar si ya existe una solicitud inversa (de friendId hacia userId)
       //    Si existe, la aceptamos automáticamente en lugar de crear una nueva.
       const friendshipsList = await storage.getFriendships(userId);
@@ -3138,19 +3210,22 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
   apiRouter.patch("/social/request/:id/accept", requireAuth, async (req: Request, res: Response) => {
     try {
       const requestId = parseInt(req.params.id);
-      
-      // Obtenemos la relación antes de borrarla/actualizarla para saber a quién notificar
-      const friendshipsList = await storage.getFriendships(req.session.userId!);
+      const userId = req.session.userId!;
+      if (!Number.isFinite(requestId)) return res.status(400).json({ message: "ID inválido" });
+
+      const friendshipsList = await storage.getFriendships(userId);
       const rel = friendshipsList.find(f => f.id === requestId);
+      if (!rel) return res.status(404).json({ message: "Solicitud no encontrada" });
+      if (rel.friendId !== userId || rel.status !== 'pending') {
+        return res.status(403).json({ message: "Solo el destinatario puede aceptar esta solicitud." });
+      }
 
       await storage.acceptFriendRequest(requestId);
       
       if (DuelServer.instance) {
-        DuelServer.instance.broadcastToUser(req.session.userId!, { type: 'social:refresh' });
-        if (rel) {
-          const senderId = rel.userId === req.session.userId ? rel.friendId : rel.userId;
-          DuelServer.instance.broadcastToUser(senderId, { type: 'social:refresh' });
-        }
+        DuelServer.instance.broadcastToUser(userId, { type: 'social:refresh' });
+        const senderId = rel.userId === userId ? rel.friendId : rel.userId;
+        DuelServer.instance.broadcastToUser(senderId, { type: 'social:refresh' });
       }
       res.json({ success: true, message: "Solicitud aceptada" });
     } catch (error) {
@@ -3161,18 +3236,22 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
   apiRouter.delete("/social/request/:id/reject", requireAuth, async (req: Request, res: Response) => {
     try {
       const requestId = parseInt(req.params.id);
-      
-      const friendshipsList = await storage.getFriendships(req.session.userId!);
+      const userId = req.session.userId!;
+      if (!Number.isFinite(requestId)) return res.status(400).json({ message: "ID inválido" });
+
+      const friendshipsList = await storage.getFriendships(userId);
       const rel = friendshipsList.find(f => f.id === requestId);
+      if (!rel) return res.status(404).json({ message: "Solicitud no encontrada" });
+      if (rel.userId !== userId && rel.friendId !== userId) {
+        return res.status(403).json({ message: "No tienes permiso sobre esta solicitud." });
+      }
 
       await storage.rejectFriendRequest(requestId);
 
       if (DuelServer.instance) {
-        DuelServer.instance.broadcastToUser(req.session.userId!, { type: 'social:refresh' });
-        if (rel) {
-          const senderId = rel.userId === req.session.userId ? rel.friendId : rel.userId;
-          DuelServer.instance.broadcastToUser(senderId, { type: 'social:refresh' });
-        }
+        DuelServer.instance.broadcastToUser(userId, { type: 'social:refresh' });
+        const senderId = rel.userId === userId ? rel.friendId : rel.userId;
+        DuelServer.instance.broadcastToUser(senderId, { type: 'social:refresh' });
       }
       res.json({ success: true, message: "Solicitud rechazada/cancelada" });
     } catch (error) {
@@ -3228,12 +3307,23 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
       const user = await storage.getUser(targetId);
       if (!user) return res.status(404).json({ message: "Usuario no encontrado" });
 
+      const userId = req.session.userId!;
+      const requester = await storage.getUser(userId);
+      if (requester?.role === 'student') {
+        if (user.role !== 'student') {
+          return res.status(403).json({ message: "No puedes ver el perfil de progreso de este usuario." });
+        }
+        const check = await canUserSearchOrRequestStudent(userId, targetId);
+        if (!check.allowed) {
+          return res.status(403).json({ message: check.reason || "No tienes permiso para ver este perfil." });
+        }
+      }
+
       const wonDuels = await storage.getWonDuelsCount(targetId);
       const assignedCategories = await storage.getUserAssignedCategories(targetId);
       const allProgress = await storage.getQuizzesByUserId(targetId);
 
       // Check friendship status
-      const userId = req.session.userId!;
       const friendshipsList = await storage.getFriendships(userId);
       const friendship = friendshipsList.find(f => (f.userId === targetId || f.friendId === targetId) && f.status === 'accepted');
 
@@ -3299,6 +3389,19 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
       const friendId = parseInt(req.params.friendId);
 
       const history = await storage.getChatHistory(userId, friendId);
+      if (history.length === 0) {
+        const check = await canUsersChat(userId, friendId);
+        if (!check.allowed) {
+          // Still allow accepted friends to view an empty chat while paused
+          const friendshipsList = await storage.getFriendships(userId);
+          const isAcceptedFriend = friendshipsList.some(
+            (f) => (f.userId === friendId || f.friendId === friendId) && f.status === 'accepted'
+          );
+          if (!isAcceptedFriend) {
+            return res.status(403).json({ message: check.reason || "No tienes permiso para ver este chat." });
+          }
+        }
+      }
       await storage.markMessagesAsRead(userId, friendId);
       res.json(history);
     } catch (error) {
@@ -3327,7 +3430,13 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
 
   apiRouter.patch("/notifications/:id/read", requireAuth, async (req: Request, res: Response) => {
     try {
-      await storage.markNotificationRead(parseInt(req.params.id));
+      const notifId = parseInt(req.params.id);
+      const userId = req.session.userId!;
+      if (!Number.isFinite(notifId)) return res.status(400).json({ message: "ID inválido" });
+      const [notif] = await db.select({ id: notifications.id, userId: notifications.userId }).from(notifications).where(eq(notifications.id, notifId));
+      if (!notif) return res.status(404).json({ message: "Notificación no encontrada" });
+      if (notif.userId !== userId) return res.status(403).json({ message: "No tienes permiso sobre esta notificación." });
+      await storage.markNotificationRead(notifId);
       res.json({ success: true });
     } catch (error) {
       res.status(500).json({ message: "Error al marcar como leída" });
@@ -3336,7 +3445,13 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
 
   apiRouter.delete("/notifications/:id", requireAuth, async (req: Request, res: Response) => {
     try {
-      await storage.deleteNotification(parseInt(req.params.id));
+      const notifId = parseInt(req.params.id);
+      const userId = req.session.userId!;
+      if (!Number.isFinite(notifId)) return res.status(400).json({ message: "ID inválido" });
+      const [notif] = await db.select({ id: notifications.id, userId: notifications.userId }).from(notifications).where(eq(notifications.id, notifId));
+      if (!notif) return res.status(404).json({ message: "Notificación no encontrada" });
+      if (notif.userId !== userId) return res.status(403).json({ message: "No tienes permiso sobre esta notificación." });
+      await storage.deleteNotification(notifId);
       res.json({ success: true });
     } catch (error) {
       res.status(500).json({ message: "Error al eliminar notificación" });
@@ -3347,13 +3462,36 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
     try {
       const { friendId } = req.body;
       const userId = req.session.userId!;
+      const targetId = parseInt(friendId);
 
-      if (!friendId) return res.status(400).json({ message: "ID de amigo requerido" });
+      if (!friendId || !Number.isFinite(targetId)) {
+        return res.status(400).json({ message: "ID de amigo requerido" });
+      }
+      if (targetId === userId) {
+        return res.status(400).json({ message: "No puedes retarte a ti mismo." });
+      }
 
-      await storage.createNotification(friendId, 'offline_challenge', userId);
+      const [challenger, receiver] = await Promise.all([
+        storage.getUser(userId),
+        storage.getUser(targetId),
+      ]);
+      if (!challenger || !receiver) {
+        return res.status(404).json({ message: "Usuario no encontrado." });
+      }
+      if (challenger.role !== 'student' || receiver.role !== 'student') {
+        return res.status(403).json({ message: "Los duelos 1v1 solo están disponibles entre estudiantes." });
+      }
+
+      const friendshipsList = await storage.getFriendships(userId);
+      const rel = friendshipsList.find(f => f.userId === targetId || f.friendId === targetId);
+      if (!rel || rel.status !== 'accepted') {
+        return res.status(403).json({ message: "Deben ser amigos para enviarse retos." });
+      }
+
+      await storage.createNotification(targetId, 'offline_challenge', userId);
 
       if (DuelServer.instance) {
-        DuelServer.instance.broadcastToUser(friendId, { type: 'social:refresh' });
+        DuelServer.instance.broadcastToUser(targetId, { type: 'social:refresh' });
       }
 
       res.json({ success: true });

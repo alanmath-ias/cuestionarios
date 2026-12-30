@@ -69,6 +69,7 @@ export default function SocialPage() {
   const queryClient = useQueryClient();
 
   const { data: user } = useQuery<any>({ queryKey: ["/api/user"] });
+  const { data: chatPolicy } = useQuery<any>({ queryKey: ["/api/social/chat-policy"] });
   const { data: friends = [], isLoading: loadingFriends } = useQuery<any[]>({
     queryKey: ["/api/social/friends"],
   });
@@ -284,6 +285,16 @@ export default function SocialPage() {
                 />
               ) : (
                 <div className="space-y-6">
+                  {user?.role === "student" && chatPolicy && chatPolicy.canChatWithStudents === false && (
+                    <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200 flex items-center gap-2.5">
+                      <AlertCircle className="w-4 h-4 shrink-0 text-amber-400" />
+                      <span>
+                        Tu profesor pausó temporalmente el chat entre compañeros
+                        {chatPolicy.pausedByClassroomName ? ` (${chatPolicy.pausedByClassroomName})` : ""}.
+                        Siempre puedes escribirle a tu profesor o a soporte.
+                      </span>
+                    </div>
+                  )}
                   {/* Local Search Bar */}
                   <div className="relative group max-w-md">
                     <div className="absolute inset-0 bg-blue-500/10 blur-xl opacity-0 group-focus-within:opacity-100 transition-opacity rounded-full" />
@@ -432,13 +443,24 @@ export default function SocialPage() {
               <div className="space-y-6">
                 <div className="relative">
                   <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 w-5 h-5" />
-                  <Input 
-                    placeholder="Busca por nombre o nombre de usuario..." 
+                  <Input
+                    placeholder="Busca por nombre o nombre de usuario..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="pl-12 py-6 bg-slate-900/50 border-white/10 rounded-2xl text-lg focus:ring-blue-500"
                   />
                 </div>
+
+                {user?.role === "student" && chatPolicy && chatPolicy.allowExternalSearch === false && (
+                  <div className="rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-200 flex items-center gap-2.5">
+                    <ShieldAlert className="w-4 h-4 shrink-0 text-cyan-400" />
+                    <span>
+                      Tu grupo está en modo privado
+                      {chatPolicy.restrictedClassroomName ? ` (${chatPolicy.restrictedClassroomName})` : ""}:
+                      solo verás compañeros de tu mismo grupo o colegio.
+                    </span>
+                  </div>
+                )}
 
                 {searching ? (
                   <div className="flex justify-center p-12"><Loader2 className="w-8 h-8 animate-spin text-slate-500" /></div>
@@ -569,8 +591,8 @@ function UserCard({ user, type, onChallenge, onAccept, onReject, onAdd, onBlock,
       animate={{ opacity: 1, x: 0 }}
       exit={{ opacity: 0, scale: 0.95 }}
       whileHover={{ x: 5, backgroundColor: "rgba(30, 41, 59, 0.6)" }}
-      onClick={user.role === 'admin' ? undefined : onProfile}
-      className={`bg-slate-900/40 border border-white/5 rounded-2xl p-2.5 px-3.5 sm:p-3 sm:px-5 flex items-center justify-between group backdrop-blur-sm ${user.role === 'admin' ? 'cursor-default' : 'cursor-pointer'} transition-all ${disabled ? 'pointer-events-none opacity-50' : ''}`}
+      onClick={user.role === 'admin' || user.role === 'teacher' ? undefined : onProfile}
+      className={`bg-slate-900/40 border border-white/5 rounded-2xl p-2.5 px-3.5 sm:p-3 sm:px-5 flex items-center justify-between group backdrop-blur-sm ${user.role === 'admin' || user.role === 'teacher' ? 'cursor-default' : 'cursor-pointer'} transition-all ${disabled ? 'pointer-events-none opacity-50' : ''}`}
     >
       {/* Left: Avatar & Identity - PRIORIDAD MÁXIMA AL NOMBRE */}
       <div className="flex items-center gap-2.5 sm:gap-4 flex-1 min-w-0 pr-2">
@@ -593,6 +615,11 @@ function UserCard({ user, type, onChallenge, onAccept, onReject, onAdd, onBlock,
             <h3 className="font-bold text-slate-100 text-xs sm:text-base leading-snug break-words line-clamp-2 sm:line-clamp-1">
               {user.name}
             </h3>
+            {user.role === 'teacher' && (
+              <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 shrink-0">
+                Profesor
+              </span>
+            )}
             {user.duelWins > 0 && (
               <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 shrink-0" title="Victorias globales">
                 <Trophy className="w-2.5 h-2.5 text-emerald-400" />
@@ -600,7 +627,13 @@ function UserCard({ user, type, onChallenge, onAccept, onReject, onAdd, onBlock,
               </div>
             )}
           </div>
-          <p className="text-[10px] text-slate-400 truncate mt-0.5">@{user.role === 'admin' ? 'Administrador' : user.username}</p>
+          <p className="text-[10px] text-slate-400 truncate mt-0.5">
+            {user.role === 'admin'
+              ? '@Administrador'
+              : user.role === 'teacher'
+              ? `@Profesor${Array.isArray(user.classroomNames) && user.classroomNames.length > 0 ? ` · ${user.classroomNames.join(', ')}` : ''}`
+              : `@${user.username}`}
+          </p>
         </div>
       </div>
 
@@ -623,7 +656,7 @@ function UserCard({ user, type, onChallenge, onAccept, onReject, onAdd, onBlock,
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {type === "friend" && (
           <>
-            {user.role !== 'admin' && (
+            {user.role !== 'admin' && user.role !== 'teacher' && (
               <Button 
                 size="sm" 
                 variant="outline"
@@ -646,12 +679,12 @@ function UserCard({ user, type, onChallenge, onAccept, onReject, onAdd, onBlock,
                 window.dispatchEvent(new CustomEvent('open-chat', { detail: { friend: user } }));
               }}
               className="rounded-xl border-blue-500/20 bg-blue-500/5 text-blue-400 hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-all h-8 w-8 sm:h-9 sm:w-auto p-0 sm:px-3 text-xs font-bold shrink-0"
-              title="Chatear con este amigo"
+              title="Chatear"
             >
               <MessageSquare className="w-3.5 h-3.5 sm:mr-1.5" />
               <span className="hidden sm:inline">Chatear</span>
             </Button>
-            {user.role !== 'admin' && (
+            {user.role !== 'admin' && user.role !== 'teacher' && (
               <Button 
                 size="sm" 
                 onClick={(e) => { 

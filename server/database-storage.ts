@@ -1257,22 +1257,35 @@ export class DatabaseStorage implements IStorage {
     return activity;
   }
 
-  async searchUsers(query: string, excludeUserId?: number): Promise<User[]> {
+  async searchUsers(query: string, excludeUserId?: number, allowedUserIds?: number[]): Promise<any[]> {
     if (!query) return [];
+    if (allowedUserIds !== undefined && allowedUserIds.length === 0) return [];
     const searchPattern = `%${query}%`;
-    
-    let conditions = or(
-      ilike(users.name, searchPattern),
-      ilike(users.username, searchPattern),
-      ilike(users.email, searchPattern)
+
+    let conditions: any = and(
+      eq(users.role, "student"),
+      or(
+        ilike(users.name, searchPattern),
+        ilike(users.username, searchPattern)
+      )
     );
 
     if (excludeUserId) {
       conditions = and(conditions, sql`${users.id} != ${excludeUserId}`);
     }
+    if (allowedUserIds !== undefined) {
+      conditions = and(conditions, inArray(users.id, allowedUserIds));
+    }
 
     return await this.db
-      .select()
+      .select({
+        id: users.id,
+        name: users.name,
+        username: users.username,
+        role: users.role,
+        avatar: users.avatar,
+        duelWins: users.duelWins,
+      })
       .from(users)
       .where(conditions)
       .limit(20);
@@ -2529,12 +2542,40 @@ export class DatabaseStorage implements IStorage {
       .where(eq(managedChallenges.adminId, adminId))
       .orderBy(desc(managedChallenges.createdAt));
 
-    const results = [];
-    for (const challenge of challenges) {
-      const participants = await this.getParticipantsByChallenge(challenge.id);
-      results.push({ ...challenge, participants });
+    if (challenges.length === 0) return [];
+
+    const challengeIds = challenges.map((c) => c.id);
+    const allParticipants = await this.db.select({
+      id: managedChallengeParticipants.id,
+      challengeId: managedChallengeParticipants.challengeId,
+      userId: managedChallengeParticipants.userId,
+      status: managedChallengeParticipants.status,
+      score: managedChallengeParticipants.score,
+      rank: managedChallengeParticipants.rank,
+      pointsHandicap: managedChallengeParticipants.pointsHandicap,
+      timeHandicap: managedChallengeParticipants.timeHandicap,
+      finishedAt: managedChallengeParticipants.finishedAt,
+      user: {
+        id: users.id,
+        name: users.name,
+        username: users.username
+      }
+    })
+      .from(managedChallengeParticipants)
+      .innerJoin(users, eq(managedChallengeParticipants.userId, users.id))
+      .where(inArray(managedChallengeParticipants.challengeId, challengeIds));
+
+    const byChallenge = new Map<number, any[]>();
+    for (const p of allParticipants) {
+      const list = byChallenge.get(p.challengeId);
+      if (list) list.push(p);
+      else byChallenge.set(p.challengeId, [p]);
     }
-    return results;
+
+    return challenges.map((challenge) => ({
+      ...challenge,
+      participants: byChallenge.get(challenge.id) || [],
+    }));
   }
 
   async addParticipantToChallenge(participant: InsertManagedChallengeParticipant): Promise<ManagedChallengeParticipant> {
@@ -2732,13 +2773,46 @@ export class DatabaseStorage implements IStorage {
       .from(users)
       .where(and(
         eq(users.role, 'admin'),
-        sql`${users.id} != ${userId}` // Don't show self if admin
+        sql`${users.id} != ${userId}`
       ));
 
-    // 3. Get anyone who has a chat history with this admin (if userId is admin)
     const currentUser = await this.getUser(userId);
     let chatPartners: any[] = [];
+    let teacherContacts: any[] = [];
+    let colleagueContacts: any[] = [];
+    let studentContacts: any[] = [];
+
     if (currentUser?.role === 'admin') {
+      // Automatically show ALL teachers to admins
+      const tRows = Array.from(
+        await this.db.execute(sql`
+          SELECT u.id, u.username, u.name, u.role, u.avatar, u.hint_credits, u.duel_wins, u.tour_status,
+                 s.name AS school_name
+          FROM users u
+          LEFT JOIN teacher_profiles tp ON tp.user_id = u.id
+          LEFT JOIN schools s ON s.id = tp.school_id
+          WHERE u.role = 'teacher'
+            AND u.id != ${userId}
+          ORDER BY u.name ASC
+        `)
+      ) as any[];
+      teacherContacts = tRows.map((t) => ({
+        id: Number(t.id),
+        username: t.username,
+        name: t.name,
+        role: t.role,
+        avatar: t.avatar,
+        hintCredits: Number(t.hint_credits || 0),
+        duelWins: Number(t.duel_wins || 0),
+        tourStatus: t.tour_status,
+        schoolName: t.school_name || null,
+        type: 'teacher',
+        contactType: 'teacher',
+        wins: 0,
+        losses: 0,
+      }));
+
+      // Include anyone (student, teacher, parent) with chat history with this admin
       const partnersIds = await this.db.select({
         id: sql<number>`DISTINCT CASE WHEN ${messages.senderId} = ${userId} THEN ${messages.receiverId} ELSE ${messages.senderId} END`
       })
@@ -2746,7 +2820,7 @@ export class DatabaseStorage implements IStorage {
       .where(or(eq(messages.senderId, userId), eq(messages.receiverId, userId)));
 
       if (partnersIds.length > 0) {
-        const ids = partnersIds.map(p => p.id).filter(id => id !== userId);
+        const ids = partnersIds.map(p => Number(p.id)).filter(id => id !== userId);
         if (ids.length > 0) {
           chatPartners = await this.db.select({
             id: users.id,
@@ -2759,52 +2833,182 @@ export class DatabaseStorage implements IStorage {
             tourStatus: users.tourStatus
           })
           .from(users)
-          .where(and(
-             inArray(users.id, ids),
-             eq(users.role, 'student') // Only students as partners for admins
-          ));
+          .where(inArray(users.id, ids));
         }
       }
+    } else if (currentUser?.role === 'teacher') {
+      // Active students in this teacher's classrooms
+      const sRows = Array.from(
+        await this.db.execute(sql`
+          SELECT
+            u.id, u.username, u.name, u.role, u.avatar, u.hint_credits, u.duel_wins, u.tour_status,
+            ARRAY_AGG(DISTINCT c.id) AS classroom_ids,
+            ARRAY_AGG(DISTINCT c.name) AS classroom_names
+          FROM classroom_members cm
+          JOIN classrooms c ON c.id = cm.classroom_id AND c.is_archived = false
+          JOIN users u ON u.id = cm.student_id
+          WHERE c.teacher_id = ${userId}
+            AND cm.status = 'active'
+          GROUP BY u.id, u.username, u.name, u.role, u.avatar, u.hint_credits, u.duel_wins, u.tour_status
+          ORDER BY u.name ASC
+        `)
+      ) as any[];
+      studentContacts = sRows.map((s) => ({
+        id: Number(s.id),
+        username: s.username,
+        name: s.name,
+        role: s.role,
+        avatar: s.avatar,
+        hintCredits: Number(s.hint_credits || 0),
+        duelWins: Number(s.duel_wins || 0),
+        tourStatus: s.tour_status,
+        classroomIds: Array.isArray(s.classroom_ids) ? s.classroom_ids.map(Number) : [],
+        classroomNames: Array.isArray(s.classroom_names) ? s.classroom_names : [],
+        type: 'student',
+        contactType: 'student',
+        wins: 0,
+        losses: 0,
+      }));
+
+      // Colleagues from the same school
+      const cRows = Array.from(
+        await this.db.execute(sql`
+          SELECT
+            u.id, u.username, u.name, u.role, u.avatar, u.hint_credits, u.duel_wins, u.tour_status,
+            s.name AS school_name
+          FROM teacher_profiles my_tp
+          JOIN teacher_profiles other_tp ON other_tp.school_id = my_tp.school_id AND other_tp.user_id != ${userId}
+          JOIN users u ON u.id = other_tp.user_id
+          LEFT JOIN schools s ON s.id = my_tp.school_id
+          WHERE my_tp.user_id = ${userId}
+            AND my_tp.school_id IS NOT NULL
+          ORDER BY u.name ASC
+        `)
+      ) as any[];
+      colleagueContacts = cRows.map((c) => ({
+        id: Number(c.id),
+        username: c.username,
+        name: c.name,
+        role: c.role,
+        avatar: c.avatar,
+        hintCredits: Number(c.hint_credits || 0),
+        duelWins: Number(c.duel_wins || 0),
+        tourStatus: c.tour_status,
+        schoolName: c.school_name || null,
+        type: 'colleague',
+        contactType: 'colleague',
+        wins: 0,
+        losses: 0,
+      }));
+    } else if (currentUser?.role === 'student') {
+      // Teachers of this student's active classrooms
+      const tRows = Array.from(
+        await this.db.execute(sql`
+          SELECT
+            tu.id, tu.username, tu.name, tu.role, tu.avatar, tu.hint_credits, tu.duel_wins, tu.tour_status,
+            ARRAY_AGG(DISTINCT c.name) AS classroom_names,
+            MAX(s.name) AS school_name
+          FROM classroom_members cm
+          JOIN classrooms c ON c.id = cm.classroom_id AND c.is_archived = false
+          JOIN users tu ON tu.id = c.teacher_id
+          LEFT JOIN teacher_profiles tp ON tp.user_id = c.teacher_id
+          LEFT JOIN schools s ON s.id = COALESCE(c.school_id, tp.school_id)
+          WHERE cm.student_id = ${userId}
+            AND cm.status = 'active'
+          GROUP BY tu.id, tu.username, tu.name, tu.role, tu.avatar, tu.hint_credits, tu.duel_wins, tu.tour_status
+          ORDER BY tu.name ASC
+        `)
+      ) as any[];
+      teacherContacts = tRows.map((t) => ({
+        id: Number(t.id),
+        username: t.username,
+        name: t.name,
+        role: t.role,
+        avatar: t.avatar,
+        hintCredits: Number(t.hint_credits || 0),
+        duelWins: Number(t.duel_wins || 0),
+        tourStatus: t.tour_status,
+        schoolName: t.school_name || null,
+        classroomNames: Array.isArray(t.classroom_names) ? t.classroom_names : [],
+        type: 'teacher',
+        contactType: 'teacher',
+        wins: 0,
+        losses: 0,
+      }));
     }
 
-    // Combine and format results
+    // Combine with priority order so dedupe preserves richer metadata (e.g. classroomNames/schoolName)
     const combined = [
-        ...results.map(r => ({
-            ...r,
-            wins: r.rowUserId === userId ? r.userWins : r.friendWins,
-            losses: r.rowUserId === userId ? r.friendWins : r.userWins,
-            type: 'friend'
-        })),
-        ...admins.map(a => ({
-            id: a.id,
-            username: a.username,
-            name: a.name,
-            role: a.role,
-            avatar: a.avatar,
-            hintCredits: a.hintCredits,
-            duelWins: a.duelWins,
-            tourStatus: a.tourStatus,
-            type: 'admin',
-            wins: 0,
-            losses: 0
-        })),
-        ...chatPartners.map(p => ({
-            id: p.id,
-            username: p.username,
-            name: p.name,
-            role: p.role,
-            avatar: p.avatar,
-            hintCredits: p.hintCredits,
-            duelWins: p.duelWins,
-            tourStatus: p.tourStatus,
-            type: 'chat_partner',
-            wins: 0,
-            losses: 0
-        }))
+      ...admins.map(a => ({
+        id: a.id,
+        username: a.username,
+        name: a.name,
+        role: a.role,
+        avatar: a.avatar,
+        hintCredits: a.hintCredits,
+        duelWins: a.duelWins,
+        tourStatus: a.tourStatus,
+        type: 'admin',
+        contactType: 'admin',
+        wins: 0,
+        losses: 0
+      })),
+      ...teacherContacts,
+      ...colleagueContacts,
+      ...studentContacts,
+      ...results.map(r => ({
+        ...r,
+        wins: r.rowUserId === userId ? r.userWins : r.friendWins,
+        losses: r.rowUserId === userId ? r.friendWins : r.userWins,
+        type: 'friend',
+        contactType: 'friend'
+      })),
+      ...chatPartners.map(p => ({
+        id: p.id,
+        username: p.username,
+        name: p.name,
+        role: p.role,
+        avatar: p.avatar,
+        hintCredits: p.hintCredits,
+        duelWins: p.duelWins,
+        tourStatus: p.tourStatus,
+        type: 'chat_partner',
+        contactType: p.role === 'teacher' ? 'teacher' : p.role === 'admin' ? 'admin' : 'friend',
+        wins: 0,
+        losses: 0
+      }))
     ];
 
-    // Remove duplicates by ID (admin might also be a real friend)
-    const unique = Array.from(new Map(combined.map(item => [item.id, item])).values());
+    const uniqueMap = new Map<number, any>();
+    for (const item of combined) {
+      const existing = uniqueMap.get(item.id);
+      if (!existing) {
+        uniqueMap.set(item.id, item);
+      } else if (item.type === 'friend') {
+        // Preserve richer role/classroom/school metadata from the earlier entry
+        uniqueMap.set(item.id, {
+          ...existing,
+          wins: item.wins,
+          losses: item.losses,
+          friendshipId: (item as any).friendshipId ?? existing.friendshipId,
+        });
+      }
+    }
+    const unique = Array.from(uniqueMap.values());
+    const orderRank: Record<string, number> = {
+      admin: 0,
+      teacher: 1,
+      colleague: 2,
+      student: 3,
+      friend: 4,
+      chat_partner: 5,
+    };
+    unique.sort((a: any, b: any) => {
+      const ra = orderRank[a.contactType || a.type] ?? 9;
+      const rb = orderRank[b.contactType || b.type] ?? 9;
+      if (ra !== rb) return ra - rb;
+      return String(a.name || '').localeCompare(String(b.name || ''), 'es');
+    });
     return unique;
   }
 
@@ -2816,24 +3020,62 @@ export class DatabaseStorage implements IStorage {
         eq(friendships.status, 'accepted'),
         or(eq(friendships.userId, userId), eq(friendships.friendId, userId))
       ));
-    
-    let ids = friendRelations.map(f => f.userId === userId ? f.friendId : f.userId);
 
-    // 2. Add administrators (they are friends of everyone)
+    const ids = new Set<number>(friendRelations.map(f => f.userId === userId ? f.friendId : f.userId));
+
+    // 2. Add administrators
     const admins = await this.db.select({ id: users.id })
       .from(users)
       .where(and(
         eq(users.role, 'admin'),
         sql`${users.id} != ${userId}`
       ));
-    
-    const adminIds = admins.map(a => a.id);
-    
-    // 3. If currently user is an admin, they should notify everyone they've talked to
-    // (For simplicity and better visibility, let's keep it to real friends + mutual chat partners)
-    // Actually, for a fully interactive social space, if a user is admin, they appear to all.
-    
-    return Array.from(new Set([...ids, ...adminIds]));
+    for (const a of admins) ids.add(a.id);
+
+    // 3. Add role-based automatic contacts for live online status
+    const currentUser = await this.getUser(userId);
+    if (currentUser?.role === 'admin') {
+      const teachers = await this.db.select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.role, 'teacher'), sql`${users.id} != ${userId}`));
+      for (const t of teachers) ids.add(t.id);
+    } else if (currentUser?.role === 'teacher') {
+      const sRows = Array.from(
+        await this.db.execute(sql`
+          SELECT DISTINCT cm.student_id AS id
+          FROM classroom_members cm
+          JOIN classrooms c ON c.id = cm.classroom_id AND c.is_archived = false
+          WHERE c.teacher_id = ${userId}
+            AND cm.status = 'active'
+        `)
+      ) as any[];
+      for (const r of sRows) ids.add(Number(r.id));
+
+      const cRows = Array.from(
+        await this.db.execute(sql`
+          SELECT DISTINCT other_tp.user_id AS id
+          FROM teacher_profiles my_tp
+          JOIN teacher_profiles other_tp ON other_tp.school_id = my_tp.school_id AND other_tp.user_id != ${userId}
+          WHERE my_tp.user_id = ${userId}
+            AND my_tp.school_id IS NOT NULL
+        `)
+      ) as any[];
+      for (const r of cRows) ids.add(Number(r.id));
+    } else if (currentUser?.role === 'student') {
+      const tRows = Array.from(
+        await this.db.execute(sql`
+          SELECT DISTINCT c.teacher_id AS id
+          FROM classroom_members cm
+          JOIN classrooms c ON c.id = cm.classroom_id AND c.is_archived = false
+          WHERE cm.student_id = ${userId}
+            AND cm.status = 'active'
+        `)
+      ) as any[];
+      for (const r of tRows) ids.add(Number(r.id));
+    }
+
+    ids.delete(userId);
+    return Array.from(ids);
   }
 
   async getPendingFriendRequests(userId: number): Promise<any[]> {
@@ -3011,36 +3253,38 @@ export class DatabaseStorage implements IStorage {
   }
 
   async cleanupOldMessages(): Promise<void> {
-    const oneWeekAgo = new Date();
-    oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
-    await this.db.delete(messages).where(lt(messages.createdAt, oneWeekAgo));
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    await this.db.delete(messages).where(lt(messages.createdAt, thirtyDaysAgo));
   }
 
   async getUnreadMessageCount(userId: number): Promise<number> {
-    const result = await this.db.select({ count: sql<number>`count(*)` })
+    const bySender = await this.getUnreadMessageCountsBySender(userId);
+    return Object.values(bySender).reduce((acc, n) => acc + n, 0);
+  }
+
+  async getUnreadMessageCountsBySender(userId: number): Promise<Record<number, number>> {
+    const [results, visibleContacts] = await Promise.all([
+      this.db.select({
+        senderId: messages.senderId,
+        count: sql<number>`count(*)`
+      })
       .from(messages)
       .where(and(
         eq(messages.receiverId, userId),
         eq(messages.read, false)
-      ));
-    return Number(result[0]?.count || 0);
-  }
+      ))
+      .groupBy(messages.senderId),
+      this.getFriends(userId),
+    ]);
 
-  async getUnreadMessageCountsBySender(userId: number): Promise<Record<number, number>> {
-    const results = await this.db.select({
-      senderId: messages.senderId,
-      count: sql<number>`count(*)`
-    })
-    .from(messages)
-    .where(and(
-      eq(messages.receiverId, userId),
-      eq(messages.read, false)
-    ))
-    .groupBy(messages.senderId);
-
+    const visibleIds = new Set(visibleContacts.map((c: any) => Number(c.id)));
     const counts: Record<number, number> = {};
     results.forEach(r => {
-      counts[Number(r.senderId)] = Number(r.count);
+      const senderId = Number(r.senderId);
+      if (visibleIds.has(senderId)) {
+        counts[senderId] = Number(r.count);
+      }
     });
     return counts;
   }

@@ -12,38 +12,44 @@ import { useToast } from "@/hooks/use-toast";
 
 // ─── OPTIMIZED SPEED CLOCK COMPONENT ─────────────────────────────
 // This component manages its own timer to avoid re-rendering the whole Overlay
-const SpeedClock = memo(({ questionIndex, lastFeedback, onExpire, startTime }: { 
+const SpeedClock = memo(({ questionIndex, lastFeedback, onExpire, startTime, elapsedMs }: { 
     questionIndex: number, 
     lastFeedback: any,
     onExpire?: () => void,
-    startTime?: number
+    startTime?: number,
+    elapsedMs?: number
 }) => {
     const [msLeft, setMsLeft] = useState(4000);
     const [isFrozen, setIsFrozen] = useState(false);
+    const intervalRef = useRef<any>(null);
     const totalMs = 4000;
 
     useEffect(() => {
-        setMsLeft(totalMs);
+        const initialElapsed = typeof elapsedMs === 'number' ? Math.max(0, elapsedMs) : 0;
+        const start = Date.now() - initialElapsed;
+        setMsLeft(Math.max(0, totalMs - initialElapsed));
         setIsFrozen(false);
-        
-        let intervalId: any;
-        const start = startTime || Date.now();
-        
-        // If we have a server startTime, we should calculate the real elapsed time immediately
-        const initialElapsed = startTime ? (Date.now() - startTime) : 0;
+
+        if (intervalRef.current) {
+            clearInterval(intervalRef.current);
+            intervalRef.current = null;
+        }
         
         // Dynamic delay: First question needs more time for entrance animations + math engine cold start
-        // But if we are syncing with server, we might need to skip or shorten this delay
-        const startDelay = startTime ? 0 : (questionIndex === 0 ? 1800 : 400);
+        // When syncing with server elapsedMs/startTime, skip delay
+        const startDelay = (typeof elapsedMs === 'number' || startTime) ? 0 : (questionIndex === 0 ? 1800 : 400);
         
         const timeoutId = setTimeout(() => {
-            intervalId = setInterval(() => {
+            intervalRef.current = setInterval(() => {
                 const now = Date.now();
                 const elapsedSinceStart = now - start;
                 const remaining = Math.max(0, totalMs - elapsedSinceStart);
                 setMsLeft(remaining);
                 if (remaining <= 0) {
-                    clearInterval(intervalId);
+                    if (intervalRef.current) {
+                        clearInterval(intervalRef.current);
+                        intervalRef.current = null;
+                    }
                     if (onExpire) onExpire();
                 }
             }, 60);
@@ -51,13 +57,27 @@ const SpeedClock = memo(({ questionIndex, lastFeedback, onExpire, startTime }: {
 
         return () => {
             clearTimeout(timeoutId);
-            clearInterval(intervalId);
+            if (intervalRef.current) {
+                clearInterval(intervalRef.current);
+                intervalRef.current = null;
+            }
         };
-    }, [questionIndex, startTime]);
+    }, [questionIndex, startTime, elapsedMs]);
 
     useEffect(() => {
-        if (lastFeedback) {
+        const isRoundEnded = Boolean(
+            lastFeedback && (
+                lastFeedback.isCorrect ||
+                lastFeedback.winnerId !== undefined ||
+                lastFeedback.correctAnswerId !== undefined
+            )
+        );
+        if (isRoundEnded) {
             setIsFrozen(true);
+            if (intervalRef.current) {
+                clearInterval(intervalRef.current);
+                intervalRef.current = null;
+            }
         }
     }, [lastFeedback]);
 
@@ -116,7 +136,7 @@ const SpeedClock = memo(({ questionIndex, lastFeedback, onExpire, startTime }: {
             <span className={`text-[8px] font-black uppercase tracking-tighter ${
                 isFrozen ? 'text-slate-500' : 'text-yellow-500'
             }`}>
-                {isFrozen ? 'GELID' : 'BONO VELOZ'}
+                {isFrozen ? 'FIN RONDA' : 'BONO VELOZ'}
             </span>
         </div>
     );
@@ -203,13 +223,21 @@ export function DuelOverlay() {
     ? (isSpectator ? (managedChallenge.players?.[0]?.username || 'Jugador 1') : 'Tú')
     : (isSpectator ? (duel?.challenger?.username || 'Retador') : 'Tú');
 
-const rivalLeader = isManaged ? (managedChallenge?.players || [])
-    ?.filter((p: any) => p.userId !== myNumberId)
-    ?.reduce((prev: any, current: any) => (prev.score > current.score) ? prev : current, { username: 'RIVALES', score: 0 })
+  const rivalLeader = isManaged
+    ? (managedChallenge?.players || [])
+        .filter((p: any) => Number(p.userId) !== myNumberId)
+        .map((p: any) => ({
+          ...p,
+          liveScore: Number(managedChallenge.scores?.[p.userId] ?? p.score ?? 0),
+        }))
+        .reduce(
+          (prev: any, current: any) => (current.liveScore > prev.liveScore ? current : prev),
+          { username: 'RIVALES', liveScore: -1 }
+        )
     : null;
 
   const displayOppScore = (isManaged && (managedChallenge?.players?.length || 0) > 2)
-    ? (rivalLeader?.score || 0)
+    ? Math.max(0, rivalLeader?.liveScore ?? 0)
     : oppScore;
     
   const displayOppName = (isManaged && (managedChallenge?.players?.length || 0) > 2)
@@ -286,26 +314,43 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
     let timer: any;
     
     // Normal Duel
-    if (duel?.status === 'in_progress' && duel.handicap?.time) {
+    if (
+      duel?.status === 'in_progress' &&
+      !actualPreparing &&
+      Boolean(duel.currentQuestion?.content) &&
+      duel.handicap?.time &&
+      duel.handicap.time.value > 0
+    ) {
         const isBeneficiary = Number(duel.handicap.time.targetId) === Number(myId);
         if (!isBeneficiary) {
-            setBlurActive(true);
-            setBlurTimeLeft(duel.handicap.time.value);
-            timer = setTimeout(() => {
-                setBlurActive(false);
-                setBlurTimeLeft(0);
-            }, duel.handicap.time.value * 1000);
-            return () => clearTimeout(timer);
+            const elapsedSec = typeof duel.currentQuestion?.elapsedMs === 'number'
+              ? duel.currentQuestion.elapsedMs / 1000
+              : 0;
+            const remaining = duel.handicap.time.value - elapsedSec;
+            if (remaining > 0) {
+                setBlurActive(true);
+                setBlurTimeLeft(remaining);
+                timer = setTimeout(() => {
+                    setBlurActive(false);
+                    setBlurTimeLeft(0);
+                }, remaining * 1000);
+                return () => clearTimeout(timer);
+            }
         }
     } 
     // Managed Challenge
-    else if (managedChallenge?.status === 'in_progress') {
+    else if (
+      managedChallenge?.status === 'in_progress' &&
+      !actualPreparing &&
+      Boolean(managedChallenge.currentQuestion?.content)
+    ) {
         const me = managedChallenge.players?.find((p: any) => Number(p.userId) === Number(myId));
         // Advantages apply on EVERY question
         if (me && me.timeHandicap > 0) {
-            const startTime = managedChallenge.currentQuestion?.startTime || Date.now();
-            const elapsed = (Date.now() - startTime) / 1000;
-            const remaining = me.timeHandicap - elapsed;
+            const elapsedSec = typeof managedChallenge.currentQuestion?.elapsedMs === 'number'
+              ? managedChallenge.currentQuestion.elapsedMs / 1000
+              : 0;
+            const remaining = me.timeHandicap - elapsedSec;
             
             if (remaining > 0) {
                 setBlurActive(true);
@@ -321,16 +366,28 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
     
     setBlurActive(false);
     setBlurTimeLeft(0);
-  }, [duel?.currentQuestion?.index, duel?.status, duel?.handicap, managedChallenge?.currentQuestion?.index, managedChallenge?.status, myId]);
+  }, [
+    actualPreparing,
+    duel?.currentQuestion?.index,
+    duel?.currentQuestion?.startTime,
+    duel?.currentQuestion?.content,
+    duel?.status,
+    duel?.handicap,
+    managedChallenge?.currentQuestion?.index,
+    managedChallenge?.currentQuestion?.startTime,
+    managedChallenge?.currentQuestion?.content,
+    managedChallenge?.status,
+    myId,
+  ]);
 
   // Digital ticker for the blur countdown display
   useEffect(() => {
-    if (!blurActive || blurTimeLeft <= 0) return;
+    if (!blurActive) return;
     const interval = setInterval(() => {
       setBlurTimeLeft(prev => Math.max(0, prev - 0.1));
     }, 100);
     return () => clearInterval(interval);
-  }, [blurActive]);
+  }, [blurActive, duel?.currentQuestion?.index, managedChallenge?.currentQuestion?.index]);
 
   // Reset review state when duel resets or a new duel starts
   useEffect(() => {
@@ -341,19 +398,28 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
     }
   }, [duel?.status, duel?.duelId]);
 
+  // Reset review state when managed challenge resets or a new challenge starts
+  useEffect(() => {
+    if (!managedChallenge || managedChallenge.status === 'in_progress' || managedChallenge.status === 'pending') {
+      setIsReviewing(false);
+      setReviewIndex(0);
+      setSelectedOptionId(null);
+    }
+  }, [managedChallenge?.status, managedChallenge?.challengeId]);
+
 
   // IMPORTANT: Reset choice on every new question to avoid "Freeze"
   useEffect(() => {
     if (duel?.status === 'in_progress') {
       setSelectedOptionId(null);
     }
-  }, [duel?.currentQuestion?.index]);
+  }, [duel?.currentQuestion?.index, duel?.currentQuestion?.startTime]);
 
   useEffect(() => {
     if (managedChallenge?.status === 'in_progress') {
       setSelectedOptionId(null);
     }
-  }, [managedChallenge?.currentQuestion?.index]);
+  }, [managedChallenge?.currentQuestion?.index, managedChallenge?.currentQuestion?.startTime]);
 
   // ─── EARLY RETURN ───
   if (!duel && !invite && !actualPreparing && !sentChallengeInfo && !managedInvite && !managedChallenge && !managedCancellation && !isResponding) return null;
@@ -383,8 +449,8 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
       const currentOptions = (isManaged ? managedChallenge?.currentQuestion?.options : duel?.currentQuestion?.options) || [];
       const currentOptionIds = new Set(currentOptions.map((o: any) => o.id));
       const feedbackBelongsHere =
-        (correctId ? currentOptionIds.has(correctId) : true) &&
-        (answeredId ? currentOptionIds.has(answeredId) : true);
+        (correctId != null ? currentOptionIds.has(correctId) : true) &&
+        (answeredId != null ? currentOptionIds.has(answeredId) : true);
       if (!feedbackBelongsHere) {
         // Stale feedback — render as neutral
         if (isSelectedByMe) return "bg-blue-600/40 border-blue-400 ring-1 ring-blue-400/50 text-white";
@@ -393,7 +459,7 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
     }
     
     // In managed challenges, we reveal the correct answer once SOMEONE hits it or it's provided in feedback
-    const isCorrect = correctId 
+    const isCorrect = correctId != null 
         ? option.id === correctId 
         : (fb?.answerId === option.id && fb?.isCorrect);
 
@@ -419,30 +485,31 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
       const currentOptions = (isManaged ? managedChallenge?.currentQuestion?.options : duel?.currentQuestion?.options) || [];
       const currentOptionIds = new Set(currentOptions.map((o: any) => o.id));
       const feedbackBelongsHere =
-        (correctId ? currentOptionIds.has(correctId) : true) &&
-        (answeredId ? currentOptionIds.has(answeredId) : true);
+        (correctId != null ? currentOptionIds.has(correctId) : true) &&
+        (answeredId != null ? currentOptionIds.has(answeredId) : true);
       if (!feedbackBelongsHere) return null;
     }
 
-    const isCorrect = correctId ? option.id === correctId : (fb?.answerId === option.id && fb?.isCorrect);
+    const winnerUid = fb?.userId ?? fb?.winnerId;
+    const isCorrect = correctId != null ? option.id === correctId : (fb?.answerId === option.id && fb?.isCorrect);
     const wrongBy = wrongs.filter((w: any) => w.answerId === option.id);
-    const isWinnerAnswer = isCorrect && fb?.userId && fb.userId !== null;
+    const isWinnerAnswer = isCorrect && winnerUid != null;
 
     const meWrong = wrongBy.some((w: any) => Number(w.userId) === Number(myId));
-    const oppWrong = wrongBy.some((w: any) => Number(w.userId) !== Number(myId));
-    const oppCorrect = isWinnerAnswer && Number(fb?.userId) !== Number(myId);
-    const meCorrect = isWinnerAnswer && Number(fb?.userId) === Number(myId);
+    const oppWrongEntries = wrongBy.filter((w: any) => Number(w.userId) !== Number(myId));
+    const oppWrong = oppWrongEntries.length > 0;
+    const oppCorrect = isWinnerAnswer && Number(winnerUid) !== Number(myId);
+    const meCorrect = isWinnerAnswer && Number(winnerUid) === Number(myId);
 
     if (!meWrong && !oppWrong && !oppCorrect && !meCorrect) return null;
     
-    let name = fb?.userName || fb?.winnerName;
-    if (!name) {
-        if (isManaged) {
-            const lastWrong = wrongBy[wrongBy.length - 1];
-            name = lastWrong?.userName || "Alguien";
-        } else {
-            name = duel?.opponentName;
-        }
+    let name: string;
+    if (oppCorrect) {
+      name = fb?.winnerName || fb?.userName || duel?.opponentName || "Oponente";
+    } else if (oppWrong) {
+      name = oppWrongEntries.map((w: any) => w.userName).filter(Boolean).join(", ") || duel?.opponentName || "Alguien";
+    } else {
+      name = fb?.userName || fb?.winnerName || "Alguien";
     }
 
     return { meWrong, oppWrong, oppCorrect, meCorrect, name };
@@ -451,10 +518,14 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
   // ─── RENDERING GUARDS ───────────────────────────────────────────────────
   // If we are admin and it's a managed challenge, we don't show the overlay 
   // (unless spectating, but that's a future feature. For now, clear the blur).
-  const isAdminManaging = session?.role === 'admin' && !!managedChallenge;
-  
+  const isManagingChallenge =
+    (session?.role === 'admin' || session?.role === 'teacher') &&
+    (!!managedChallenge || (isPreparing && !duel && !invite && !sentChallengeInfo));
+
   // Only show the overlay if there is something ACTIVE and VISIBLE to the user
-  const hasContent = (!!invite || !!managedInvite || !!sentChallengeInfo || (!!duel && !duel.closed) || (!!managedChallenge && !isAdminManaging) || isPreparing || !!managedCancellation) && !isAdminManaging;
+  const hasContent =
+    (!!invite || !!managedInvite || !!sentChallengeInfo || (!!duel && !duel.closed) || (!!managedChallenge && !isManagingChallenge) || (isPreparing && !isManagingChallenge) || !!managedCancellation) &&
+    !isManagingChallenge;
 
   if (!hasContent) return null;
 
@@ -503,6 +574,7 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
                             questionIndex={managedChallenge.currentQuestion?.index ?? 0} 
                             lastFeedback={managedChallenge.lastFeedback} 
                             startTime={managedChallenge.currentQuestion?.startTime}
+                            elapsedMs={(managedChallenge.currentQuestion as any)?.elapsedMs}
                         />
                     </div>
 
@@ -538,6 +610,13 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
                     <Badge className="bg-slate-800 text-slate-400 border-white/10 mb-3 px-4 py-1 uppercase tracking-[0.2em] text-[8px] font-black rounded-full ring-1 ring-white/5">
                         Pregunta {(managedChallenge.currentQuestion?.index ?? 0) + 1} / {managedChallenge.questionsCount}
                     </Badge>
+                    {managedChallenge.currentQuestion?.imageUrl && (
+                        <img
+                            src={managedChallenge.currentQuestion.imageUrl}
+                            alt="Imagen de la pregunta"
+                            className={`max-h-56 w-auto mx-auto rounded-xl border border-white/10 object-contain mb-4 bg-white/5 transition-all duration-700 ${blurActive ? 'blur-2xl grayscale opacity-30 select-none scale-95 pointer-events-none' : ''}`}
+                        />
+                    )}
                     <div className={`text-lg sm:text-xl lg:text-2xl xl:text-3xl font-bold text-white text-center leading-[1.1] max-w-lg md:max-w-2xl mb-6 transition-all duration-700 ${blurActive ? 'blur-2xl grayscale opacity-30 select-none scale-95 pointer-events-none' : ''}`}>
                         <ContentRenderer content={managedChallenge.currentQuestion?.content || ""} tight={true} />
                     </div>
@@ -794,7 +873,7 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
           )}
 
           {/* ── PREPARING / RESPONDING ────────────────────────────────── */}
-          {(actualPreparing || isResponding) && !managedInvite && !managedChallenge && (
+          {(actualPreparing || isResponding) && !managedInvite && (!managedChallenge || actualPreparing) && (
             <motion.div
               key="preparing-container"
               initial={{ opacity: 0, scale: 0.95 }} 
@@ -1026,7 +1105,7 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
                                                     {hasTime && (
                                                         <Badge className="bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-black text-[10px] px-1.5 py-0.5 flex items-center gap-0.5">
                                                             <Clock className="w-3 h-3 text-indigo-400" />
-                                                            +{p.timeAdvantage}s
+                                                            -{p.timeAdvantage}s retraso
                                                         </Badge>
                                                     )}
                                                     {!hasAnyAdvantage && (
@@ -1218,62 +1297,71 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
                             </div>
                             <span className="text-[10px] font-black uppercase tracking-[0.3em] text-amber-500/80">Esperando respuesta...</span>
                         </div>
-                    ) : isNegotiating ? (
-                      <>
-                        <Button 
-                          className="bg-green-600 hover:bg-green-700 font-bold h-auto py-3 px-4 flex flex-col gap-0.5 min-w-[220px] rounded-xl shadow-lg shadow-green-900/20" 
-                          onClick={() => {
-                            const payload: any = {};
-                            const otherId = Number(myNumberId === Number(invite.challengerId) ? invite.receiverId : invite.challengerId);
-                            
-                            if (localHandicap.points !== 0) {
-                                payload.points = {
-                                    value: Math.abs(localHandicap.points),
-                                    targetId: localHandicap.points > 0 ? otherId : myNumberId
-                                };
-                            }
-                            if (localHandicap.time !== 0) {
-                                payload.time = {
-                                    value: Math.abs(localHandicap.time),
-                                    targetId: localHandicap.time > 0 ? otherId : myNumberId
-                                };
-                            }
-                            respondToInvite(invite.duelId, 'accept', counterWager, Object.keys(payload).length > 0 ? payload : null, counterQuestionsCount);
-                          }}
-                        >
-                          <span className="text-[10px] opacity-90 uppercase font-black tracking-widest leading-none">Aceptar Desafío</span>
-                          <span className="text-[11px] font-black leading-tight">
-                            {counterWager} Créditos ({counterQuestionsCount} Preguntas)
-                          </span>
-                        </Button>
-                        <Button 
-                          variant="outline" 
-                          className="bg-amber-600/20 border-amber-500/30 font-bold py-3 px-6 rounded-xl hover:bg-amber-600/30 transition-all flex flex-col gap-0.5" 
-                          onClick={() => {
-                            const payload: any = {};
-                            const otherId = Number(myNumberId === Number(invite.challengerId) ? invite.receiverId : invite.challengerId);
-                            
-                            if (localHandicap.points !== 0) {
-                                payload.points = {
-                                    value: Math.abs(localHandicap.points),
-                                    targetId: localHandicap.points > 0 ? otherId : myNumberId
-                                };
-                            }
-                            if (localHandicap.time !== 0) {
-                                payload.time = {
-                                    value: Math.abs(localHandicap.time),
-                                    targetId: localHandicap.time > 0 ? otherId : myNumberId
-                                };
-                            }
-                            respondToInvite(invite.duelId, 'counter', counterWager, Object.keys(payload).length > 0 ? payload : null, counterQuestionsCount);
-                          }}
-                        >
-                            <span className="text-[10px] font-black uppercase">Solo Contra-ofertar</span>
-                        </Button>
-                        <Button variant="ghost" className="text-red-400 hover:bg-red-400/10" onClick={() => respondToInvite(invite.duelId, 'reject')}>RECHAZAR</Button>
-                        <Button variant="link" className="text-slate-500 text-[10px] font-bold w-full uppercase tracking-widest opacity-60" onClick={() => setIsNegotiating(false)}>Volver atrás</Button>
-                      </>
-                    ) : (
+                    ) : isNegotiating ? (() => {
+                      const otherId = Number(myNumberId === Number(invite.challengerId) ? invite.receiverId : invite.challengerId);
+                      const buildHandicapPayload = () => {
+                        const payload: any = {};
+                        if (localHandicap.points !== 0) {
+                          payload.points = {
+                            value: Math.abs(localHandicap.points),
+                            targetId: localHandicap.points > 0 ? otherId : myNumberId
+                          };
+                        }
+                        if (localHandicap.time !== 0) {
+                          payload.time = {
+                            value: Math.abs(localHandicap.time),
+                            targetId: localHandicap.time > 0 ? otherId : myNumberId
+                          };
+                        }
+                        return Object.keys(payload).length > 0 ? payload : null;
+                      };
+                      const handicapPayload = buildHandicapPayload();
+                      const origPointsVal = Number(invite.handicap?.points?.value || 0);
+                      const origPointsTarget = origPointsVal > 0 ? Number(invite.handicap?.points?.targetId || 0) : 0;
+                      const newPointsVal = Number(handicapPayload?.points?.value || 0);
+                      const newPointsTarget = newPointsVal > 0 ? Number(handicapPayload?.points?.targetId || 0) : 0;
+                      const origTimeVal = Number(invite.handicap?.time?.value || 0);
+                      const origTimeTarget = origTimeVal > 0 ? Number(invite.handicap?.time?.targetId || 0) : 0;
+                      const newTimeVal = Number(handicapPayload?.time?.value || 0);
+                      const newTimeTarget = newTimeVal > 0 ? Number(handicapPayload?.time?.targetId || 0) : 0;
+                      const hasChanges =
+                        Number(counterWager) !== Number(invite.wager || 0) ||
+                        Number(counterQuestionsCount) !== Number(invite.questionsCount || 5) ||
+                        origPointsVal !== newPointsVal ||
+                        origPointsTarget !== newPointsTarget ||
+                        origTimeVal !== newTimeVal ||
+                        origTimeTarget !== newTimeTarget;
+
+                      return (
+                        <>
+                          {hasChanges ? (
+                            <Button
+                              className="bg-amber-600 hover:bg-amber-700 font-bold h-auto py-3 px-5 flex flex-col gap-0.5 min-w-[220px] rounded-xl shadow-lg shadow-amber-900/20"
+                              onClick={() => {
+                                respondToInvite(invite.duelId, 'counter', counterWager, handicapPayload, counterQuestionsCount);
+                              }}
+                            >
+                              <span className="text-[10px] opacity-90 uppercase font-black tracking-widest leading-none">Enviar Contra-oferta</span>
+                              <span className="text-[11px] font-black leading-tight">
+                                {counterWager} Créditos ({counterQuestionsCount} Preguntas)
+                              </span>
+                            </Button>
+                          ) : (
+                            <Button
+                              className="bg-green-600 hover:bg-green-700 font-bold h-auto py-3 px-4 flex flex-col gap-0.5 min-w-[220px] rounded-xl shadow-lg shadow-green-900/20"
+                              onClick={() => respondToInvite(invite.duelId, 'accept')}
+                            >
+                              <span className="text-[10px] opacity-90 uppercase font-black tracking-widest leading-none">Aceptar Desafío</span>
+                              <span className="text-[11px] font-black leading-tight">
+                                {invite.wager} Créditos ({invite.questionsCount || 5} Preguntas)
+                              </span>
+                            </Button>
+                          )}
+                          <Button variant="ghost" className="text-red-400 hover:bg-red-400/10" onClick={() => respondToInvite(invite.duelId, 'reject')}>RECHAZAR</Button>
+                          <Button variant="link" className="text-slate-500 text-[10px] font-bold w-full uppercase tracking-widest opacity-60" onClick={() => setIsNegotiating(false)}>Volver atrás</Button>
+                        </>
+                      );
+                    })() : (
                       <>
                         <Button className="bg-green-600 hover:bg-green-700 px-6 py-5 rounded-xl font-bold" onClick={() => respondToInvite(invite.duelId, 'accept')}>ACEPTAR {invite.isRevenge ? 'REVANCHA' : 'DUELO'}</Button>
                         <Button variant="outline" className="bg-slate-800" onClick={() => setIsNegotiating(true)}>NEGOCIAR</Button>
@@ -1333,6 +1421,7 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
                         questionIndex={duel?.currentQuestion?.index ?? 0} 
                         lastFeedback={duel?.lastFeedback} 
                         startTime={(duel?.currentQuestion as any)?.startTime}
+                        elapsedMs={(duel?.currentQuestion as any)?.elapsedMs}
                     />
                   </div>
 
@@ -1591,6 +1680,13 @@ const rivalLeader = isManaged ? (managedChallenge?.players || [])
                     return (
                       <div className="space-y-4">
                         <div className="flex items-center justify-between text-[10px] font-bold text-slate-500 uppercase tracking-widest px-2 mb-2"><span>PREGUNTA {reviewIndex + 1} DE {history.length}</span><span className="text-blue-400">TEMA: {topic}</span></div>
+                        {current.imageUrl && (
+                          <img
+                            src={current.imageUrl}
+                            alt="Imagen de la pregunta"
+                            className="max-h-48 w-auto mx-auto rounded-xl border border-white/10 object-contain bg-white/5"
+                          />
+                        )}
                         <div className="bg-white/5 rounded-2xl p-4 border border-white/5 min-h-[60px] flex items-center justify-center text-center text-white font-bold leading-tight"><ContentRenderer content={current.content} /></div>
                         <div className="grid grid-cols-1 gap-2">
                             {current.options.map((option: any) => {

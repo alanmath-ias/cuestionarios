@@ -8,7 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { useDuel } from "@/hooks/use-duel";
 import {
   Dialog,
   DialogContent,
@@ -38,6 +40,10 @@ import {
   EyeOff,
   Save,
   Sparkles,
+  Sword,
+  Megaphone,
+  MessageCircle,
+  ShieldCheck,
 } from "lucide-react";
 
 type TabId = "students" | "assignments" | "gradebook" | "radar" | "map";
@@ -46,7 +52,12 @@ export default function TeacherClassroomDetail() {
   const [, params] = useRoute("/teacher/classrooms/:id");
   const classroomId = Number(params?.id);
   const { toast } = useToast();
+  const { onlineUsers, setOnlineUsers } = useDuel();
   const [tab, setTab] = useState<TabId>("students");
+
+  // Group announcement dialog
+  const [announceOpen, setAnnounceOpen] = useState(false);
+  const [announceText, setAnnounceText] = useState("");
 
   // Assign quiz dialog
   const [assignOpen, setAssignOpen] = useState(false);
@@ -88,6 +99,7 @@ export default function TeacherClassroomDetail() {
   const { data: detail, isLoading, refetch: refetchDetail } = useQuery<any>({
     queryKey: [`/api/teacher/classrooms/${classroomId}/detail`],
     enabled: Number.isFinite(classroomId),
+    staleTime: 0,
   });
 
   const { data: gradebook, isLoading: gbLoading } = useQuery<any>({
@@ -136,6 +148,18 @@ export default function TeacherClassroomDetail() {
       );
     }
   }, [mapConfigData]);
+
+  useEffect(() => {
+    if (!detail?.members || detail.members.length === 0) return;
+    setOnlineUsers((prev) => {
+      const next = new Set(prev);
+      for (const m of detail.members) {
+        if (m.isOnline === true) next.add(Number(m.studentId));
+        else if (m.isOnline === false) next.delete(Number(m.studentId));
+      }
+      return next;
+    });
+  }, [detail?.members, setOnlineUsers]);
 
   const memberStatusMutation = useMutation({
     mutationFn: async ({ studentId, status }: { studentId: number; status: "active" | "removed" }) =>
@@ -257,6 +281,38 @@ export default function TeacherClassroomDetail() {
     },
     onError: (err: any) => {
       toast({ title: "Error", description: err?.message || "No se pudo guardar el mapa.", variant: "destructive" });
+    },
+  });
+
+  const updateChatSettingsMutation = useMutation({
+    mutationFn: async (patch: { allowStudentChat?: boolean; allowExternalSearch?: boolean }) =>
+      apiRequest("PATCH", `/api/teacher/classrooms/${classroomId}`, patch),
+    onSuccess: () => {
+      refetchDetail();
+      toast({ title: "Controles actualizados", description: "Se aplicaron al instante a tus estudiantes." });
+    },
+    onError: (err: any) => {
+      toast({ title: "Error", description: err?.message || "No se pudo actualizar.", variant: "destructive" });
+    },
+  });
+
+  const announceMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/teacher/classrooms/${classroomId}/announce`, {
+        content: announceText.trim(),
+      });
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      setAnnounceOpen(false);
+      setAnnounceText("");
+      toast({
+        title: "Anuncio enviado",
+        description: `Se entregó al chat de ${data?.sentCount ?? 0} estudiante(s) activo(s).`,
+      });
+    },
+    onError: (err: any) => {
+      toast({ title: "Error", description: err?.message || "No se pudo enviar el anuncio.", variant: "destructive" });
     },
   });
 
@@ -390,6 +446,14 @@ export default function TeacherClassroomDetail() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Link href={`/teacher/challenges?classroomId=${cls.id}`}>
+              <Button size="sm" variant="outline" className="border-amber-500/30 text-amber-200 hover:bg-amber-500/10">
+                <Sword className="h-4 w-4 mr-1.5" /> Lanzar Reto
+              </Button>
+            </Link>
+            <Button size="sm" variant="outline" className="border-cyan-500/30 text-cyan-200 hover:bg-cyan-500/10" onClick={() => setAnnounceOpen(true)}>
+              <Megaphone className="h-4 w-4 mr-1.5" /> Anuncio al grupo
+            </Button>
             <Button size="sm" variant="outline" className="border-white/15" onClick={() => { setCreatedCredentials([]); setBulkOpen(true); }}>
               <UserPlus className="h-4 w-4 mr-1.5 text-emerald-400" /> Crear en lote
             </Button>
@@ -428,7 +492,50 @@ export default function TeacherClassroomDetail() {
 
         {/* TAB 1: STUDENTS */}
         {tab === "students" && (
-          <Card className="bg-slate-900/70 border-white/10">
+          <div className="space-y-4">
+            <Card className="bg-slate-900/70 border-white/10">
+              <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="flex items-start gap-2.5">
+                  <ShieldCheck className="h-5 w-5 text-cyan-400 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-sm font-bold text-white">Controles de convivencia y chat del grupo</div>
+                    <p className="text-xs text-slate-400">
+                      Tus alumnos siempre podrán escribirte a ti y a soporte, incluso si pausas el chat entre compañeros.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-4 shrink-0">
+                  <label className="flex items-center gap-2.5 cursor-pointer bg-slate-950/60 border border-white/10 rounded-xl px-3 py-2">
+                    <Switch
+                      checked={cls.allowStudentChat !== false}
+                      disabled={updateChatSettingsMutation.isPending}
+                      onCheckedChange={(checked) => updateChatSettingsMutation.mutate({ allowStudentChat: checked })}
+                    />
+                    <div className="leading-tight">
+                      <div className="text-xs font-semibold text-white">Chat entre estudiantes</div>
+                      <div className="text-[10px] text-slate-400">
+                        {cls.allowStudentChat !== false ? "Permitido" : "Pausado en este grupo"}
+                      </div>
+                    </div>
+                  </label>
+                  <label className="flex items-center gap-2.5 cursor-pointer bg-slate-950/60 border border-white/10 rounded-xl px-3 py-2">
+                    <Switch
+                      checked={cls.allowExternalSearch !== false}
+                      disabled={updateChatSettingsMutation.isPending}
+                      onCheckedChange={(checked) => updateChatSettingsMutation.mutate({ allowExternalSearch: checked })}
+                    />
+                    <div className="leading-tight">
+                      <div className="text-xs font-semibold text-white">Comunidad abierta</div>
+                      <div className="text-[10px] text-slate-400">
+                        {cls.allowExternalSearch !== false ? "Pueden buscar amigos externos" : "Solo compañeros del grupo/colegio"}
+                      </div>
+                    </div>
+                  </label>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="bg-slate-900/70 border-white/10">
             <CardContent className="p-0 overflow-x-auto">
               {members.length === 0 ? (
                 <div className="py-14 text-center text-slate-400 space-y-2">
@@ -450,8 +557,14 @@ export default function TeacherClassroomDetail() {
                     {members.map((m) => (
                       <tr key={m.studentId} className="hover:bg-white/5">
                         <td className="p-3">
-                          <div className="font-semibold text-white">{m.name}</div>
-                          <div className="text-xs text-slate-400">@{m.username}</div>
+                          <div className="font-semibold text-white flex items-center gap-2">
+                            <span
+                              className={`h-2 w-2 rounded-full shrink-0 ${onlineUsers.has(m.studentId) ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]" : "bg-slate-600"}`}
+                              title={onlineUsers.has(m.studentId) ? "En línea" : "Desconectado"}
+                            />
+                            {m.name}
+                          </div>
+                          <div className="text-xs text-slate-400 pl-4">@{m.username}</div>
                         </td>
                         <td className="p-3 text-center">
                           <Badge className={m.status === "pending" ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300"}>
@@ -472,6 +585,30 @@ export default function TeacherClassroomDetail() {
                                 <Check className="h-3.5 w-3.5 mr-1" /> Aprobar
                               </Button>
                             )}
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 text-cyan-300 hover:text-cyan-200 hover:bg-cyan-500/10"
+                              title="Chatear con este estudiante"
+                              onClick={() =>
+                                window.dispatchEvent(
+                                  new CustomEvent("open-chat", {
+                                    detail: {
+                                      friend: {
+                                        id: m.studentId,
+                                        name: m.name,
+                                        username: m.username,
+                                        role: "student",
+                                        isOnline: onlineUsers.has(m.studentId),
+                                        classroomNames: [cls.name],
+                                      },
+                                    },
+                                  })
+                                )
+                              }
+                            >
+                              <MessageCircle className="h-4 w-4" />
+                            </Button>
                             <Button
                               size="sm"
                               variant="outline"
@@ -505,6 +642,7 @@ export default function TeacherClassroomDetail() {
               )}
             </CardContent>
           </Card>
+          </div>
         )}
 
         {/* TAB 2: ASSIGNMENTS */}
@@ -1027,6 +1165,44 @@ export default function TeacherClassroomDetail() {
               <Button variant="ghost" onClick={() => setCatStudent(null)}>Cancelar</Button>
               <Button onClick={() => updateStudentCatsMutation.mutate()} disabled={updateStudentCatsMutation.isPending} className="bg-cyan-600 hover:bg-cyan-500">
                 Guardar
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* ANUNCIO AL GRUPO DIALOG */}
+        <Dialog open={announceOpen} onOpenChange={setAnnounceOpen}>
+          <DialogContent className="bg-slate-900 border-white/10 text-white max-w-md">
+            <DialogHeader className="pr-10">
+              <DialogTitle className="flex items-center gap-2">
+                <Megaphone className="h-5 w-5 text-cyan-400" />
+                Anuncio a {cls.name}
+              </DialogTitle>
+              <DialogDescription className="text-slate-400">
+                Este mensaje llegará directamente al chat privado de todos los estudiantes activos del grupo.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2 py-2">
+              <Label className="text-xs text-slate-300">Mensaje</Label>
+              <Textarea
+                rows={4}
+                maxLength={1500}
+                placeholder="Ej: ¡Hola chicos! Recuerden completar el parcial antes del viernes y avísenme si tienen dudas."
+                value={announceText}
+                onChange={(e) => setAnnounceText(e.target.value)}
+                className="bg-slate-950 border-white/15 text-white"
+              />
+              <div className="text-right text-[10px] text-slate-500">{announceText.length}/1500</div>
+            </div>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setAnnounceOpen(false)}>Cancelar</Button>
+              <Button
+                onClick={() => announceMutation.mutate()}
+                disabled={!announceText.trim() || announceMutation.isPending}
+                className="bg-cyan-600 hover:bg-cyan-500"
+              >
+                {announceMutation.isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
+                Enviar anuncio
               </Button>
             </DialogFooter>
           </DialogContent>

@@ -30,6 +30,16 @@ interface Friend {
   name: string;
   role?: string;
   isOnline?: boolean;
+  contactType?: string;
+  classroomNames?: string[];
+  schoolName?: string | null;
+}
+
+interface ChatPolicy {
+  canChatWithStudents: boolean;
+  allowExternalSearch: boolean;
+  pausedByClassroomName: string | null;
+  restrictedClassroomName: string | null;
 }
 
 export function FloatingChat() {
@@ -39,7 +49,8 @@ export function FloatingChat() {
     lastChatMessage, 
     editChatMessage, 
     deleteChatMessage,
-    onlineUsers 
+    onlineUsers,
+    setOnlineUsers,
   } = useDuel();
   const queryClient = useQueryClient();
   const isMobile = useIsMobile();
@@ -51,6 +62,7 @@ export function FloatingChat() {
   const [chatHistory, setChatHistory] = useState<Message[]>([]);
   const [editingMessageId, setEditingMessageId] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
+  const [contactFilter, setContactFilter] = useState<string>("all");
 
   // Clean up ALL old localStorage chat_cleared keys on mount (legacy pollution)
   useEffect(() => {
@@ -87,10 +99,44 @@ export function FloatingChat() {
     refetchInterval: 5000,
   });
 
-  const { data: friends = [] } = useQuery<Friend[]>({
+  const { data: friends = [], refetch: refetchFriends } = useQuery<Friend[]>({
     queryKey: ["/api/social/friends"],
     enabled: isOpen && !selectedFriend,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
+
+  useEffect(() => {
+    if (isOpen && !selectedFriend) {
+      refetchFriends();
+    }
+  }, [isOpen, selectedFriend, refetchFriends]);
+
+  const { data: chatPolicy } = useQuery<ChatPolicy>({
+    queryKey: ["/api/social/chat-policy"],
+    enabled: !!session,
+  });
+
+  // Sync initial online status from friends response (true adds, false removes)
+  useEffect(() => {
+    if (!friends || friends.length === 0) return;
+    setOnlineUsers((prev) => {
+      const next = new Set(prev);
+      for (const f of friends) {
+        if (f.isOnline) next.add(f.id);
+        else next.delete(f.id);
+      }
+      return next;
+    });
+  }, [friends, setOnlineUsers]);
+
+  // Reset open conversation when active user changes (e.g. logout/login or impersonation)
+  useEffect(() => {
+    setSelectedFriend(null);
+    setChatHistory([]);
+    setContactFilter("all");
+    setSearchQuery("");
+  }, [session?.userId]);
 
   // ── Fetch chat history (direct, bypass React Query cache) ──────────────────
   // Deps use selectedFriend?.id (primitive) to avoid reference equality issues.
@@ -102,6 +148,8 @@ export function FloatingChat() {
     }
 
     const friendId = selectedFriend.id;
+    let cancelled = false;
+    setChatHistory([]);
 
     fetch(`/api/social/chat/${friendId}`)
       .then(r => {
@@ -109,6 +157,7 @@ export function FloatingChat() {
         return r.json();
       })
       .then((data: Message[]) => {
+        if (cancelled) return;
         // Read userId from ref – avoids session-loading race condition
         const userId = sessionUserIdRef.current;
         // Use sessionStorage (not localStorage) so clearing doesn't persist across page reloads
@@ -120,8 +169,10 @@ export function FloatingChat() {
 
         const newHistory = data.filter(m => new Date(m.createdAt).getTime() > clearedAt);
         setChatHistory(prev => {
-            // Merge existing messages (from WebSocket) with fetched ones
-            const merged = [...prev];
+            // Keep only messages belonging to the current conversation before merging
+            const merged = prev.filter(
+              m => Number(m.senderId) === Number(friendId) || Number(m.receiverId) === Number(friendId)
+            );
             newHistory.forEach(msg => {
                 if (!merged.some(m => m.id === msg.id)) {
                     merged.push(msg);
@@ -135,25 +186,16 @@ export function FloatingChat() {
         queryClient.invalidateQueries({ queryKey: ["/api/user/unread-messages"] });
         queryClient.invalidateQueries({ queryKey: ["/api/user/unread-messages/details"] });
       })
-      .catch(err => console.error("[Chat] Error fetching history:", err));
+      .catch(err => {
+        if (!cancelled) console.error("[Chat] Error fetching history:", err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
     // IMPORTANT: only selectedFriend.id (primitive) as dep – not the friend object
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedFriend?.id]);
-
-  // ── Auto-clear phantom notifications when list opens ──────────────────────
-  useEffect(() => {
-    if (!isOpen) return;
-    const senders = Object.keys(unreadDetails);
-    if (senders.length === 0) return;
-
-    Promise.all(
-      senders.map(senderId => fetch(`/api/social/chat/${senderId}`, { method: "GET" }))
-    ).then(() => {
-      queryClient.invalidateQueries({ queryKey: ["/api/user/unread-messages"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/user/unread-messages/details"] });
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
 
   // ── External open-chat event ───────────────────────────────────────────────
   useEffect(() => {
@@ -203,7 +245,10 @@ export function FloatingChat() {
 
         // Mark as read if we are the receiver
         if (msgReceiverId === Number(sessionUserIdRef.current)) {
-          fetch(`/api/social/chat/${currentFriendId}`, { method: "GET" });
+          fetch(`/api/social/chat/${currentFriendId}`, { method: "GET" }).then(() => {
+            queryClient.invalidateQueries({ queryKey: ["/api/user/unread-messages"] });
+            queryClient.invalidateQueries({ queryKey: ["/api/user/unread-messages/details"] });
+          });
         }
       } else {
         // Message to someone not open - refresh badges
@@ -226,12 +271,20 @@ export function FloatingChat() {
       const { id } = e.detail;
       setChatHistory(prev => prev.filter(m => m.id !== id));
     };
+    const handleChatError = (e: any) => {
+      const receiverId = Number(e.detail?.receiverId);
+      setChatHistory(prev =>
+        prev.filter(m => !(m.id < 0 && (!receiverId || Number(m.receiverId) === receiverId)))
+      );
+    };
 
     window.addEventListener("chat-edited", handleEdited);
     window.addEventListener("chat-deleted", handleDeleted);
+    window.addEventListener("chat-error", handleChatError);
     return () => {
       window.removeEventListener("chat-edited", handleEdited);
       window.removeEventListener("chat-deleted", handleDeleted);
+      window.removeEventListener("chat-error", handleChatError);
     };
   }, []);
 
@@ -303,6 +356,25 @@ export function FloatingChat() {
     }
   };
 
+  const isContactOnline = (f: Friend) => onlineUsers.has(f.id);
+  const isStudentToStudentPaused =
+    session?.role === "student" &&
+    !!selectedFriend &&
+    selectedFriend.role !== "admin" &&
+    selectedFriend.role !== "teacher" &&
+    selectedFriend.contactType !== "admin" &&
+    selectedFriend.contactType !== "teacher" &&
+    chatPolicy?.canChatWithStudents === false;
+
+  const teacherClassroomFilters =
+    session?.role === "teacher"
+      ? Array.from(
+          new Set(
+            friends.flatMap((f) => (Array.isArray(f.classroomNames) ? f.classroomNames : []))
+          )
+        )
+      : [];
+
   if (!session) return null;
 
   return (
@@ -330,16 +402,23 @@ export function FloatingChat() {
                         </AvatarFallback>
                       </Avatar>
                       <div>
-                        <p className="text-sm font-bold leading-none">{selectedFriend.name}</p>
+                        <p className="text-sm font-bold leading-none flex items-center gap-1.5">
+                          {selectedFriend.name}
+                          <span className={`h-2 w-2 rounded-full ${isContactOnline(selectedFriend) ? "bg-emerald-400" : "bg-slate-500"}`} />
+                        </p>
                         <p className="text-xs text-muted-foreground">
-                          @{selectedFriend.role === "admin" ? "Administrador" : selectedFriend.username}
+                          {selectedFriend.role === "admin"
+                            ? "Soporte · Administrador"
+                            : selectedFriend.role === "teacher"
+                            ? `Profesor${selectedFriend.schoolName ? ` · ${selectedFriend.schoolName}` : ""}`
+                            : `@${selectedFriend.username}`}
                         </p>
                       </div>
                     </>
                   ) : (
                     <>
                       <MessageCircle className="h-5 w-5 text-primary" />
-                      <span className="font-bold">Chat de Amigos</span>
+                      <span className="font-bold">Mensajes</span>
                     </>
                   )}
                 </div>
@@ -463,14 +542,44 @@ export function FloatingChat() {
                   ) : (
                     <div className="space-y-2">
                       {friends.length > 0 && (
-                        <div className="relative mb-4 px-1">
-                          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                          <Input
-                            placeholder="Buscar contacto..."
-                            value={searchQuery}
-                            onChange={e => setSearchQuery(e.target.value)}
-                            className="h-8 pl-8 text-xs bg-muted/50 border-none rounded-full"
-                          />
+                        <div className="space-y-2 mb-3 px-1">
+                          <div className="relative">
+                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                            <Input
+                              placeholder="Buscar contacto..."
+                              value={searchQuery}
+                              onChange={e => setSearchQuery(e.target.value)}
+                              className="h-8 pl-8 text-xs bg-muted/50 border-none rounded-full"
+                            />
+                          </div>
+                          {session.role === "teacher" && teacherClassroomFilters.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setContactFilter("all")}
+                                className={`text-[10px] px-2 py-0.5 rounded-full font-semibold transition ${contactFilter === "all" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"}`}
+                              >
+                                Todos
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setContactFilter("admin")}
+                                className={`text-[10px] px-2 py-0.5 rounded-full font-semibold transition ${contactFilter === "admin" ? "bg-amber-500 text-slate-950" : "bg-muted text-muted-foreground hover:text-foreground"}`}
+                              >
+                                Admin
+                              </button>
+                              {teacherClassroomFilters.map((cname) => (
+                                <button
+                                  type="button"
+                                  key={cname}
+                                  onClick={() => setContactFilter(cname)}
+                                  className={`text-[10px] px-2 py-0.5 rounded-full font-semibold transition ${contactFilter === cname ? "bg-cyan-500 text-slate-950" : "bg-muted text-muted-foreground hover:text-foreground"}`}
+                                >
+                                  {cname}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
                       {friends.length === 0 ? (
@@ -487,34 +596,67 @@ export function FloatingChat() {
                         </div>
                       ) : (
                         friends
-                          .filter(f =>
-                            f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            f.username.toLowerCase().includes(searchQuery.toLowerCase())
-                          )
-                          .map(friend => (
-                            <div
-                              key={friend.id}
-                              onClick={() => setSelectedFriend(friend)}
-                              className="flex items-center gap-3 p-3 rounded-xl hover:bg-primary/5 cursor-pointer transition-colors border border-transparent hover:border-primary/10"
-                            >
-                              <Avatar className="h-10 w-10 border-2 border-background shadow-sm">
-                                <AvatarFallback className="bg-gradient-to-br from-primary/20 to-primary/5 text-primary">
-                                  {friend.name[0]}
-                                </AvatarFallback>
-                              </Avatar>
-                              <div className="flex-1 min-w-0">
-                                <p className="text-sm font-bold truncate">{friend.name}</p>
-                                <p className="text-xs text-muted-foreground truncate">
-                                  @{friend.role === "admin" ? "Administrador" : friend.username}
-                                </p>
+                          .filter(f => {
+                            const matchesSearch =
+                              f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                              f.username.toLowerCase().includes(searchQuery.toLowerCase());
+                            if (!matchesSearch) return false;
+                            if (contactFilter === "all") return true;
+                            if (contactFilter === "admin") return f.role === "admin";
+                            return Array.isArray(f.classroomNames) && f.classroomNames.includes(contactFilter);
+                          })
+                          .map(friend => {
+                            const badgeLabel =
+                              friend.contactType === "admin" || friend.role === "admin"
+                                ? { text: "Admin", cls: "bg-amber-500/20 text-amber-300 border-amber-500/30" }
+                                : friend.contactType === "colleague"
+                                ? { text: "Colega", cls: "bg-indigo-500/20 text-indigo-300 border-indigo-500/30" }
+                                : friend.contactType === "teacher" || friend.role === "teacher"
+                                ? { text: "Profesor", cls: "bg-cyan-500/20 text-cyan-300 border-cyan-500/30" }
+                                : null;
+                            return (
+                              <div
+                                key={friend.id}
+                                onClick={() => setSelectedFriend(friend)}
+                                className="flex items-center gap-3 p-3 rounded-xl hover:bg-primary/5 cursor-pointer transition-colors border border-transparent hover:border-primary/10"
+                              >
+                                <div className="relative shrink-0">
+                                  <Avatar className="h-10 w-10 border-2 border-background shadow-sm">
+                                    <AvatarFallback className="bg-gradient-to-br from-primary/20 to-primary/5 text-primary">
+                                      {friend.name[0]}
+                                    </AvatarFallback>
+                                  </Avatar>
+                                  <span
+                                    className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-background ${isContactOnline(friend) ? "bg-emerald-500" : "bg-slate-500"}`}
+                                  />
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <p className="text-sm font-bold truncate">{friend.name}</p>
+                                    {badgeLabel && (
+                                      <span className={`text-[9px] px-1.5 py-0.2 rounded-full border font-bold shrink-0 ${badgeLabel.cls}`}>
+                                        {badgeLabel.text}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-xs text-muted-foreground truncate">
+                                    {friend.role === "admin"
+                                      ? "Soporte AlanMath"
+                                      : Array.isArray(friend.classroomNames) && friend.classroomNames.length > 0
+                                      ? friend.classroomNames.join(" · ")
+                                      : friend.schoolName
+                                      ? friend.schoolName
+                                      : `@${friend.username}`}
+                                  </p>
+                                </div>
+                                {unreadDetails[friend.id] > 0 && (
+                                  <Badge className="bg-emerald-500 text-white hover:bg-emerald-600 rounded-full px-1.5 h-5 min-w-[20px] flex items-center justify-center font-bold text-[10px] animate-in zoom-in shrink-0">
+                                    {unreadDetails[friend.id]}
+                                  </Badge>
+                                )}
                               </div>
-                              {unreadDetails[friend.id] > 0 && (
-                                <Badge className="bg-emerald-500 text-white hover:bg-emerald-600 rounded-full px-1.5 h-5 min-w-[20px] flex items-center justify-center font-bold text-[10px] animate-in zoom-in shrink-0">
-                                  {unreadDetails[friend.id]}
-                                </Badge>
-                              )}
-                            </div>
-                          ))
+                            );
+                          })
                       )}
                     </div>
                   )}
@@ -524,23 +666,31 @@ export function FloatingChat() {
               {/* Footer */}
               {selectedFriend && (
                 <CardFooter className="p-3 border-t bg-muted/30">
-                  <div className="flex w-full items-center gap-2">
-                    <Input
-                      placeholder="Escribe un mensaje..."
-                      value={messageText}
-                      onChange={e => setMessageText(e.target.value)}
-                      onKeyPress={handleKeyPress}
-                      className="bg-background rounded-full border-primary/20 focus-visible:ring-primary"
-                    />
-                    <Button
-                      size="icon"
-                      onClick={handleSend}
-                      disabled={!messageText.trim()}
-                      className="rounded-full h-10 w-10 shrink-0 shadow-lg"
-                    >
-                      <Send className="h-4 w-4" />
-                    </Button>
-                  </div>
+                  {isStudentToStudentPaused ? (
+                    <div className="w-full text-center text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
+                      Tu profesor pausó el chat entre compañeros
+                      {chatPolicy?.pausedByClassroomName ? ` (${chatPolicy.pausedByClassroomName})` : ""}.
+                      Puedes seguir escribiendo a tu profesor o a soporte.
+                    </div>
+                  ) : (
+                    <div className="flex w-full items-center gap-2">
+                      <Input
+                        placeholder="Escribe un mensaje..."
+                        value={messageText}
+                        onChange={e => setMessageText(e.target.value)}
+                        onKeyPress={handleKeyPress}
+                        className="bg-background rounded-full border-primary/20 focus-visible:ring-primary"
+                      />
+                      <Button
+                        size="icon"
+                        onClick={handleSend}
+                        disabled={!messageText.trim()}
+                        className="rounded-full h-10 w-10 shrink-0 shadow-lg"
+                      >
+                        <Send className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  )}
                 </CardFooter>
               )}
             </Card>

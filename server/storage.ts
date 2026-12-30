@@ -128,7 +128,7 @@ export interface IStorage {
   getRecentActivity(limit?: number): Promise<any[]>;
 
   // Search methods
-  searchUsers(query: string, excludeUserId?: number): Promise<User[]>;
+  searchUsers(query: string, excludeUserId?: number, allowedUserIds?: number[]): Promise<any[]>;
   searchQuizzes(query: string): Promise<Quiz[]>;
 
   // Hint methods
@@ -217,7 +217,7 @@ export interface IStorage {
   getFriends(userId: number): Promise<any[]>;
   getPendingFriendRequests(userId: number): Promise<any[]>;
 
-  
+
   // Notification methods
   getNotifications(userId: number): Promise<Notification[]>;
   markNotificationRead(notificationId: number): Promise<void>;
@@ -233,7 +233,7 @@ export interface IStorage {
   cleanupOldMessages(): Promise<void>;
   getUnreadMessageCount(userId: number): Promise<number>;
   cleanupArenaQuizzes(): Promise<void>;
-  
+
   // Managed Challenge methods
   createManagedChallenge(challenge: InsertManagedChallenge): Promise<ManagedChallenge>;
   getManagedChallenge(id: number): Promise<ManagedChallenge | undefined>;
@@ -356,7 +356,7 @@ export class MemStorage implements IStorage {
   async getStudentsAtRisk(limit: number = 5): Promise<any[]> { return []; }
   async getRecentActivity(limit: number = 10): Promise<any[]> { return []; }
 
-  async searchUsers(query: string, excludeUserId?: number): Promise<User[]> { return []; }
+  async searchUsers(query: string, excludeUserId?: number, allowedUserIds?: number[]): Promise<any[]> { return []; }
   async searchQuizzes(query: string): Promise<Quiz[]> { return []; }
 
 
@@ -961,7 +961,7 @@ export class MemStorage implements IStorage {
   async blockUser(userId: number, targetId: number): Promise<void> { }
   async unblockUser(userId: number, targetId: number): Promise<void> { }
 
-  
+
   // Notification methods
   async getNotifications(userId: number): Promise<Notification[]> { return []; }
   async markNotificationRead(notificationId: number): Promise<void> { }
