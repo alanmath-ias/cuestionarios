@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '@/lib/queryClient';
 import { QuizCard } from '@/components/dashboard/quiz-card';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft, Dumbbell, BookOpen, ListChecks, Youtube, AlertTriangle, PlayCircle, Map as MapIcon, LayoutGrid, Search, CheckCircle2, Ban, Crown, Sparkles, Trophy, Gamepad2, Eye, EyeOff, Link2, Power, Check, Clock, Loader2, ChevronDown, GraduationCap, RotateCcw, Rocket, Compass, Landmark, Zap, Flame, Shield, Layers, Flower2, BarChart2, Award, Plus } from 'lucide-react';
+import { ArrowLeft, Dumbbell, BookOpen, ListChecks, Youtube, AlertTriangle, PlayCircle, Map as MapIcon, LayoutGrid, Search, CheckCircle2, Ban, Crown, Sparkles, Trophy, Gamepad2, Eye, EyeOff, Link2, Power, Check, Clock, Loader2, ChevronDown, GraduationCap, RotateCcw, Rocket, Compass, Landmark, Zap, Flame, Shield, Layers, Flower2, BarChart2, Award, Plus, UserPlus, Lock, Users, SlidersHorizontal } from 'lucide-react';
 import { useParams, useLocation } from 'wouter';
 import { calculatePercentage } from '@/lib/mathUtils';
 import { cn } from '@/lib/utils';
@@ -20,6 +20,21 @@ import { AIMarkdown } from "@/components/ui/ai-markdown";
 import { PremiumUpgradeModal } from "@/components/dialogs/PremiumUpgradeModal";
 import { RoadmapView } from '@/components/roadmap/RoadmapView';
 import { SkillTreeView } from '@/components/roadmap/SkillTreeView';
+import { compactMapNodesForView, getDescendantNodeIds, getAncestorContainerIds } from '@/lib/map-compaction';
+import {
+  TeacherQuickAssignDialog,
+  type TeacherClassroomSummary,
+  type QuickAssignQuizItem,
+} from '@/components/teacher/TeacherQuickAssignDialog';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { TeacherHint } from '@/components/teacher/TeacherHint';
+import {
+  getAllowedGradesForCategory,
+  classroomHasMapScope,
+  parseTeacherCategoryGradeRestriction,
+  formatTeacherGradeRestrictionLabel,
+} from '@shared/subject-grades';
+import { useSmartBack, replaceCurrentAppRoute } from '@/lib/smart-back';
 import {
   MapGradeAreaToolbar,
   GradeRoutePreviewDialog,
@@ -274,16 +289,39 @@ function QuizList() {
   const [selectedGrade, setSelectedGrade] = useState<string | null>(normalizedInitialGrade);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const rawGrade = params.get('grade');
-    const gradeFromUrl = rawGrade ? rawGrade.replace('grade-', '') : null;
-    if (gradeFromUrl !== selectedGrade) {
-      setSelectedGrade(gradeFromUrl);
-    }
-  }, [location, selectedGrade]);
+    const syncGradeFromUrl = () => {
+      const params = new URLSearchParams(window.location.search);
+      const rawGrade = params.get('grade');
+      const gradeFromUrl = rawGrade ? rawGrade.replace('grade-', '') : null;
+      setSelectedGrade((prev) => (prev === gradeFromUrl ? prev : gradeFromUrl));
+    };
+    syncGradeFromUrl();
+    window.addEventListener('popstate', syncGradeFromUrl);
+  return () => window.removeEventListener('popstate', syncGradeFromUrl);
+  }, [location]);
+
+  const teacherGradeRestrictionRef = useRef<{
+    isRestricted: boolean;
+    canUseFull: boolean;
+    allowedGrades: string[];
+    label: string | null;
+  } | null>(null);
 
   const handleSelectGrade = (grade: string | null) => {
-    const cleanGrade = grade ? grade.replace('grade-', '') : null;
+    const cleanGrade = grade ? grade.replace(/^grade-/i, '').trim() : null;
+    const r = teacherGradeRestrictionRef.current;
+    if (isTeacher && r?.isRestricted) {
+      const isFull = !cleanGrade || cleanGrade.toLowerCase() === 'full';
+      const isAllowed = isFull ? r.canUseFull : r.allowedGrades.includes(cleanGrade);
+      if (!isAllowed) {
+        toast({
+          title: "Grado no incluido en tu plan",
+          description: `Tu plan actual incluye únicamente ${r.label || 'los grados asignados'} en esta materia. Mejora tu plan para ver todos los grados y el Súper Mapa.`,
+          variant: "destructive",
+        });
+        return;
+      }
+    }
     setSelectedGrade(cleanGrade);
     const params = new URLSearchParams(window.location.search);
     if (cleanGrade) {
@@ -292,7 +330,8 @@ function QuizList() {
       params.delete('grade');
     }
     const newRelativePathQuery = window.location.pathname + (params.toString() ? `?${params.toString()}` : '');
-    window.history.pushState(null, '', newRelativePathQuery);
+    window.history.replaceState(null, '', newRelativePathQuery);
+    replaceCurrentAppRoute(newRelativePathQuery);
   };
 
   // Determine which map nodes to use
@@ -342,7 +381,7 @@ function QuizList() {
   const { openVideo } = useVideoPlayer();
   const { session } = useSession();
   const isAdmin = session?.role === 'admin' && !session?.isImpersonating;
-  const isTeacher = session?.role === 'teacher' && !session?.isImpersonating;
+  const isTeacher = session?.role === 'teacher';
   const canExploreAllNodes = isAdmin || isTeacher;
   const isStudentForOverlay = session?.role === 'student' || session?.role === 'user';
 
@@ -350,6 +389,585 @@ function QuizList() {
   const [isClassBuilderMode, setIsClassBuilderMode] = useState(false);
   const [selectedClassNodes, setSelectedClassNodes] = useState<{ nodeId: string; label: string }[]>([]);
   const [selectedClassQuizzes, setSelectedClassQuizzes] = useState<{ id: number; title: string; nodeId?: string; nodeLabel?: string }[]>([]);
+
+  // Visual Map Assign Mode State (Teacher / Admin)
+  const [isAssignMode, setIsAssignMode] = useState(false);
+  const [assignTargetClassroom, setAssignTargetClassroom] = useState<TeacherClassroomSummary | null>(null);
+  const [queuedAssignQuizzes, setQueuedAssignQuizzes] = useState<{ id: number; title: string; nodeLabel?: string }[]>([]);
+  const [isGroupPickerOpen, setIsGroupPickerOpen] = useState(false);
+  const [groupPickerIntent, setGroupPickerIntent] = useState<'assign' | 'customize' | 'exam'>('assign');
+  const [quickAssignQuizzes, setQuickAssignQuizzes] = useState<QuickAssignQuizItem[] | null>(null);
+  const [quickAssignFromBatch, setQuickAssignFromBatch] = useState(false);
+
+  // Visual Map Exam Mode (Teacher Classroom + Student personal granular selection)
+  const [isExamModeForGroup, setIsExamModeForGroup] = useState(false);
+  const [examTargetClassroom, setExamTargetClassroom] = useState<TeacherClassroomSummary | null>(null);
+  const [selectedExamNodeIds, setSelectedExamNodeIds] = useState<string[]>([]);
+  const [selectedExamQuizzes, setSelectedExamQuizzes] = useState<
+    Array<{ id: number; title: string; nodeId: string; nodeLabel: string }>
+  >([]);
+  const appliedExamParamRef = useRef<string | null>(null);
+  const examHiddenNodeIdsRef = useRef<string[]>([]);
+  const skillTreeProgressMapRef = useRef<Record<string, string>>({});
+  const studentCustomNodeQuizzesRef = useRef<Record<string, number[]>>({});
+  const MAX_EXAM_SELECTIONS = 20;
+
+  const getCoveringExamContainerId = useCallback(
+    (nodeId: string): string | null => {
+      if (selectedExamNodeIds.length === 0) return null;
+      const ancestors = getAncestorContainerIds(currentMapNodes, nodeId);
+      return ancestors.find((aid) => selectedExamNodeIds.includes(aid)) || null;
+    },
+    [currentMapNodes, selectedExamNodeIds]
+  );
+
+  const handleToggleExamWholeNode = useCallback(
+    (nodeId: string, nodeQuizzes?: Array<{ id: number }>) => {
+      if (selectedExamNodeIds.includes(nodeId)) {
+        setSelectedExamNodeIds((prev) => prev.filter((id) => id !== nodeId));
+        return;
+      }
+      // If covered by a selected ancestor container, expand the container into its remaining populated/visible leaf siblings (excluding nodeId)
+      const coveringContainerId = getCoveringExamContainerId(nodeId);
+      if (coveringContainerId) {
+        const hiddenSet = new Set(examHiddenNodeIdsRef.current);
+        const siblingLeaves = getDescendantNodeIds(currentMapNodes, coveringContainerId).filter((did) => {
+          if (did === nodeId || did.endsWith('mastery') || hiddenSet.has(did)) return false;
+          const n = currentMapNodes.find((x) => x.id === did);
+          if (!n || n.behavior === 'container') return false;
+          const hasCustom = (studentCustomNodeQuizzesRef.current[did]?.length ?? 0) > 0;
+          return skillTreeProgressMapRef.current[did] !== 'locked' || hasCustom;
+        });
+        const remainingNodeIds = selectedExamNodeIds.filter((id) => id !== coveringContainerId);
+        const mergedNodeIds = Array.from(new Set([...remainingNodeIds, ...siblingLeaves]));
+        if (mergedNodeIds.length + selectedExamQuizzes.length > MAX_EXAM_SELECTIONS) {
+          toast({
+            title: 'Unidad completa seleccionada',
+            description: `Desglosar esta unidad excede el límite de ${MAX_EXAM_SELECTIONS} elementos. Desmarca la unidad en el mapa para elegir temas individuales.`,
+            variant: 'destructive',
+          });
+          return;
+        }
+        setSelectedExamNodeIds(mergedNodeIds);
+        return;
+      }
+      const targetNode = currentMapNodes.find((n) => n.id === nodeId);
+      const descendantIds =
+        targetNode?.behavior === 'container'
+          ? new Set(getDescendantNodeIds(currentMapNodes, nodeId))
+          : new Set<string>();
+      const quizIdsInNode = new Set((nodeQuizzes || []).map((q) => Number(q.id)));
+      const nextNodeIds = selectedExamNodeIds.filter((id) => id !== nodeId && !descendantIds.has(id));
+      const nextQuizzes = selectedExamQuizzes.filter(
+        (q) => q.nodeId !== nodeId && !descendantIds.has(q.nodeId) && !quizIdsInNode.has(q.id)
+      );
+      if (nextNodeIds.length + 1 + nextQuizzes.length > MAX_EXAM_SELECTIONS) {
+        toast({
+          title: 'Límite alcanzado',
+          description: `Puedes seleccionar máximo ${MAX_EXAM_SELECTIONS} temas o cuestionarios por parcial.`,
+          variant: 'destructive',
+        });
+        return;
+      }
+      setSelectedExamQuizzes(nextQuizzes);
+      setSelectedExamNodeIds([...nextNodeIds, nodeId]);
+    },
+    [currentMapNodes, selectedExamNodeIds, selectedExamQuizzes, getCoveringExamContainerId, isExamModeForGroup, isTeacher, isAdmin, toast]
+  );
+
+  const handleToggleExamQuiz = useCallback(
+    (
+      quiz: { id: number; title: string },
+      nodeId: string,
+      nodeLabel: string,
+      allQuizzesInNode: Array<{ id: number; title: string }>
+    ) => {
+      const qid = Number(quiz.id);
+      // Prevent duplicating a quiz already included via a selected ancestor container
+      const coveringContainerId = getCoveringExamContainerId(nodeId);
+      if (coveringContainerId) {
+        toast({
+          title: 'Ya incluido en la unidad completa',
+          description: 'Desmarca primero la unidad en el mapa si deseas elegir solo algunos cuestionarios de este tema.',
+        });
+        return;
+      }
+      // If whole node was selected, expand into all other quizzes in the node (respecting MAX_EXAM_SELECTIONS)
+      if (selectedExamNodeIds.includes(nodeId)) {
+        const others = allQuizzesInNode
+          .filter((q) => Number(q.id) !== qid)
+          .map((q) => ({ id: Number(q.id), title: q.title, nodeId, nodeLabel }));
+        const remainingNodeIds = selectedExamNodeIds.filter((id) => id !== nodeId);
+        const remainingQuizzes = selectedExamQuizzes.filter((q) => q.nodeId !== nodeId);
+        if (remainingNodeIds.length + remainingQuizzes.length + others.length > MAX_EXAM_SELECTIONS) {
+          toast({
+            title: 'Límite alcanzado',
+            description: `Desglosar este tema excede el máximo de ${MAX_EXAM_SELECTIONS} elementos. Quita algunos primero o deselecciona el tema completo.`,
+            variant: 'destructive',
+          });
+          return;
+        }
+        setSelectedExamNodeIds(remainingNodeIds);
+        setSelectedExamQuizzes([...remainingQuizzes, ...others]);
+        return;
+      }
+
+      const exists = selectedExamQuizzes.some((q) => q.id === qid);
+      if (exists) {
+        setSelectedExamQuizzes((prev) => prev.filter((q) => q.id !== qid));
+        return;
+      }
+
+      const nextList = [...selectedExamQuizzes, { id: qid, title: quiz.title, nodeId, nodeLabel }];
+      // Check auto-consolidation BEFORE enforcing MAX_EXAM_SELECTIONS so consolidating at 20 items succeeds
+      const willConsolidate =
+        allQuizzesInNode.length > 0 &&
+        (() => {
+          const selectedIdsForNode = new Set(
+            nextList.filter((q) => q.nodeId === nodeId).map((q) => q.id)
+          );
+          return allQuizzesInNode.every((q) => selectedIdsForNode.has(Number(q.id)));
+        })();
+
+      if (willConsolidate) {
+        const remainingQuizzes = nextList.filter((q) => q.nodeId !== nodeId);
+        const nextNodeCount = selectedExamNodeIds.includes(nodeId)
+          ? selectedExamNodeIds.length
+          : selectedExamNodeIds.length + 1;
+        if (nextNodeCount + remainingQuizzes.length > MAX_EXAM_SELECTIONS) {
+          toast({
+            title: 'Límite alcanzado',
+            description: `Puedes seleccionar máximo ${MAX_EXAM_SELECTIONS} temas o cuestionarios por parcial.`,
+            variant: 'destructive',
+          });
+          return;
+        }
+        setSelectedExamQuizzes(remainingQuizzes);
+        setSelectedExamNodeIds((prev) => (prev.includes(nodeId) ? prev : [...prev, nodeId]));
+        return;
+      }
+
+      if (selectedExamNodeIds.length + nextList.length > MAX_EXAM_SELECTIONS) {
+        toast({
+          title: 'Límite alcanzado',
+          description: `Puedes seleccionar máximo ${MAX_EXAM_SELECTIONS} temas o cuestionarios por parcial.`,
+          variant: 'destructive',
+        });
+        return;
+      }
+      setSelectedExamQuizzes(nextList);
+    },
+    [selectedExamNodeIds, selectedExamQuizzes, getCoveringExamContainerId, toast]
+  );
+
+  const handleRemoveExamTopic = useCallback((topicKey: string) => {
+    if (topicKey.startsWith('quiz-')) {
+      const qid = Number(topicKey.replace('quiz-', ''));
+      setSelectedExamQuizzes((prev) => prev.filter((q) => q.id !== qid));
+      return;
+    }
+    setSelectedExamNodeIds((prev) => prev.filter((id) => id !== topicKey));
+  }, []);
+
+  const handleClearExamSelection = useCallback(() => {
+    setSelectedExamNodeIds([]);
+    setSelectedExamQuizzes([]);
+  }, []);
+
+  // Reset exam selection when leaving exam mode or switching map
+  useEffect(() => {
+    if (!isExamModeForGroup) {
+      setSelectedExamNodeIds([]);
+      setSelectedExamQuizzes([]);
+    }
+  }, [isExamModeForGroup]);
+
+  useEffect(() => {
+    setSelectedExamNodeIds([]);
+    setSelectedExamQuizzes([]);
+  }, [categoryId, selectedGrade]);
+
+  // Graphical Map Customize Mode State (Teacher / Admin)
+  const [isCustomizeMode, setIsCustomizeMode] = useState(false);
+  const [customizeClassroom, setCustomizeClassroom] = useState<TeacherClassroomSummary | null>(null);
+  const [customizePreviewAsStudent, setCustomizePreviewAsStudent] = useState(false);
+  const [customizeTool, setCustomizeTool] = useState<'visibility' | 'required'>('visibility');
+  const [customizeHiddenIds, setCustomizeHiddenIds] = useState<string[]>([]);
+  const [customizeRequiredIds, setCustomizeRequiredIds] = useState<string[]>([]);
+  const [customizeCustomQuizzes, setCustomizeCustomQuizzes] = useState<Record<string, number[]>>({});
+  const [customizeHasChanges, setCustomizeHasChanges] = useState(false);
+  const [pendingCustomizeExitCallback, setPendingCustomizeExitCallback] = useState<(() => void) | null>(null);
+  const skipPreviewAfterSaveRef = useRef(false);
+
+  // Top bar "Grupos con este mapa" dropdown state
+  const [isMapGroupsMenuOpen, setIsMapGroupsMenuOpen] = useState(false);
+  const mapGroupsMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isMapGroupsMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (mapGroupsMenuRef.current && !mapGroupsMenuRef.current.contains(e.target as Node)) {
+        setIsMapGroupsMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+  return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isMapGroupsMenuOpen]);
+
+  const { data: teacherClassroomsData } = useQuery<any>({
+    queryKey: ['/api/teacher/classrooms'],
+    enabled: isTeacher || isAdmin,
+    staleTime: 60 * 1000,
+  });
+
+  const { data: teacherDashData, isLoading: loadingTeacherProfile } = useQuery<any>({
+    queryKey: ['/api/teacher/dashboard'],
+    enabled: isTeacher,
+    staleTime: 60 * 1000,
+  });
+
+  const teacherProfile = teacherDashData?.profile;
+
+  const assignedClassroomsForMap = useMemo(() => {
+    const raw: TeacherClassroomSummary[] = Array.isArray(teacherClassroomsData?.classrooms)
+      ? teacherClassroomsData.classrooms
+      : [];
+    const targetCatNum = Number(categoryId);
+    const cleanGrade = selectedGrade ? selectedGrade.replace(/^grade-/i, '') : null;
+    const restrictedMap =
+      isTeacher && teacherProfile && !teacherProfile.isUnlimitedCategories && teacherProfile.effectiveAllowedCategoryGrades
+        ? teacherProfile.effectiveAllowedCategoryGrades
+        : null;
+
+    return raw
+      .filter((c) => classroomHasMapScope(c, targetCatNum, cleanGrade, restrictedMap))
+      .map((c) => ({
+        ...c,
+        matchesGrade: true,
+      }));
+  }, [teacherClassroomsData, categoryId, selectedGrade, isTeacher, teacherProfile]);
+
+  const isTeacherCategoryUnlocked = useCallback(
+    (targetCatId: number) => {
+      if (!isTeacher) return true;
+      if (!teacherProfile) return true; // wait until profile resolves
+      if (!teacherProfile.licenseActive) return false;
+      if (teacherProfile.isUnlimitedCategories) return true;
+      const allowed: number[] | null = teacherProfile.effectiveAllowedCategoryIds || null;
+      if (allowed && allowed.length > 0) return allowed.includes(Number(targetCatId));
+      const maxCats: number | null = teacherProfile.effectiveMaxCategories ?? null;
+      const usedIds: number[] = teacherProfile.usedCategoryIds || [];
+      if (maxCats !== null) {
+        return (!teacherProfile.needsCategoryOnboarding && usedIds.length < maxCats) || usedIds.includes(Number(targetCatId));
+      }
+      return true;
+    },
+    [isTeacher, teacherProfile]
+  );
+
+  // Enforce allowed grade on grade-restricted trial teacher maps (anti-direct-URL bypass, honoring FULL_MAP_TOKEN)
+  if (isTeacher && teacherProfile && !teacherProfile.isUnlimitedCategories) {
+    const r = parseTeacherCategoryGradeRestriction(Number(categoryId), teacherProfile.effectiveAllowedCategoryGrades);
+    teacherGradeRestrictionRef.current = {
+      isRestricted: r.isRestricted,
+      canUseFull: r.canUseFull,
+      allowedGrades: r.allowedGrades,
+      label: formatTeacherGradeRestrictionLabel(Number(categoryId), teacherProfile.effectiveAllowedCategoryGrades),
+    };
+  } else {
+    teacherGradeRestrictionRef.current = null;
+  }
+
+  useEffect(() => {
+    if (!isTeacher || !teacherProfile || teacherProfile.isUnlimitedCategories) return;
+    const r = parseTeacherCategoryGradeRestriction(Number(categoryId), teacherProfile.effectiveAllowedCategoryGrades);
+    if (!r.isRestricted) return;
+    const cleanCur = selectedGrade ? selectedGrade.replace(/^grade-/i, '') : null;
+    const isFull = !cleanCur || cleanCur.toLowerCase() === 'full';
+    const isAllowed = isFull ? r.canUseFull : r.allowedGrades.includes(cleanCur);
+    if (!isAllowed) {
+      if (r.canUseFull) {
+        setSelectedGrade(null);
+        const params = new URLSearchParams(window.location.search);
+        params.delete('grade');
+        const nextUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : '');
+        window.history.replaceState({}, '', nextUrl);
+        replaceCurrentAppRoute(nextUrl);
+      } else if (r.allowedGrades.length > 0) {
+        const enforced = r.allowedGrades[0];
+        setSelectedGrade(enforced);
+        const params = new URLSearchParams(window.location.search);
+        params.set('grade', enforced);
+        const nextUrl = `${window.location.pathname}?${params.toString()}`;
+        window.history.replaceState({}, '', nextUrl);
+        replaceCurrentAppRoute(nextUrl);
+      }
+    }
+  }, [isTeacher, teacherProfile, categoryId, selectedGrade]);
+
+  // Track applied classroom URL params once so state changes (Guardar, Vista Estudiante, Salir) never snap back
+  const appliedAssignParamRef = useRef<string | null>(null);
+  const appliedCustomizeParamRef = useRef<string | null>(null);
+  const urlQueryString = typeof window !== 'undefined' ? window.location.search : '';
+
+  // Activate assign mode automatically when coming from a classroom (?assignClassroomId=X)
+  useEffect(() => {
+    if (!isTeacher && !isAdmin) return;
+    const params = new URLSearchParams(urlQueryString);
+    const rawId = params.get('assignClassroomId');
+    if (!rawId) {
+      appliedAssignParamRef.current = null;
+      return;
+    }
+    const targetId = Number(rawId);
+    if (!Number.isFinite(targetId) || targetId <= 0) return;
+    const paramKey = `${location}|${targetId}`;
+    if (appliedAssignParamRef.current === paramKey) return;
+    const list: TeacherClassroomSummary[] = Array.isArray(teacherClassroomsData?.classrooms)
+      ? teacherClassroomsData.classrooms
+      : [];
+    const found = list.find((c) => c.id === targetId);
+    if (found) {
+      appliedAssignParamRef.current = paramKey;
+      setAssignTargetClassroom(found);
+      setIsAssignMode(true);
+      setIsCustomizeMode(false);
+      setIsExamModeForGroup(false);
+      setExamTargetClassroom(null);
+      setIsClassBuilderMode(false);
+      params.delete('assignClassroomId');
+      const nextUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : '');
+      window.history.replaceState({}, '', nextUrl);
+      replaceCurrentAppRoute(nextUrl);
+    }
+  }, [isTeacher, isAdmin, location, urlQueryString, teacherClassroomsData]);
+
+  // Activate graphical customize mode automatically when coming from classroom (?customizeClassroomId=X)
+  useEffect(() => {
+    if (!isTeacher && !isAdmin) return;
+    const params = new URLSearchParams(urlQueryString);
+    const rawId = params.get('customizeClassroomId');
+    if (!rawId) {
+      appliedCustomizeParamRef.current = null;
+      return;
+    }
+    const targetId = Number(rawId);
+    if (!Number.isFinite(targetId) || targetId <= 0) return;
+    const previewStudent = params.get('previewStudent') === '1';
+    const paramKey = `${location}|${targetId}|${previewStudent ? '1' : '0'}`;
+    if (appliedCustomizeParamRef.current === paramKey) return;
+    const list: TeacherClassroomSummary[] = Array.isArray(teacherClassroomsData?.classrooms)
+      ? teacherClassroomsData.classrooms
+      : [];
+    const found = list.find((c) => c.id === targetId);
+    if (found) {
+      appliedCustomizeParamRef.current = paramKey;
+      setCustomizeClassroom(found);
+      setIsCustomizeMode(true);
+      setCustomizePreviewAsStudent(previewStudent);
+      setIsAssignMode(false);
+      setIsExamModeForGroup(false);
+      setExamTargetClassroom(null);
+      setIsClassBuilderMode(false);
+      params.delete('customizeClassroomId');
+      params.delete('previewStudent');
+      const nextUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : '');
+      window.history.replaceState({}, '', nextUrl);
+      replaceCurrentAppRoute(nextUrl);
+    }
+  }, [isTeacher, isAdmin, location, urlQueryString, teacherClassroomsData]);
+
+  // Activate exam builder mode automatically when coming from classroom (?examClassroomId=X)
+  useEffect(() => {
+    if (!isTeacher && !isAdmin) return;
+    const params = new URLSearchParams(urlQueryString);
+    const rawId = params.get('examClassroomId');
+    if (!rawId) {
+      appliedExamParamRef.current = null;
+      return;
+    }
+    const targetId = Number(rawId);
+    if (!Number.isFinite(targetId) || targetId <= 0) return;
+    const paramKey = `${location}|${targetId}`;
+    if (appliedExamParamRef.current === paramKey) return;
+    const list: TeacherClassroomSummary[] = Array.isArray(teacherClassroomsData?.classrooms)
+      ? teacherClassroomsData.classrooms
+      : [];
+    const found = list.find((c) => c.id === targetId);
+    if (found) {
+      appliedExamParamRef.current = paramKey;
+      setExamTargetClassroom(found);
+      setIsExamModeForGroup(true);
+      setIsAssignMode(false);
+      setIsCustomizeMode(false);
+      setIsClassBuilderMode(false);
+      params.delete('examClassroomId');
+      const nextUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : '');
+      window.history.replaceState({}, '', nextUrl);
+      replaceCurrentAppRoute(nextUrl);
+    }
+  }, [isTeacher, isAdmin, location, urlQueryString, teacherClassroomsData]);
+
+  const { data: examClassroomMapConfig } = useQuery<any>({
+    queryKey: [
+      `/api/teacher/classrooms/${examTargetClassroom?.id}/map-config/${categoryId}`,
+      'exam-overlay',
+      selectedGrade || '',
+    ],
+    queryFn: async () => {
+      const cleanG = (selectedGrade || '').replace(/^grade-/i, '');
+      const res = await fetch(
+        `/api/teacher/classrooms/${examTargetClassroom!.id}/map-config/${categoryId}?grade=${encodeURIComponent(cleanG)}`,
+        { credentials: 'include' }
+      );
+      if (!res.ok) return null;
+      return res.json();
+    },
+    enabled: (isTeacher || isAdmin) && isExamModeForGroup && !!examTargetClassroom?.id && !!categoryId,
+    staleTime: 0,
+  });
+
+  const { data: customizeMapConfig } = useQuery<any>({
+    queryKey: [
+      `/api/teacher/classrooms/${customizeClassroom?.id}/map-config/${categoryId}`,
+      selectedGrade || '',
+    ],
+    queryFn: async () => {
+      const cleanG = (selectedGrade || '').replace(/^grade-/i, '');
+      const res = await fetch(
+        `/api/teacher/classrooms/${customizeClassroom!.id}/map-config/${categoryId}?grade=${encodeURIComponent(cleanG)}`,
+        { credentials: 'include' }
+      );
+      if (!res.ok) return null;
+      return res.json();
+    },
+    enabled: (isTeacher || isAdmin) && isCustomizeMode && !!customizeClassroom?.id && !!categoryId,
+    staleTime: 0,
+  });
+
+  const restoreCustomizeFromConfig = useCallback(() => {
+    setCustomizeHiddenIds(
+      Array.isArray(customizeMapConfig?.hiddenNodeIds) ? customizeMapConfig.hiddenNodeIds.map(String) : []
+    );
+    setCustomizeRequiredIds(
+      Array.isArray(customizeMapConfig?.requiredNodeIds) ? customizeMapConfig.requiredNodeIds.map(String) : []
+    );
+    setCustomizeCustomQuizzes(
+      customizeMapConfig?.customNodeQuizzes && typeof customizeMapConfig.customNodeQuizzes === 'object'
+        ? customizeMapConfig.customNodeQuizzes
+        : {}
+    );
+    setCustomizeHasChanges(false);
+  }, [customizeMapConfig]);
+
+  useEffect(() => {
+    if (!isCustomizeMode || !customizeMapConfig) return;
+    restoreCustomizeFromConfig();
+  }, [isCustomizeMode, customizeMapConfig, restoreCustomizeFromConfig]);
+
+  const handleToggleCustomizeNode = useCallback(
+    (nodeId: string) => {
+      if (nodeId.endsWith('mastery')) return;
+      const nodeObj = currentMapNodes.find((n) => n.id === nodeId);
+      if (!nodeObj) return;
+
+      if (customizeTool === 'required') {
+        setCustomizeRequiredIds((prev) => {
+          const isAlready = prev.includes(nodeId);
+          if (isAlready) return prev.filter((id) => id !== nodeId);
+          // Also ensure node + parent container are visible when marked as required
+          const ancestors = getAncestorContainerIds(currentMapNodes, nodeId);
+          setCustomizeHiddenIds((hPrev) => hPrev.filter((id) => id !== nodeId && !ancestors.includes(id)));
+          return [...prev, nodeId];
+        });
+        setCustomizeHasChanges(true);
+        return;
+      }
+
+      // Visibility tool
+      const isCurrentlyHidden = customizeHiddenIds.includes(nodeId);
+      if (nodeObj.behavior === 'container') {
+        const descendants = getDescendantNodeIds(currentMapNodes, nodeId);
+        const groupIds = [nodeId, ...descendants];
+        if (isCurrentlyHidden) {
+          setCustomizeHiddenIds((prev) => prev.filter((id) => !groupIds.includes(id)));
+        } else {
+          setCustomizeHiddenIds((prev) => Array.from(new Set([...prev, ...groupIds])));
+          setCustomizeRequiredIds((prev) => prev.filter((id) => !groupIds.includes(id)));
+        }
+      } else {
+        if (isCurrentlyHidden) {
+          const ancestors = getAncestorContainerIds(currentMapNodes, nodeId);
+          setCustomizeHiddenIds((prev) => prev.filter((id) => id !== nodeId && !ancestors.includes(id)));
+        } else {
+          setCustomizeHiddenIds((prev) => (prev.includes(nodeId) ? prev : [...prev, nodeId]));
+          setCustomizeRequiredIds((prev) => prev.filter((id) => id !== nodeId));
+        }
+      }
+      setCustomizeHasChanges(true);
+    },
+    [currentMapNodes, customizeTool, customizeHiddenIds]
+  );
+
+  const saveCustomizeMapMutation = useMutation({
+    mutationFn: async () => {
+      if (!customizeClassroom?.id || !categoryId) throw new Error('Grupo no seleccionado.');
+      const cleanG = (selectedGrade || '').replace(/^grade-/i, '');
+      const res = await apiRequest(
+        'PUT',
+        `/api/teacher/classrooms/${customizeClassroom.id}/map-config/${categoryId}`,
+        {
+          grade: cleanG,
+          hiddenNodeIds: customizeHiddenIds,
+          requiredNodeIds: customizeRequiredIds,
+          customNodeQuizzes: customizeCustomQuizzes,
+        }
+      );
+      return res.json();
+    },
+    onSuccess: () => {
+      if (customizeClassroom?.id) {
+        const prefix = `/api/teacher/classrooms/${customizeClassroom.id}/map-config/`;
+        queryClient.invalidateQueries({
+          predicate: (q) => String(q.queryKey[0] || '').startsWith(prefix),
+        });
+      }
+      queryClient.invalidateQueries({ queryKey: ['/api/teacher/classrooms'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/teacher/dashboard'] });
+      if (customizeClassroom?.id) {
+        queryClient.invalidateQueries({
+          queryKey: [`/api/teacher/classrooms/${customizeClassroom.id}/detail`],
+        });
+      }
+      setCustomizeHasChanges(false);
+      if (!skipPreviewAfterSaveRef.current) {
+        setCustomizePreviewAsStudent(true);
+      }
+      skipPreviewAfterSaveRef.current = false;
+      toast({
+        title: '¡Mapa guardado!',
+        description: `Mostrando la versión adaptada de ${customizeClassroom?.name || 'tu grupo'}. El Mapa Oficial no se modificó.`,
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        title: 'Error al guardar mapa',
+        description: err?.message || 'No se pudo guardar la personalización.',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  const handleToggleQueuedAssignQuiz = useCallback(
+    (quiz: { id: number; title: string; nodeLabel?: string }) => {
+      setQueuedAssignQuizzes((prev) =>
+        prev.some((q) => q.id === quiz.id)
+          ? prev.filter((q) => q.id !== quiz.id)
+          : [...prev, quiz]
+      );
+    },
+    []
+  );
 
   const handleToggleClassNode = useCallback((nodeId: string, label: string) => {
     setSelectedClassNodes((prev) => {
@@ -479,7 +1097,9 @@ function QuizList() {
   );
 
   const canAccessCategory = (targetCatId: number) => {
-    if (isAdmin || isTeacher || session?.isPremium) return true;
+    if (isAdmin) return true;
+    if (isTeacher) return isTeacherCategoryUnlocked(targetCatId);
+    if (session?.isPremium) return true;
     if (Number(targetCatId) === Number(categoryId)) return true;
     return enrolledCategoryIds.has(Number(targetCatId));
   };
@@ -489,15 +1109,44 @@ function QuizList() {
       setLockedRoutePreview(target);
       return;
     }
+    if (isTeacher && teacherProfile && !teacherProfile.isUnlimitedCategories) {
+      const r = parseTeacherCategoryGradeRestriction(Number(target.categoryId), teacherProfile.effectiveAllowedCategoryGrades);
+      if (r.isRestricted) {
+        const reqGrade = target.grade ? String(target.grade).replace(/^grade-/i, '').trim() : null;
+        const isFull = !reqGrade || reqGrade.toLowerCase() === 'full';
+        const isAllowed = isFull ? r.canUseFull : r.allowedGrades.includes(reqGrade);
+        if (!isAllowed) {
+          const scopeLabel = formatTeacherGradeRestrictionLabel(Number(target.categoryId), teacherProfile.effectiveAllowedCategoryGrades);
+          toast({
+            title: "Grado no incluido en tu plan",
+            description: `Tu plan actual incluye únicamente ${scopeLabel || 'los grados asignados'} en esta materia. Mejora tu plan para ver todos los grados y el Súper Mapa.`,
+            variant: "destructive",
+          });
+          return;
+        }
+      }
+    }
     if (Number(target.categoryId) === Number(categoryId)) {
-      handleSelectGrade(target.grade);
+      requestCustomizeAction(() => handleSelectGrade(target.grade));
       return;
     }
-    setSelectedGrade(target.grade);
-    const nextUrl = target.grade
-      ? `/category/${target.categoryId}?grade=${target.grade}`
-      : `/category/${target.categoryId}`;
-    setLocation(nextUrl);
+    requestCustomizeAction(() => {
+      setIsExamModeForGroup(false);
+      setExamTargetClassroom(null);
+      setSelectedGrade(target.grade);
+      const params = new URLSearchParams();
+      if (target.grade) params.set('grade', target.grade);
+      if (isAssignMode && assignTargetClassroom) {
+        params.set('view', 'roadmap');
+        params.set('assignClassroomId', String(assignTargetClassroom.id));
+      }
+      if (isCustomizeMode && customizeClassroom) {
+        params.set('view', 'roadmap');
+        params.set('customizeClassroomId', String(customizeClassroom.id));
+      }
+      const qs = params.toString();
+      setLocation(`/category/${target.categoryId}${qs ? `?${qs}` : ''}`);
+    });
   };
 
   const { data: fullTheoryQuiz, isLoading: loadingTheoryQuiz } = useQuery<Quiz>({
@@ -625,7 +1274,7 @@ function QuizList() {
         const res = await fetch(`/api/social/profile/${friendIdParam}`);
         if (!res.ok) throw new Error('Error fetching friend progress');
         const data = await res.json();
-        return (data.allProgress || []).map((p: any) => ({
+  return (data.allProgress || []).map((p: any) => ({
           id: p.id,
           quizId: p.id,
           status: p.status || 'not_started',
@@ -722,8 +1371,19 @@ function QuizList() {
       }
     });
 
-    // Pass 3: Container Aggregation
-    currentMapNodes.filter(n => n.behavior === 'container').forEach(container => {
+    // Pass 3: Container Aggregation (ignoring hidden nodes when overlay, student preview, or exam mode for group is active)
+    const activeHiddenIds: string[] = isCustomizeMode && customizePreviewAsStudent
+      ? customizeHiddenIds
+      : isExamModeForGroup && (isTeacher || isAdmin) && Array.isArray(examClassroomMapConfig?.hiddenNodeIds)
+        ? examClassroomMapConfig.hiddenNodeIds
+        : isStudentForOverlay && Array.isArray(mapOverlay?.hiddenNodeIds)
+          ? mapOverlay.hiddenNodeIds
+          : [];
+    const effectiveMapNodes = activeHiddenIds.length > 0
+      ? compactMapNodesForView(currentMapNodes, activeHiddenIds).visibleNodes
+      : currentMapNodes;
+
+    effectiveMapNodes.filter(n => n.behavior === 'container').forEach(container => {
       const getFamilyDescendants = (rootId: string) => {
         const descendants: string[] = [];
         const queue = [rootId];
@@ -732,7 +1392,7 @@ function QuizList() {
           const currentId = queue.shift()!;
           if (visited.has(currentId)) continue;
           visited.add(currentId);
-          const children = currentMapNodes.filter(n => n.requires.includes(currentId));
+          const children = effectiveMapNodes.filter(n => n.requires.includes(currentId));
           for (const child of children) {
             if (child.behavior === 'container' || child.id.endsWith('mastery')) continue;
             descendants.push(child.id);
@@ -764,7 +1424,22 @@ function QuizList() {
     });
 
     return map;
-  }, [currentMapNodes, nodeMappingsData, allQuizzesForAdmin, quizzes, progress]);
+  }, [currentMapNodes, nodeMappingsData, allQuizzesForAdmin, quizzes, progress, isStudentForOverlay, mapOverlay, isCustomizeMode, customizePreviewAsStudent, customizeHiddenIds, isExamModeForGroup, isTeacher, isAdmin, examClassroomMapConfig]);
+
+  // Keep refs unified for both teacher exam overlay and student map overlay
+  examHiddenNodeIdsRef.current =
+    isExamModeForGroup && (isTeacher || isAdmin)
+      ? Array.isArray(examClassroomMapConfig?.hiddenNodeIds)
+        ? examClassroomMapConfig.hiddenNodeIds.map(String)
+        : []
+      : isStudentForOverlay && Array.isArray(mapOverlay?.hiddenNodeIds)
+        ? mapOverlay.hiddenNodeIds.map(String)
+        : [];
+  skillTreeProgressMapRef.current = skillTreeProgressMap;
+  studentCustomNodeQuizzesRef.current =
+    mapOverlay?.customNodeQuizzes && typeof mapOverlay.customNodeQuizzes === 'object'
+      ? mapOverlay.customNodeQuizzes
+      : {};
 
   const mapTitle = useMemo(() => {
     if (selectedGrade) {
@@ -827,7 +1502,7 @@ function QuizList() {
     const completedCount = normalQuizzes.filter(q =>
       progress?.some(p => p.quizId === q.id && p.status === 'completed')
     ).length;
-    return (completedCount / normalQuizzes.length) * 100;
+  return (completedCount / normalQuizzes.length) * 100;
   }, [quizzes, progress]);
 
   const getQuizProgress = (quizId: number) => {
@@ -854,7 +1529,7 @@ function QuizList() {
       contextQuizzes.some(q => q.id === p.quizId) && p.status === 'completed'
     ).length || 0;
 
-    return (completed / contextQuizzes.length) * 100;
+  return (completed / contextQuizzes.length) * 100;
   };
 
   const getFilteredQuizzesForNode = (node: ArithmeticNode) => {
@@ -895,7 +1570,7 @@ function QuizList() {
       subcategoryQuizzes.some(q => q.id === p.quizId) && p.status === 'completed'
     ).length || 0;
 
-    return (completed / subcategoryQuizzes.length) * 100;
+  return (completed / subcategoryQuizzes.length) * 100;
   };
 
   const handleQuizAction = (quizId: number) => {
@@ -1073,6 +1748,7 @@ function QuizList() {
     const newSearch = params.toString();
     const newPath = window.location.pathname + (newSearch ? `?${newSearch}` : '');
     window.history.replaceState({ ...window.history.state }, '', newPath);
+    replaceCurrentAppRoute(newPath);
   };
 
   const handleNodeClick = useCallback((node: ArithmeticNode, highlightedQuizId?: number) => {
@@ -1163,6 +1839,81 @@ function QuizList() {
   });
 
 
+  const mapBackFallback =
+    isCustomizeMode && customizeClassroom
+      ? `/teacher/classrooms/${customizeClassroom.id}?tab=map`
+      : isExamModeForGroup && examTargetClassroom
+        ? `/teacher/classrooms/${examTargetClassroom.id}`
+        : isAssignMode && assignTargetClassroom
+          ? `/teacher/classrooms/${assignTargetClassroom.id}`
+          : isTeacher
+            ? '/teacher/maps'
+            : isAdmin
+              ? '/admin'
+              : '/dashboard';
+  const handleMapBack = useSmartBack(mapBackFallback);
+
+  const performCustomizeExit = (action: 'back' | 'exit' | 'group') => {
+    if (action === 'back') {
+      handleMapBack();
+    } else if (action === 'exit') {
+      setIsCustomizeMode(false);
+      setCustomizePreviewAsStudent(false);
+    } else if (action === 'group' && customizeClassroom) {
+      setLocation(`/teacher/classrooms/${customizeClassroom.id}?tab=map`);
+    }
+  };
+
+  const requestCustomizeAction = (callback: () => void) => {
+    if (isCustomizeMode && customizeHasChanges) {
+      setPendingCustomizeExitCallback(() => callback);
+      return;
+    }
+    callback();
+  };
+
+  const requestCustomizeExit = (action: 'back' | 'exit' | 'group') => {
+    requestCustomizeAction(() => performCustomizeExit(action));
+  };
+
+  if (isTeacher && !loadingTeacherProfile && teacherProfile && !isTeacherCategoryUnlocked(Number(categoryId))) {
+    const isExpired = !teacherProfile.licenseActive;
+  return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-2xl bg-slate-900/90 border border-amber-500/35 p-6 sm:p-8 text-center space-y-5 shadow-2xl">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center">
+            <Lock className="w-7 h-7 text-amber-400" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-xl sm:text-2xl font-black text-white">
+              {isExpired ? "Licencia docente vencida" : "Mapa bloqueado por tu plan"}
+            </h1>
+            <p className="text-sm text-slate-400 leading-relaxed">
+              {isExpired
+                ? "Tu periodo de prueba gratuita o licencia docente no está vigente. Renueva tu plan para seguir explorando mapas y asignando actividades."
+                : "Esta materia no está incluida en tu plan docente actual. Mejora tu suscripción para desbloquear los 15 Súper Mapas y todos los grados."}
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
+            <Button
+              variant="outline"
+              onClick={() => setLocation('/teacher/maps')}
+              className="border-white/15 text-slate-200 hover:bg-slate-800"
+            >
+              Ver mis mapas
+            </Button>
+            <Button
+              onClick={() => setLocation('/subscription')}
+              className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold"
+            >
+              <Crown className="w-4 h-4 mr-1.5" /> Mejorar a Plan Pro
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-50 relative overflow-hidden">
       {/* Ambient Background */}
@@ -1171,33 +1922,290 @@ function QuizList() {
         <div className="absolute bottom-[-10%] left-[-10%] w-[40%] h-[40%] bg-purple-600/10 rounded-full blur-[100px]" />
       </div>
 
-      <div className="container mx-auto px-4 py-8 max-w-6xl relative z-10">
+      <div className="container mx-auto px-4 py-8 max-w-6xl relative z-40">
         <div className="flex items-center justify-between flex-wrap gap-4">
           <div className="flex items-center gap-4">
             <Button
               variant="ghost"
               size="icon"
               className="rounded-full text-slate-400 hover:text-white hover:bg-white/10"
-              onClick={() => setLocation('/')}
+              onClick={() => requestCustomizeExit('back')}
+              title={
+                isCustomizeMode && customizeClassroom
+                  ? `Volver a ${customizeClassroom.name}`
+                  : isExamModeForGroup && examTargetClassroom
+                    ? `Volver a ${examTargetClassroom.name}`
+                    : isAssignMode && assignTargetClassroom
+                      ? `Volver a ${assignTargetClassroom.name}`
+                      : isTeacher
+                        ? "Volver atrás"
+                        : "Volver"
+              }
             >
               <ArrowLeft className="h-6 w-6" />
             </Button>
-            <h1 className="text-2xl sm:text-3xl font-bold text-white flex items-center gap-3">
-              {selectedGrade === '1' ? '1° de Primaria' : selectedGrade === '2' ? '2° de Primaria' : selectedGrade === '3' ? '3° de Primaria' : selectedGrade === '4' ? '4° de Primaria' : selectedGrade === '5' ? '5° de Primaria' : selectedGrade === '6' ? '6° Grado' : selectedGrade === '7' ? '7° Grado' : selectedGrade === '8' ? '8° Grado' : selectedGrade === '9' ? '9° Grado' : selectedGrade === '10' ? '10° Grado' : selectedGrade === '11' ? '11° Grado' : (loadingCategory ? 'Cargando...' : category?.name)}
-              {isAdmin && (
-                <span className="text-[10px] bg-red-600 text-white px-2 py-0.5 rounded-full animate-pulse border border-red-400">
-                  DEBUG V4 ACTIVO
-                </span>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-2xl sm:text-3xl font-bold text-white flex items-center gap-3">
+                {selectedGrade === '1' ? '1° de Primaria' : selectedGrade === '2' ? '2° de Primaria' : selectedGrade === '3' ? '3° de Primaria' : selectedGrade === '4' ? '4° de Primaria' : selectedGrade === '5' ? '5° de Primaria' : selectedGrade === '6' ? '6° Grado' : selectedGrade === '7' ? '7° Grado' : selectedGrade === '8' ? '8° Grado' : selectedGrade === '9' ? '9° Grado' : selectedGrade === '10' ? '10° Grado' : selectedGrade === '11' ? '11° Grado' : (loadingCategory ? 'Cargando...' : category?.name)}
+                {isAdmin && (
+                  <span className="text-[10px] bg-red-600 text-white px-2 py-0.5 rounded-full animate-pulse border border-red-400">
+                    DEBUG V4 ACTIVO
+                  </span>
+                )}
+              </h1>
+              {(isTeacher || isAdmin) && (
+                isCustomizeMode && customizeClassroom ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-500/20 border border-teal-400/45 text-teal-200">
+                    <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                    Mapa de {customizeClassroom.name}
+                  </span>
+                ) : isExamModeForGroup && examTargetClassroom ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 border border-amber-400/45 text-amber-200">
+                    <Sparkles className="w-3 h-3 shrink-0" />
+                    Parcial para {examTargetClassroom.name}
+                  </span>
+                ) : (
+                  <TooltipProvider delayDuration={450}>
+                    <TeacherHint
+                      content="Mapa base oficial de AlanMath (inmutable). Cada grupo puede tener su propia versión adaptada sin modificar este mapa."
+                      side="bottom"
+                    >
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-500/15 border border-blue-400/35 text-blue-200">
+                        Mapa Oficial completo
+                      </span>
+                    </TeacherHint>
+                  </TooltipProvider>
+                )
               )}
-            </h1>
+            </div>
           </div>
 
           {/* Controles de Grados y Conexión de Áreas */}
           <div className="flex items-center gap-2.5 flex-wrap ml-auto justify-end">
+            {(isTeacher || isAdmin) && (
+              <div className="relative z-50" ref={mapGroupsMenuRef}>
+                <TooltipProvider delayDuration={450}>
+                  <TeacherHint
+                    content="Ver qué grupos tienen este mapa y abrir Personalizar o Asignar en 1 clic."
+                    side="bottom"
+                    disabled={isMapGroupsMenuOpen}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setIsMapGroupsMenuOpen((prev) => !prev)}
+                      className={cn(
+                        "h-9 px-3 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer backdrop-blur-md shadow-sm",
+                        assignedClassroomsForMap.length > 0
+                          ? "bg-emerald-500/15 border-emerald-400/45 text-emerald-200 hover:bg-emerald-500/25 hover:text-white"
+                          : "bg-slate-900/80 border-white/15 text-slate-300 hover:bg-slate-800 hover:text-white"
+                      )}
+                    >
+                      <Users className="w-3.5 h-3.5 shrink-0" />
+                      <span>Grupos ({assignedClassroomsForMap.length})</span>
+                      <ChevronDown
+                        className={cn(
+                          "w-3.5 h-3.5 shrink-0 transition-transform",
+                          isMapGroupsMenuOpen && "rotate-180"
+                        )}
+                      />
+                    </button>
+                  </TeacherHint>
+                </TooltipProvider>
+
+                <AnimatePresence>
+                  {isMapGroupsMenuOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                      transition={{ duration: 0.14 }}
+                      className="absolute right-0 mt-2 w-72 sm:w-80 rounded-2xl bg-slate-950/95 border border-white/15 shadow-2xl backdrop-blur-xl p-3 z-50"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-white/10">
+                        <span className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 text-emerald-400" />
+                          Grupos con este mapa
+                        </span>
+                        <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/30 text-[10px]">
+                          {assignedClassroomsForMap.length}
+                        </Badge>
+                      </div>
+
+                      {assignedClassroomsForMap.length === 0 ? (
+                        <div className="py-4 text-center space-y-2.5">
+                          <p className="text-xs text-slate-400">
+                            Ningún grupo tiene esta materia asignada todavía.
+                          </p>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setIsMapGroupsMenuOpen(false);
+                              requestCustomizeAction(() => setLocation('/teacher/classrooms'));
+                            }}
+                            className="h-7 text-[11px] border-cyan-500/40 text-cyan-200 hover:bg-cyan-500/20"
+                          >
+                            Ir a Mis Grupos →
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2 max-h-64 overflow-y-auto overscroll-contain pr-0.5">
+                          {assignedClassroomsForMap.map((cls: any) => {
+                            const catNum = Number(categoryId);
+                            const currentGradeKey = selectedGrade ? selectedGrade.replace(/^grade-/i, '').trim() : '';
+                            const customList: any[] = Array.isArray(cls.mapCustomizations) ? cls.mapCustomizations : [];
+                            const matchedCfg = customList.find(
+                              (cfg) =>
+                                Number(cfg.categoryId) === catNum &&
+                                String(cfg.grade || '').replace(/^grade-/i, '').trim() === currentGradeKey
+                            );
+                            const hCount = Number(matchedCfg?.hiddenCount || 0);
+                            const rCount = Number(matchedCfg?.requiredCount || 0);
+                            const isGrpCustom = hCount > 0 || rCount > 0;
+                            const statusParts: string[] = [];
+                            if (hCount > 0) statusParts.push(`${hCount} oculto${hCount === 1 ? '' : 's'}`);
+                            if (rCount > 0) statusParts.push(`★ ${rCount}`);
+                            const grpStatusLabel = isGrpCustom ? `Personalizado · ${statusParts.join(' · ')}` : 'Mapa completo';
+
+                            const openGroupMode = (previewStudent: boolean) => {
+                              setIsMapGroupsMenuOpen(false);
+                              requestCustomizeAction(() => {
+                                setCustomizeClassroom(cls);
+                                setIsCustomizeMode(true);
+                                setCustomizePreviewAsStudent(previewStudent);
+                                setIsAssignMode(false);
+                                setIsExamModeForGroup(false);
+                                setExamTargetClassroom(null);
+                                setIsClassBuilderMode(false);
+                              });
+                            };
+
+                            return (
+                            <div
+                              key={cls.id}
+                              className={cn(
+                                "rounded-xl p-2.5 border space-y-2 transition-colors",
+                                isGrpCustom
+                                  ? "bg-teal-950/35 border-teal-400/40"
+                                  : cls.matchesGrade
+                                    ? "bg-emerald-950/35 border-emerald-400/35"
+                                    : "bg-slate-900/80 border-white/10"
+                              )}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="font-bold text-xs text-white truncate flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setIsMapGroupsMenuOpen(false);
+                                        requestCustomizeAction(() => setLocation(`/teacher/classrooms/${cls.id}`));
+                                      }}
+                                      className="truncate hover:text-cyan-300 transition cursor-pointer text-left"
+                                      title={`Abrir grupo ${cls.name}`}
+                                    >
+                                      {cls.name}
+                                    </button>
+                                    {cls.grade && (
+                                      <span
+                                        className={cn(
+                                          "text-[9.5px] px-1.5 py-0.5 rounded-full font-bold shrink-0 border",
+                                          cls.matchesGrade
+                                            ? "bg-emerald-500/25 text-emerald-200 border-emerald-400/40"
+                                            : "bg-slate-800 text-slate-300 border-white/10"
+                                        )}
+                                      >
+                                        {/^grado\s+/i.test(String(cls.grade).trim()) ? cls.grade : `Grado ${cls.grade}`}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+                                    <span className="text-slate-400">
+                                      {cls.studentCount ?? 0} alumno{(cls.studentCount ?? 0) === 1 ? '' : 's'}
+                                    </span>
+                                    <span className="text-slate-600">·</span>
+                                    <span className={isGrpCustom ? "text-teal-300 font-bold" : "text-slate-400"}>
+                                      {grpStatusLabel}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openGroupMode(true)}
+                                  className="h-7 px-2 rounded-lg text-[10.5px] font-bold bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 hover:bg-cyan-500/30 hover:text-white flex items-center justify-center gap-1 cursor-pointer"
+                                  title={`Ver exactamente cómo ve este mapa ${cls.name}`}
+                                >
+                                  <Eye className="w-3 h-3 shrink-0" />
+                                  Ver vista
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openGroupMode(false)}
+                                  className="h-7 px-2 rounded-lg text-[10.5px] font-bold bg-teal-500/15 border border-teal-400/35 text-teal-200 hover:bg-teal-500/30 hover:text-white flex items-center justify-center gap-1 cursor-pointer"
+                                  title={`Personalizar qué nodos ve ${cls.name}`}
+                                >
+                                  <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                                  Editar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsMapGroupsMenuOpen(false);
+                                    requestCustomizeAction(() => {
+                                      setAssignTargetClassroom(cls);
+                                      setIsAssignMode(true);
+                                      setIsCustomizeMode(false);
+                                      setIsExamModeForGroup(false);
+                                      setExamTargetClassroom(null);
+                                      setIsClassBuilderMode(false);
+                                    });
+                                  }}
+                                  className="h-7 px-2 rounded-lg text-[10.5px] font-bold bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30 hover:text-white flex items-center justify-center gap-1 cursor-pointer"
+                                  title={`Asignar actividades a ${cls.name}`}
+                                >
+                                  <UserPlus className="w-3 h-3 shrink-0" />
+                                  Asignar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsMapGroupsMenuOpen(false);
+                                    requestCustomizeAction(() => {
+                                      if (examTargetClassroom?.id !== cls.id) {
+                                        setSelectedExamNodeIds([]);
+                                        setSelectedExamQuizzes([]);
+                                      }
+                                      setExamTargetClassroom(cls);
+                                      setIsExamModeForGroup(true);
+                                      setIsCustomizeMode(false);
+                                      setIsAssignMode(false);
+                                      setIsClassBuilderMode(false);
+                                    });
+                                  }}
+                                  className="h-7 px-2 rounded-lg text-[10.5px] font-bold bg-amber-500/15 border border-amber-400/35 text-amber-200 hover:bg-amber-500/30 hover:text-white flex items-center justify-center gap-1 cursor-pointer"
+                                  title={`Armar parcial visual para ${cls.name}`}
+                                >
+                                  <Sparkles className="w-3 h-3 shrink-0" />
+                                  Parcial
+                                </button>
+                              </div>
+                            </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
             {(() => {
               const activeArea = detectMapArea(categoryId, category?.name);
               if (!activeArea) return null;
-              return (
+  return (
                 <MapGradeAreaToolbar
                   area={activeArea}
                   selectedGrade={selectedGrade}
@@ -1289,9 +2297,110 @@ function QuizList() {
                 progressMap={skillTreeProgressMap}
                 isAdmin={isAdmin}
                 isTeacher={isTeacher}
+                isSpectatorMode={isSpectatorMode}
                 canExploreAllNodes={canExploreAllNodes}
                 isClassBuilderMode={isClassBuilderMode}
-                onToggleClassBuilderMode={() => setIsClassBuilderMode((prev) => !prev)}
+                onToggleClassBuilderMode={() => {
+                  if (isClassBuilderMode) {
+                    setIsClassBuilderMode(false);
+                    return;
+                  }
+                  requestCustomizeAction(() => {
+                    setIsCustomizeMode(false);
+                    setCustomizePreviewAsStudent(false);
+                    setIsExamModeForGroup(false);
+                    setExamTargetClassroom(null);
+                    setIsAssignMode(false);
+                    setIsClassBuilderMode(true);
+                  });
+                }}
+                isAssignMode={isAssignMode}
+                assignTargetClassroom={assignTargetClassroom}
+                queuedAssignQuizzes={queuedAssignQuizzes}
+                onOpenAssignMode={() => {
+                  requestCustomizeAction(() => {
+                    setIsClassBuilderMode(false);
+                    setIsCustomizeMode(false);
+                    setCustomizePreviewAsStudent(false);
+                    setIsExamModeForGroup(false);
+                    setExamTargetClassroom(null);
+                    if (assignTargetClassroom) {
+                      setIsAssignMode(true);
+                    } else {
+                      setGroupPickerIntent('assign');
+                      setIsGroupPickerOpen(true);
+                    }
+                  });
+                }}
+                onExitAssignMode={() => setIsAssignMode(false)}
+                onChangeAssignGroup={() => {
+                  setGroupPickerIntent('assign');
+                  setIsGroupPickerOpen(true);
+                }}
+                onRemoveQueuedAssignQuiz={(qid) =>
+                  setQueuedAssignQuizzes((prev) => prev.filter((q) => q.id !== qid))
+                }
+                onClearQueuedAssignQuizzes={() => setQueuedAssignQuizzes([])}
+                onConfirmQueuedAssignments={() => {
+                  if (queuedAssignQuizzes.length === 0) return;
+                  setQuickAssignFromBatch(true);
+                  setQuickAssignQuizzes(queuedAssignQuizzes.map((q) => ({ id: q.id, title: q.title })));
+                }}
+                isCustomizeMode={isCustomizeMode}
+                customizePreviewAsStudent={customizePreviewAsStudent}
+                customizeTool={customizeTool}
+                customizeClassroom={customizeClassroom}
+                customizeMapLabel={
+                  selectedGrade
+                    ? `${category?.name || 'Mapa'} · Grado ${selectedGrade.replace(/^grade-/i, '')}°`
+                    : `${category?.name || 'Mapa'} · Súper Mapa`
+                }
+                customizeGroupExpectedGrade={(() => {
+                  if (!customizeClassroom?.grade) return null;
+                  const gMatch = String(customizeClassroom.grade).match(/\b(1[01]|[1-9])\b/);
+                  const gNum = gMatch ? gMatch[1] : null;
+                  if (!gNum || !getAllowedGradesForCategory(Number(categoryId)).includes(gNum)) return null;
+                  const cleanCur = selectedGrade ? selectedGrade.replace(/^grade-/i, '') : null;
+                  return cleanCur !== gNum ? gNum : null;
+                })()}
+                onSwitchCustomizeToExpectedGrade={() => {
+                  const gMatch = String(customizeClassroom?.grade || '').match(/\b(1[01]|[1-9])\b/);
+                  if (gMatch) requestCustomizeAction(() => handleSelectGrade(gMatch[1]));
+                }}
+                customizeHiddenIds={customizeHiddenIds}
+                customizeRequiredIds={customizeRequiredIds}
+                isSavingCustomize={saveCustomizeMapMutation.isPending}
+                customizeHasChanges={customizeHasChanges}
+                onOpenCustomizeMode={() => {
+                  setIsClassBuilderMode(false);
+                  setIsAssignMode(false);
+                  setIsExamModeForGroup(false);
+                  setExamTargetClassroom(null);
+                  if (customizeClassroom) {
+                    setIsCustomizeMode(true);
+                    setCustomizePreviewAsStudent(false);
+                  } else {
+                    setGroupPickerIntent('customize');
+                    setIsGroupPickerOpen(true);
+                  }
+                }}
+                onExitCustomizeMode={() => requestCustomizeExit('exit')}
+                onBackToCustomizeClassroom={() => requestCustomizeExit('group')}
+                onChangeCustomizeGroup={() => {
+                  requestCustomizeAction(() => {
+                    setGroupPickerIntent('customize');
+                    setIsGroupPickerOpen(true);
+                  });
+                }}
+                onToggleCustomizeNode={handleToggleCustomizeNode}
+                onChangeCustomizeTool={setCustomizeTool}
+                onToggleCustomizePreview={() => setCustomizePreviewAsStudent((prev) => !prev)}
+                onResetCustomize={() => {
+                  setCustomizeHiddenIds([]);
+                  setCustomizeRequiredIds([]);
+                  setCustomizeHasChanges(true);
+                }}
+                onSaveCustomize={() => saveCustomizeMapMutation.mutate()}
                 selectedClassNodes={selectedClassNodes}
                 onToggleClassNode={handleToggleClassNode}
                 selectedClassQuizzes={selectedClassQuizzes}
@@ -1365,7 +2474,63 @@ function QuizList() {
                 allQuizzesForAdmin={allQuizzesForAdmin || []}
                 gradeLevel={selectedGrade}
                 onNodeClick={handleNodeClick}
-                mapOverlay={mapOverlay}
+                mapOverlay={
+                  isExamModeForGroup && (isTeacher || isAdmin) && examClassroomMapConfig
+                    ? {
+                        hasOverlay:
+                          (examClassroomMapConfig.hiddenNodeIds?.length || 0) > 0 ||
+                          (examClassroomMapConfig.requiredNodeIds?.length || 0) > 0,
+                        hiddenNodeIds: examClassroomMapConfig.hiddenNodeIds || [],
+                        requiredNodeIds: examClassroomMapConfig.requiredNodeIds || [],
+                        customNodeQuizzes: examClassroomMapConfig.customNodeQuizzes || {},
+                        customQuizzesMeta: [],
+                      }
+                    : mapOverlay
+                }
+                externalExamBuilderMode={isExamModeForGroup}
+                onExternalExamBuilderModeChange={(active) => {
+                  if (active) {
+                    requestCustomizeAction(() => {
+                      setIsExamModeForGroup(true);
+                      setIsAssignMode(false);
+                      setIsCustomizeMode(false);
+                      setCustomizePreviewAsStudent(false);
+                      setIsClassBuilderMode(false);
+                    });
+                  } else {
+                    setIsExamModeForGroup(false);
+                    setExamTargetClassroom(null);
+                  }
+                }}
+                examTargetClassroom={examTargetClassroom}
+                teacherClassroomsForExam={
+                  assignedClassroomsForMap.length > 0
+                    ? assignedClassroomsForMap
+                    : Array.isArray(teacherClassroomsData?.classrooms)
+                      ? teacherClassroomsData.classrooms
+                      : []
+                }
+                onChangeExamClassroom={() => {
+                  setGroupPickerIntent('exam');
+                  setIsGroupPickerOpen(true);
+                }}
+                onBackToExamClassroom={() => {
+                  if (examTargetClassroom) {
+                    setLocation(`/teacher/classrooms/${examTargetClassroom.id}`);
+                  }
+                }}
+                onExamAssignedToClassroom={(cid) => {
+                  setIsExamModeForGroup(false);
+                  setExamTargetClassroom(null);
+                  setSelectedExamNodeIds([]);
+                  setSelectedExamQuizzes([]);
+                  setLocation(`/teacher/classrooms/${cid}?tab=assignments`);
+                }}
+                selectedExamNodeIds={selectedExamNodeIds}
+                selectedExamQuizzes={selectedExamQuizzes}
+                onToggleExamWholeNode={(nodeId) => handleToggleExamWholeNode(nodeId)}
+                onRemoveExamTopic={handleRemoveExamTopic}
+                onClearExamSelection={handleClearExamSelection}
               />
             ) : (
               <RoadmapView
@@ -1386,7 +2551,7 @@ function QuizList() {
                     {quizzesBySubcategory.map(subcategory => {
                       const progressPercentage = calculateSubcategoryProgress(subcategory.id);
 
-                      return (
+  return (
                         <Card
                           key={subcategory.id}
                           className="bg-slate-900/80 border-slate-800 hover:border-blue-500/30 hover:shadow-lg hover:shadow-blue-500/10 transition-all duration-300 group"
@@ -1492,7 +2657,7 @@ function QuizList() {
                           const progressPercentage = quizProgress ?
                             calculatePercentage(quizProgress.completedQuestions, quiz.totalQuestions) : 0;
 
-                          return (
+  return (
                             <QuizCard
                               key={quiz.id}
                               id={quiz.id}
@@ -1560,7 +2725,52 @@ function QuizList() {
               : (liveDialogSub?.name || activeDialogSubcategory?.name || "");
             const dialogSubYoutube = liveDialogSub?.youtube_sublink ?? activeDialogSubcategory?.youtube_sublink ?? null;
 
-            return (
+            // Compute FULL unfiltered node quizzes so Exam auto-consolidation/de-consolidation and Assign "+ Todo el nodo" never lose items during search
+            let baseNodeQuizzes: Quiz[] = [];
+            if (activeDialogNode) {
+              const subId = dialogMapping?.subcategoryId || activeDialogNode.subcategoryId;
+              const additionalSubs = dialogMapping?.additionalSubcategories || activeDialogNode.additionalSubcategories || [];
+              const guestQuizIds = (dialogMapping?.additionalQuizzes && dialogMapping.additionalQuizzes.length > 0)
+                ? dialogMapping.additionalQuizzes
+                : (activeDialogNode.additionalQuizzes || []);
+
+              const quizSource = allQuizzesForAdmin || quizzes || [];
+
+              baseNodeQuizzes = quizSource.filter((q: Quiz) => {
+                const qId = Number(q.id);
+                const qSubId = q.subcategoryId ? Number(q.subcategoryId) : null;
+                const targetSubId = subId ? Number(subId) : null;
+
+                const isGuest = guestQuizIds && guestQuizIds.map(Number).includes(qId);
+                const isMain = targetSubId !== null && qSubId === targetSubId;
+                const isExtra = additionalSubs && additionalSubs.map(Number).includes(qSubId as number);
+
+                return isGuest || isMain || isExtra;
+              }).sort((a: any, b: any) => (a.sortOrder || 0) - (b.sortOrder || 0));
+            } else {
+              baseNodeQuizzes = activeDialogSubcategory.quizzes || [];
+            }
+
+            const overlayCustomIds: number[] =
+              activeDialogNode && mapOverlay?.customNodeQuizzes?.[activeDialogNode.id]
+                ? mapOverlay.customNodeQuizzes[activeDialogNode.id].map(Number)
+                : [];
+            const overlayCustomQuizzes: any[] =
+              overlayCustomIds.length > 0 && Array.isArray(mapOverlay?.customQuizzesMeta)
+                ? mapOverlay.customQuizzesMeta
+                    .filter((q: any) => overlayCustomIds.includes(Number(q.id)))
+                    .map((q: any) => ({ ...q, _isTeacherCustom: true }))
+                : [];
+            const existingIds = new Set(overlayCustomQuizzes.map((q: any) => Number(q.id)));
+            const allNodeQuizzes: Quiz[] = [
+              ...overlayCustomQuizzes,
+              ...baseNodeQuizzes.filter((q: any) => !existingIds.has(Number(q.id))),
+            ];
+            const quizzesForSub: Quiz[] = allNodeQuizzes.filter((q: Quiz) =>
+              q.title.toLowerCase().includes(quizSearchQuery.toLowerCase())
+            );
+
+  return (
             <>
               <DialogHeader className="pl-4 sm:pl-6 pr-14 sm:pr-14 pt-4 sm:pt-6 pb-2 shrink-0">
                 <div className="flex items-start justify-between gap-3 mb-2">
@@ -1573,9 +2783,67 @@ function QuizList() {
                     </DialogTitle>
                   </div>
                   <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                    {isExamModeForGroup && activeDialogNode && allNodeQuizzes.length > 0 && (() => {
+                      const coveringContainerId = getCoveringExamContainerId(activeDialogNode.id);
+                      const isWholeNodeInExam =
+                        selectedExamNodeIds.includes(activeDialogNode.id) || Boolean(coveringContainerId);
+                      return (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleExamWholeNode(activeDialogNode.id, allNodeQuizzes);
+                          }}
+                          className={cn(
+                            "h-8 px-2.5 rounded-lg text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer shrink-0",
+                            isWholeNodeInExam
+                              ? "bg-amber-500 text-slate-950 border-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.45)]"
+                              : "bg-amber-500/15 text-amber-200 border-amber-400/45 hover:bg-amber-500/30 hover:text-white"
+                          )}
+                          title={
+                            coveringContainerId
+                              ? "Incluido dentro de su unidad completa. Haz clic para excluir este tema."
+                              : "Incluir todos los cuestionarios de este tema en el parcial"
+                          }
+                        >
+                          {isWholeNodeInExam ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                          <span>
+                            {coveringContainerId
+                              ? "En unidad completa"
+                              : isWholeNodeInExam
+                                ? "Tema completo"
+                                : `Todo el tema (${allNodeQuizzes.length})`}
+                          </span>
+                        </button>
+                      );
+                    })()}
+                    {(isTeacher || isAdmin) && isAssignMode && assignTargetClassroom && allNodeQuizzes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setQueuedAssignQuizzes((prev) => {
+                            const existing = new Set(prev.map((p) => p.id));
+                            const toAdd = allNodeQuizzes
+                              .filter((q) => !existing.has(Number(q.id)))
+                              .map((q) => ({ id: Number(q.id), title: q.title, nodeLabel: dialogSubTitle }));
+                            return [...prev, ...toAdd];
+                          });
+                          toast({
+                            title: "Nodo añadido a la lista",
+                            description: `${allNodeQuizzes.length} actividad(es) listas para asignar a ${assignTargetClassroom.name}.`,
+                          });
+                        }}
+                        className="h-8 px-2.5 rounded-lg text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer shrink-0 bg-emerald-500/15 text-emerald-300 border-emerald-400/40 hover:bg-emerald-500/30 hover:text-white"
+                        title={`Añadir todos los cuestionarios de este nodo para asignar a ${assignTargetClassroom.name}`}
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">+ Todo el nodo</span>
+                      </button>
+                    )}
                     {(isTeacher || isAdmin) && activeDialogNode && (() => {
                       const isNodeSelected = selectedClassNodes.some((n) => n.nodeId === activeDialogNode.id);
-                      return (
+  return (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1631,66 +2899,12 @@ function QuizList() {
                   </div>
 
                   {(() => {
-                    let quizzesForSub = [];
-                    // Declare mapping at outer scope so keyword filter below can reference guest IDs
-                    const mapping = activeDialogNode ? nodeMappingsData?.find(m => m.nodeId === activeDialogNode.id) : null;
-
-                    if (activeDialogNode) {
-                      const subId = mapping?.subcategoryId || activeDialogNode.subcategoryId;
-                      const additionalSubs = mapping?.additionalSubcategories || activeDialogNode.additionalSubcategories || [];
-                      const guestQuizIds = (mapping?.additionalQuizzes && mapping.additionalQuizzes.length > 0)
-                        ? mapping.additionalQuizzes
-                        : (activeDialogNode.additionalQuizzes || []);
-
-                      // Use global source for Dialog to ensure guests from other categories are visible
-                      const quizSource = allQuizzesForAdmin || quizzes || [];
-                      
-                      console.log(`[DEBUG] Node: ${activeDialogNode.id}, Source: ${quizSource.length}, Guests: ${guestQuizIds.length}`);
-
-                      quizzesForSub = quizSource.filter((q: Quiz) => {
-                        const qId = Number(q.id);
-                        const qSubId = q.subcategoryId ? Number(q.subcategoryId) : null;
-                        const targetSubId = subId ? Number(subId) : null;
-
-                        const isGuest = guestQuizIds && guestQuizIds.map(Number).includes(qId);
-                        const isMain = targetSubId !== null && qSubId === targetSubId;
-                        const isExtra = additionalSubs && additionalSubs.map(Number).includes(qSubId as number);
-                        
-                        return isGuest || isMain || isExtra;
-                      }).sort((a: any, b: any) => (a.sortOrder || 0) - (b.sortOrder || 0));
-                    } else {
-                      quizzesForSub = activeDialogSubcategory.quizzes || [];
-                    }
-
-                  // Apply standard search filter
-                  quizzesForSub = quizzesForSub.filter((q: Quiz) =>
-                    q.title.toLowerCase().includes(quizSearchQuery.toLowerCase())
-                  );
-
-                  // Prepend teacher custom quizzes attached to this node (Fase 5 Overlay)
-                  const overlayCustomIds: number[] =
-                    activeDialogNode && mapOverlay?.customNodeQuizzes?.[activeDialogNode.id]
-                      ? mapOverlay.customNodeQuizzes[activeDialogNode.id].map(Number)
-                      : [];
-                  const overlayCustomQuizzes: any[] =
-                    overlayCustomIds.length > 0 && Array.isArray(mapOverlay?.customQuizzesMeta)
-                      ? mapOverlay.customQuizzesMeta
-                          .filter((q: any) => overlayCustomIds.includes(Number(q.id)))
-                          .filter((q: any) => q.title.toLowerCase().includes(quizSearchQuery.toLowerCase()))
-                          .map((q: any) => ({ ...q, _isTeacherCustom: true }))
-                      : [];
-                  const existingIds = new Set(overlayCustomQuizzes.map((q: any) => Number(q.id)));
-                  quizzesForSub = [
-                    ...overlayCustomQuizzes,
-                    ...quizzesForSub.filter((q: any) => !existingIds.has(Number(q.id))),
-                  ];
-
                   if (quizzesForSub.length === 0 && isAdmin) {
                     console.warn(`[DEBUG] No se encontraron cuestionarios para el nodo ${selectedNode?.id}. Intentando fallback...`);
                   }
 
                   if (quizzesForSub.length === 0) {
-                    return (
+  return (
                       <div className="text-center py-12 text-slate-500">
                         <Ban className="h-12 w-12 mx-auto mb-3 opacity-20" />
                         <p>No hay cuestionarios disponibles.</p>
@@ -1698,14 +2912,25 @@ function QuizList() {
                     );
                   }
 
-                  return (
+  return (
                     <div className="grid grid-cols-1 gap-3">
                       {quizzesForSub.map((quiz: Quiz) => {
                         const quizProgress = getQuizProgress(quiz.id);
                         const isCompleted = quizProgress?.status === 'completed';
                         const isHighlighted = quiz.id === highlightedQuizId;
+                        const coveringContainerId =
+                          isExamModeForGroup && activeDialogNode
+                            ? getCoveringExamContainerId(activeDialogNode.id)
+                            : null;
+                        const isWholeNodeInExam =
+                          isExamModeForGroup &&
+                          !!activeDialogNode &&
+                          (selectedExamNodeIds.includes(activeDialogNode.id) || Boolean(coveringContainerId));
+                        const isIndividualQuizInExam =
+                          isExamModeForGroup && !isWholeNodeInExam && selectedExamQuizzes.some((q) => q.id === Number(quiz.id));
+                        const isQuizInExam = isWholeNodeInExam || isIndividualQuizInExam;
 
-                        return (
+  return (
                           <div
                             key={quiz.id}
                             ref={(el) => {
@@ -1717,7 +2942,11 @@ function QuizList() {
                               "theme-node-quiz-card group flex flex-col gap-2.5 sm:gap-3 p-3 sm:p-4 rounded-xl transition-all",
                               isHighlighted
                                 ? "is-highlighted bg-blue-500/20 border-blue-500/50 shadow-[0_0_20px_rgba(59,130,246,0.3)] ring-1 ring-blue-400"
-                                : "bg-slate-800/40 border border-white/5 hover:bg-slate-800/60 hover:border-blue-500/30 hover:shadow-[0_0_15px_-3px_rgba(59,130,246,0.15)]"
+                                : isWholeNodeInExam
+                                  ? "bg-amber-500/10 border border-amber-400/50"
+                                  : isIndividualQuizInExam
+                                    ? "bg-violet-500/10 border border-violet-400/50"
+                                    : "bg-slate-800/40 border border-white/5 hover:bg-slate-800/60 hover:border-blue-500/30 hover:shadow-[0_0_15px_-3px_rgba(59,130,246,0.15)]"
                             )}
                           >
                             <div className="flex items-start justify-between gap-3">
@@ -1776,9 +3005,94 @@ function QuizList() {
                                   </span>
                                 )}
                                 <div className="flex items-center flex-wrap justify-end gap-1.5 sm:gap-2 shrink-0">
+                                  {isExamModeForGroup && activeDialogNode && (
+                                    <button
+                                      type="button"
+                                      className={cn(
+                                        "h-7 px-2.5 text-xs font-bold rounded-lg border transition-all flex items-center gap-1 shrink-0 cursor-pointer select-none",
+                                        isWholeNodeInExam
+                                          ? "bg-amber-500 text-slate-950 border-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.35)]"
+                                          : isQuizInExam
+                                            ? "bg-violet-600 text-white border-violet-400 shadow-[0_0_10px_rgba(167,139,250,0.4)]"
+                                            : "bg-violet-500/15 border-violet-400/45 text-violet-200 hover:bg-violet-500/30 hover:text-white"
+                                      )}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleToggleExamQuiz(
+                                          { id: Number(quiz.id), title: quiz.title },
+                                          activeDialogNode.id,
+                                          dialogSubTitle,
+                                          allNodeQuizzes
+                                        );
+                                      }}
+                                      title={
+                                        coveringContainerId
+                                          ? "Incluido dentro de su unidad completa. Usa 'En unidad completa' arriba para excluir este tema o desmarca la unidad en el mapa."
+                                          : isWholeNodeInExam
+                                            ? "Incluido como parte del tema completo. Haz clic para quitar solo este cuestionario."
+                                            : isQuizInExam
+                                              ? (isTeacher || isAdmin)
+                                                ? "Quitar este cuestionario del parcial"
+                                                : "Quitar este cuestionario del simulacro"
+                                              : (isTeacher || isAdmin)
+                                                ? "Añadir solo este cuestionario al parcial"
+                                                : "Añadir solo este cuestionario al simulacro"
+                                      }
+                                    >
+                                      {isQuizInExam ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Plus className="w-3.5 h-3.5 shrink-0" />}
+                                      <span>
+                                        {isQuizInExam
+                                          ? (isTeacher || isAdmin) ? "En parcial" : "En simulacro"
+                                          : (isTeacher || isAdmin) ? "Al parcial" : "Al simulacro"}
+                                      </span>
+                                    </button>
+                                  )}
+                                  {(isTeacher || isAdmin) && (() => {
+                                    const isQueued = queuedAssignQuizzes.some((q) => q.id === Number(quiz.id));
+  return (
+                                      <>
+                                        {isAssignMode && assignTargetClassroom && (
+                                          <button
+                                            type="button"
+                                            className={cn(
+                                              "h-7 px-2.5 text-xs font-bold rounded-lg border transition-all flex items-center gap-1 shrink-0 cursor-pointer select-none",
+                                              isQueued
+                                                ? "bg-emerald-600 text-white border-emerald-400 shadow-[0_0_10px_rgba(16,185,129,0.4)]"
+                                                : "bg-emerald-500/15 border-emerald-400/45 text-emerald-200 hover:bg-emerald-500/30 hover:text-white"
+                                            )}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleToggleQueuedAssignQuiz({
+                                                id: Number(quiz.id),
+                                                title: quiz.title,
+                                                nodeLabel: dialogSubTitle,
+                                              });
+                                            }}
+                                            title={`Seleccionar para asignar en lote a ${assignTargetClassroom.name}`}
+                                          >
+                                            {isQueued ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Plus className="w-3.5 h-3.5 shrink-0" />}
+                                            <span>{isQueued ? "En lista" : "Seleccionar"}</span>
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          className="h-7 px-2.5 text-xs font-bold rounded-lg border transition-all flex items-center gap-1 shrink-0 cursor-pointer select-none bg-slate-900/90 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/20 hover:text-white"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setQuickAssignFromBatch(false);
+                                            setQuickAssignQuizzes([{ id: Number(quiz.id), title: quiz.title }]);
+                                          }}
+                                          title="Asignar este cuestionario a un grupo o a estudiantes individuales"
+                                        >
+                                          <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                                          <span>Asignar</span>
+                                        </button>
+                                      </>
+                                    );
+                                  })()}
                                   {(isTeacher || isAdmin) && (() => {
                                     const isQuizSelected = selectedClassQuizzes.some((q) => q.id === quiz.id);
-                                    return (
+  return (
                                       <button
                                         type="button"
                                         className={cn(
@@ -2195,7 +3509,7 @@ function QuizList() {
             >
               Cerrar Guía
             </Button>
-            {activeTheoryQuiz && (
+            {activeTheoryQuiz && !isSpectatorMode && (
               <Button
                 size="sm"
                 className="bg-indigo-600 hover:bg-indigo-700 text-white font-medium shadow-lg shadow-indigo-500/20"
@@ -2205,12 +3519,151 @@ function QuizList() {
                 }}
               >
                 <PlayCircle className="w-4 h-4 mr-1.5" />
-                Comenzar Cuestionario
+                {isTeacher ? "Ver Cuestionario" : "Comenzar Cuestionario"}
               </Button>
             )}
           </div>
         </SheetContent>
       </Sheet>
+
+      {/* Pick Group Dialog to enter Visual Map Assign Mode */}
+      {(isTeacher || isAdmin) && (
+        <TeacherQuickAssignDialog
+          mode="pick-group"
+          intent={groupPickerIntent}
+          filterClassrooms={
+            groupPickerIntent === 'customize' || groupPickerIntent === 'exam'
+              ? assignedClassroomsForMap
+              : undefined
+          }
+          isOpen={isGroupPickerOpen}
+          onClose={() => setIsGroupPickerOpen(false)}
+          onSelectGroup={(cls) => {
+            if (groupPickerIntent === 'customize') {
+              setCustomizeClassroom(cls);
+              setIsCustomizeMode(true);
+              setCustomizePreviewAsStudent(false);
+              setIsAssignMode(false);
+              setIsExamModeForGroup(false);
+              setIsClassBuilderMode(false);
+              toast({
+                title: `Personalizando mapa: ${cls.name}`,
+                description: 'Toca nodos en el mapa para ocultarlos/mostrarlos o marcar metas, y luego pulsa Guardar.',
+              });
+              return;
+            }
+            if (groupPickerIntent === 'exam') {
+              if (examTargetClassroom?.id !== cls.id) {
+                setSelectedExamNodeIds([]);
+                setSelectedExamQuizzes([]);
+              }
+              setExamTargetClassroom(cls);
+              setIsExamModeForGroup(true);
+              setIsCustomizeMode(false);
+              setIsAssignMode(false);
+              setIsClassBuilderMode(false);
+              toast({
+                title: `Armando parcial para: ${cls.name}`,
+                description: 'Toca un nodo en el mapa para elegir cuestionarios o incluir todo el tema.',
+              });
+              return;
+            }
+            setAssignTargetClassroom(cls);
+            setIsAssignMode(true);
+            setIsCustomizeMode(false);
+            setIsExamModeForGroup(false);
+            setIsClassBuilderMode(false);
+            toast({
+              title: `Modo Asignar activo: ${cls.name}`,
+              description: "Abre cualquier nodo para seleccionar actividades o asignarlas directamente.",
+            });
+          }}
+        />
+      )}
+
+      {/* Quick Assign Dialog (single quiz or batch from map) */}
+      {(isTeacher || isAdmin) && (
+        <TeacherQuickAssignDialog
+          mode="assign"
+          isOpen={quickAssignQuizzes !== null}
+          onClose={() => {
+            setQuickAssignQuizzes(null);
+            setQuickAssignFromBatch(false);
+          }}
+          quizzes={quickAssignQuizzes || []}
+          initialClassroomId={assignTargetClassroom?.id ?? null}
+          onRemoveQuiz={
+            quickAssignFromBatch
+              ? (quizId) => {
+                  setQueuedAssignQuizzes((prev) => prev.filter((q) => q.id !== quizId));
+                  setQuickAssignQuizzes((prev) => (prev ? prev.filter((q) => q.id !== quizId) : null));
+                }
+              : undefined
+          }
+          onSuccess={() => {
+            if (quickAssignFromBatch) {
+              setQueuedAssignQuizzes([]);
+              setQuickAssignFromBatch(false);
+            }
+          }}
+        />
+      )}
+      {/* Unsaved changes confirmation dialog when leaving Graphical Customize Mode */}
+      <Dialog
+        open={pendingCustomizeExitCallback !== null}
+        onOpenChange={(open) => !open && setPendingCustomizeExitCallback(null)}
+      >
+        <DialogContent className="bg-slate-900 border-white/15 text-white w-[95vw] sm:max-w-lg rounded-2xl p-5 sm:p-6">
+          <DialogHeader className="pr-6">
+            <DialogTitle className="flex items-center gap-2 text-lg">
+              <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0" />
+              Tienes cambios sin guardar
+            </DialogTitle>
+            <DialogDescription className="text-slate-300 text-sm">
+              Modificaste el mapa de <strong className="text-white">{customizeClassroom?.name || 'tu grupo'}</strong>. ¿Qué deseas hacer antes de salir?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex flex-col-reverse sm:flex-row sm:flex-wrap sm:justify-end gap-2 sm:space-x-0 pt-2">
+            <Button
+              variant="ghost"
+              onClick={() => setPendingCustomizeExitCallback(null)}
+              className="text-slate-300 hover:text-white"
+            >
+              Seguir editando
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                const cb = pendingCustomizeExitCallback;
+                setPendingCustomizeExitCallback(null);
+                restoreCustomizeFromConfig();
+                if (cb) cb();
+              }}
+              className="border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
+            >
+              Salir sin guardar
+            </Button>
+            <Button
+              disabled={saveCustomizeMapMutation.isPending}
+              onClick={async () => {
+                const cb = pendingCustomizeExitCallback;
+                skipPreviewAfterSaveRef.current = true;
+                try {
+                  await saveCustomizeMapMutation.mutateAsync();
+                  setPendingCustomizeExitCallback(null);
+                  if (cb) cb();
+                } catch {
+                  skipPreviewAfterSaveRef.current = false;
+                }
+              }}
+              className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+            >
+              {saveCustomizeMapMutation.isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
+              Guardar y salir
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
-import { useLocation } from 'wouter';
+import { useQuery } from '@tanstack/react-query';
 import { isUserPremium } from '@shared/subscription-utils';
 
-interface SessionData {
+export interface SessionData {
   userId?: number;
   role?: string;
   username?: string;
@@ -22,50 +21,42 @@ interface SessionData {
 }
 
 export function useSession() {
-  const [session, setSession] = useState<SessionData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [location, setLocation] = useLocation();
-
-  useEffect(() => {
-    const checkSession = async () => {
+  const { data: session = null, isLoading: loading } = useQuery<SessionData | null>({
+    queryKey: ['/api/auth/me'],
+    queryFn: async () => {
       try {
-        const response = await fetch('/api/auth/me');
-
-        if (response.ok) {
-          const userData = await response.json();
-          const isUserPremiumFlag = Boolean(userData.isPremium ?? userData.effectivePremium ?? isUserPremium(userData));
-
-          setSession({
-            userId: userData.id,
-            role: userData.role,
-            username: userData.username,
-            hintCredits: userData.hintCredits,
-            tourStatus: userData.tourStatus,
-            canReport: userData.canReport,
-            canCreateAiQuizzes: Boolean(userData.canCreateAiQuizzes),
-            isImpersonating: userData.isImpersonating,
-            subscriptionStatus: userData.subscriptionStatus,
-            subscriptionPlan: userData.subscriptionPlan,
-            subscriptionEndDate: userData.subscriptionEndDate,
-            isPremium: isUserPremiumFlag,
-            effectivePremium: isUserPremiumFlag,
-            premiumSource: userData.premiumSource || null,
-            premiumSponsorName: userData.premiumSponsorName || null,
-            teacherProfile: userData.teacherProfile || null,
-          });
-        } else {
-          setSession(null);
-        }
+        const response = await fetch('/api/auth/me', { credentials: 'include' });
+        if (!response.ok) return null;
+        const userData = await response.json();
+        const isUserPremiumFlag = Boolean(
+          userData.isPremium ?? userData.effectivePremium ?? isUserPremium(userData)
+        );
+        return {
+          userId: userData.id,
+          role: userData.role,
+          username: userData.username,
+          hintCredits: userData.hintCredits,
+          tourStatus: userData.tourStatus,
+          canReport: userData.canReport,
+          canCreateAiQuizzes: Boolean(userData.canCreateAiQuizzes),
+          isImpersonating: userData.isImpersonating,
+          subscriptionStatus: userData.subscriptionStatus,
+          subscriptionPlan: userData.subscriptionPlan,
+          subscriptionEndDate: userData.subscriptionEndDate,
+          isPremium: isUserPremiumFlag,
+          effectivePremium: isUserPremiumFlag,
+          premiumSource: userData.premiumSource || null,
+          premiumSponsorName: userData.premiumSponsorName || null,
+          teacherProfile: userData.teacherProfile || null,
+        };
       } catch (error) {
-        console.error("Error verificando sesión:", error);
-        setSession(null);
-      } finally {
-        setLoading(false);
+        console.error('Error verificando sesión:', error);
+        return null;
       }
-    };
-
-    checkSession();
-  }, [location]);
+    },
+    staleTime: 60 * 1000,
+    retry: false,
+  });
 
   return { session, loading };
 }

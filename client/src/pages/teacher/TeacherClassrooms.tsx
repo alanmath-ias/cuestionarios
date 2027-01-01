@@ -11,6 +11,11 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { TeacherHint, formatGradeLabel, resolveClassroomMaps } from "@/components/teacher/TeacherHint";
+import { ClassroomFormDialog } from "@/components/teacher/ClassroomFormDialog";
+import { useSmartBack } from "@/lib/smart-back";
+import { FULL_MAP_TOKEN } from "@shared/subject-grades";
 import {
   Dialog,
   DialogContent,
@@ -31,20 +36,16 @@ import {
   BookOpen,
   ArrowLeft,
   Archive,
+  Pencil,
 } from "lucide-react";
 
 export default function TeacherClassrooms() {
   const { toast } = useToast();
+  const goBack = useSmartBack("/teacher");
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingClassroom, setEditingClassroom] = useState<any>(null);
   const [qrClassroom, setQrClassroom] = useState<any>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
-  const [form, setForm] = useState({
-    name: "",
-    description: "",
-    grade: "",
-    defaultCategoryIds: [] as number[],
-    requiresApproval: false,
-  });
 
   const { data, isLoading } = useQuery<any>({
     queryKey: ["/api/teacher/classrooms"],
@@ -68,24 +69,12 @@ export default function TeacherClassrooms() {
       .catch(() => setQrDataUrl(""));
   }, [qrClassroom]);
 
-  const createMutation = useMutation({
-    mutationFn: async () => apiRequest("POST", "/api/teacher/classrooms", form),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/teacher/classrooms"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/teacher/dashboard"] });
-      setCreateOpen(false);
-      setForm({ name: "", description: "", grade: "", defaultCategoryIds: [], requiresApproval: false });
-      toast({ title: "Grupo creado", description: "Comparte el código o QR con tus estudiantes." });
-    },
-    onError: (err: any) => {
-      toast({ title: "Error", description: err?.message || "No se pudo crear el grupo.", variant: "destructive" });
-    },
-  });
-
   const regenMutation = useMutation({
     mutationFn: async (id: number) => apiRequest("POST", `/api/teacher/classrooms/${id}/regenerate-code`),
-    onSuccess: () => {
+    onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ["/api/teacher/classrooms"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/teacher/dashboard"] });
+      queryClient.invalidateQueries({ queryKey: [`/api/teacher/classrooms/${id}/detail`] });
       toast({ title: "Código regenerado" });
     },
   });
@@ -98,15 +87,6 @@ export default function TeacherClassrooms() {
       toast({ title: "Grupo archivado", description: "Los cupos de sus estudiantes exclusivos se han liberado." });
     },
   });
-
-  const toggleCategory = (catId: number) => {
-    setForm((prev) => ({
-      ...prev,
-      defaultCategoryIds: prev.defaultCategoryIds.includes(catId)
-        ? prev.defaultCategoryIds.filter((x) => x !== catId)
-        : [...prev.defaultCategoryIds, catId],
-    }));
-  };
 
   const copyLink = (code: string) => {
     const url = `${window.location.origin}/join/${code}`;
@@ -123,15 +103,14 @@ export default function TeacherClassrooms() {
   };
 
   return (
+    <TooltipProvider delayDuration={450}>
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8">
       <div className="max-w-7xl mx-auto space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Link href="/teacher">
-              <Button variant="ghost" size="icon" className="text-slate-400 hover:text-white">
-                <ArrowLeft className="h-5 w-5" />
-              </Button>
-            </Link>
+            <Button variant="ghost" size="icon" onClick={goBack} className="text-slate-400 hover:text-white" title="Volver">
+              <ArrowLeft className="h-5 w-5" />
+            </Button>
             <div>
               <h1 className="text-2xl md:text-3xl font-black text-white flex items-center gap-2">
                 <BookOpen className="h-7 w-7 text-cyan-400" />
@@ -139,7 +118,26 @@ export default function TeacherClassrooms() {
               </h1>
               <p className="text-sm text-slate-400">
                 {profile
-                  ? `Grupos: ${profile.usedClassrooms}/${profile.effectiveMaxClassrooms ?? "∞"} · Materias asignables: ${profile.effectiveMaxCategories ?? "∞"}`
+                  ? (() => {
+                      const allowedGrades = profile.effectiveAllowedCategoryGrades as Record<string, string[]> | null | undefined;
+                      const catSummary =
+                        allowedGrades && Object.keys(allowedGrades).length > 0
+                          ? (() => {
+                              const allTokens = Object.values(allowedGrades).flat().map((t) => String(t).trim()).filter(Boolean);
+                              const hasFull = allTokens.some((t) => t.toLowerCase() === FULL_MAP_TOKEN);
+                              const uniq = Array.from(
+                                new Set(allTokens.filter((t) => t.toLowerCase() !== FULL_MAP_TOKEN))
+                              ).sort((a, b) => Number(a) - Number(b));
+                              if (uniq.length > 0) {
+                                return hasFull
+                                  ? `Plan: Súper + Grado ${uniq.map((g) => `${g}°`).join(", ")}`
+                                  : `Plan: Grado ${uniq.map((g) => `${g}°`).join(", ")}`;
+                              }
+                              return "Plan: Súper Mapa";
+                            })()
+                          : `Materia${profile.effectiveMaxCategories === 1 ? "" : "s"} asignable${profile.effectiveMaxCategories === 1 ? "" : "s"}: ${profile.effectiveMaxCategories ?? "∞"}`;
+                      return `Grupos: ${profile.usedClassrooms}/${profile.effectiveMaxClassrooms ?? "∞"} · ${catSummary}`;
+                    })()
                   : "Gestiona tus salones y códigos de inscripción."}
               </p>
             </div>
@@ -165,19 +163,53 @@ export default function TeacherClassrooms() {
           </Card>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {classrooms.map((c) => (
+            {classrooms.map((c) => {
+              const clsMaps = resolveClassroomMaps(c, categories, profile);
+              return (
               <Card key={c.id} className="bg-slate-900/70 border-white/10 hover:border-cyan-500/40 transition flex flex-col">
                 <CardHeader className="pb-2">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <CardTitle className="text-lg text-white">{c.name}</CardTitle>
+                    <div className="min-w-0 flex-1">
+                      <CardTitle className="text-lg text-white truncate">{c.name}</CardTitle>
                       <p className="text-xs text-slate-400 mt-0.5">
-                        {c.grade ? `Grado ${c.grade}` : "Sin grado especificado"}
+                        {c.grade ? formatGradeLabel(c.grade) : "Sin grado especificado"}
                         {c.schoolName ? ` · ${c.schoolName}` : ""}
                       </p>
+                      {clsMaps.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-2">
+                          {clsMaps.map((m) => (
+                            <TeacherHint
+                              key={m.scopeKey}
+                              content={
+                                m.isCustomized
+                                  ? `Abrir la versión adaptada de ${c.name} (${m.statusLabel}). El Mapa Oficial sigue completo.`
+                                  : `Abrir ${m.label} (mapa completo, sin personalizar aún).`
+                              }
+                            >
+                              <Link href={m.studentViewHref} className="inline-flex">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border transition cursor-pointer ${
+                                    m.isCustomized
+                                      ? "bg-teal-500/20 border-teal-400/45 text-teal-200 hover:bg-teal-500/30 hover:text-white"
+                                      : "bg-emerald-500/15 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/25 hover:text-white"
+                                  }`}
+                                >
+                                  <BookOpen className="h-2.5 w-2.5 shrink-0" />
+                                  <span>{m.label}</span>
+                                  {m.isCustomized && (
+                                    <span className="text-[9.5px] px-1 rounded bg-teal-950/80 text-teal-300 border border-teal-400/30">
+                                      {m.statusLabel}
+                                    </span>
+                                  )}
+                                </span>
+                              </Link>
+                            </TeacherHint>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     {c.pendingCount > 0 && (
-                      <Badge className="bg-amber-500/20 text-amber-300">{c.pendingCount} pend.</Badge>
+                      <Badge className="bg-amber-500/20 text-amber-300 shrink-0">{c.pendingCount} pend.</Badge>
                     )}
                   </div>
                 </CardHeader>
@@ -202,33 +234,52 @@ export default function TeacherClassrooms() {
                         <div className="font-mono text-sm text-white">{c.joinCode}</div>
                       </div>
                       <div className="flex gap-1">
-                        <Button size="icon" variant="ghost" className="h-7 w-7 text-cyan-300" onClick={() => copyLink(c.joinCode)} title="Copiar enlace">
-                          <Copy className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button size="icon" variant="ghost" className="h-7 w-7 text-cyan-300" onClick={() => setQrClassroom(c)} title="Ver código QR">
-                          <QrCode className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button size="icon" variant="ghost" className="h-7 w-7 text-slate-400" onClick={() => regenMutation.mutate(c.id)} title="Regenerar código">
-                          <RefreshCw className="h-3.5 w-3.5" />
-                        </Button>
+                        <TeacherHint content="Copiar enlace de invitación para compartir por WhatsApp o classroom.">
+                          <Button size="icon" variant="ghost" className="h-7 w-7 text-cyan-300" onClick={() => copyLink(c.joinCode)}>
+                            <Copy className="h-3.5 w-3.5" />
+                          </Button>
+                        </TeacherHint>
+                        <TeacherHint content="Mostrar o descargar código QR para proyectar en clase.">
+                          <Button size="icon" variant="ghost" className="h-7 w-7 text-cyan-300" onClick={() => setQrClassroom(c)}>
+                            <QrCode className="h-3.5 w-3.5" />
+                          </Button>
+                        </TeacherHint>
+                        <TeacherHint content="Generar un nuevo código e invalidar el anterior.">
+                          <Button size="icon" variant="ghost" className="h-7 w-7 text-slate-400" onClick={() => regenMutation.mutate(c.id)}>
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          </Button>
+                        </TeacherHint>
                       </div>
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/5">
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-8 w-8 text-slate-400 hover:text-red-400"
-                      title="Archivar grupo"
-                      onClick={() => {
-                        if (confirm(`¿Archivar "${c.name}"? Se liberarán los cupos de sus alumnos exclusivos.`)) {
-                          archiveMutation.mutate(c.id);
-                        }
-                      }}
-                    >
-                      <Archive className="h-4 w-4" />
-                    </Button>
+                    <div className="flex items-center gap-1">
+                      <TeacherHint content="Editar nombre, grado y los mapas (materias/grados) asignados a este grupo.">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-8 w-8 text-slate-300 hover:text-cyan-300"
+                          onClick={() => setEditingClassroom(c)}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                      </TeacherHint>
+                      <TeacherHint content="Archivar este grupo y liberar los cupos de sus alumnos exclusivos.">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-8 w-8 text-slate-400 hover:text-red-400"
+                          onClick={() => {
+                            if (confirm(`¿Archivar "${c.name}"? Se liberarán los cupos de sus alumnos exclusivos.`)) {
+                              archiveMutation.mutate(c.id);
+                            }
+                          }}
+                        >
+                          <Archive className="h-4 w-4" />
+                        </Button>
+                      </TeacherHint>
+                    </div>
                     <Link href={`/teacher/classrooms/${c.id}`}>
                       <Button size="sm" className="bg-cyan-600/90 hover:bg-cyan-500">
                         Abrir grupo <ArrowRight className="h-3.5 w-3.5 ml-1.5" />
@@ -237,68 +288,29 @@ export default function TeacherClassrooms() {
                   </div>
                 </CardContent>
               </Card>
-            ))}
+              );
+            })}
           </div>
         )}
 
-        {/* Create Classroom Dialog */}
-        <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-          <DialogContent className="bg-slate-900 border-white/10 text-white max-w-lg max-h-[85vh] overflow-y-auto">
-            <DialogHeader className="pr-10">
-              <DialogTitle>Crear Nuevo Grupo</DialogTitle>
-              <DialogDescription className="text-slate-400">
-                Los estudiantes que ingresen con el código recibirán automáticamente estas materias.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-3 py-2">
-              <div>
-                <Label>Nombre del grupo *</Label>
-                <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Ej: Álgebra 8°A" className="bg-slate-950 border-white/10 mt-1" />
-              </div>
-              <div>
-                <Label>Grado / Nivel</Label>
-                <Input value={form.grade} onChange={(e) => setForm({ ...form, grade: e.target.value })} placeholder="Ej: 8, 9, Universitario" className="bg-slate-950 border-white/10 mt-1" />
-              </div>
-              <div>
-                <Label>Descripción</Label>
-                <Textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} rows={2} className="bg-slate-950 border-white/10 mt-1" />
-              </div>
-              <div>
-                <Label>Materias por defecto para el grupo</Label>
-                <div className="grid grid-cols-2 gap-1.5 mt-2 max-h-44 overflow-y-auto p-2 bg-slate-950 rounded-lg border border-white/10">
-                  {categories.map((cat: any) => {
-                    const selected = form.defaultCategoryIds.includes(cat.id);
-                    return (
-                      <button
-                        type="button"
-                        key={cat.id}
-                        onClick={() => toggleCategory(cat.id)}
-                        className={`text-left text-xs px-2.5 py-1.5 rounded border transition ${
-                          selected
-                            ? "bg-cyan-500/20 border-cyan-500/50 text-cyan-200 font-semibold"
-                            : "bg-slate-900 border-white/5 text-slate-300 hover:border-white/20"
-                        }`}
-                      >
-                        {cat.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <div className="flex items-center justify-between pt-1">
-                <Label>Requerir aprobación manual para ingresar</Label>
-                <Switch checked={form.requiresApproval} onCheckedChange={(v) => setForm({ ...form, requiresApproval: v })} />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button variant="ghost" onClick={() => setCreateOpen(false)}>Cancelar</Button>
-              <Button onClick={() => createMutation.mutate()} disabled={createMutation.isPending || !form.name.trim()} className="bg-cyan-600 hover:bg-cyan-500">
-                {createMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                Crear Grupo
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {/* Create / Edit Classroom Dialogs */}
+        <ClassroomFormDialog
+          open={createOpen}
+          onOpenChange={setCreateOpen}
+          mode="create"
+          categories={categories}
+          profile={profile}
+          isTeacherRole={Boolean(profile)}
+        />
+        <ClassroomFormDialog
+          open={!!editingClassroom}
+          onOpenChange={(o) => !o && setEditingClassroom(null)}
+          mode="edit"
+          classroom={editingClassroom}
+          categories={categories}
+          profile={profile}
+          isTeacherRole={Boolean(profile)}
+        />
 
         {/* QR Dialog */}
         <Dialog open={!!qrClassroom} onOpenChange={(o) => !o && setQrClassroom(null)}>
@@ -334,5 +346,6 @@ export default function TeacherClassrooms() {
         </Dialog>
       </div>
     </div>
+    </TooltipProvider>
   );
 }

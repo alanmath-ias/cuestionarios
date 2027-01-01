@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useDuel } from "@/hooks/use-duel";
 import { useSession } from "@/hooks/useSession";
+import { useSmartBack } from "@/lib/smart-back";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -64,6 +65,7 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
     
     const { session } = useSession();
     const { toast } = useToast();
+    const goBack = useSmartBack(isTeacherMode ? "/teacher" : "/admin");
 
     // Configuration state
     const [selectedStudents, setSelectedStudents] = useState<User[]>([]);
@@ -405,6 +407,17 @@ export default function AdminChallengeManager({ mode = 'admin' }: { mode?: 'admi
 
     return (
         <div className="min-h-screen bg-slate-950 p-6 text-slate-100">
+            <div className="max-w-7xl mx-auto mb-4 flex items-center justify-between gap-3">
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={goBack}
+                    className="text-slate-400 hover:text-white hover:bg-white/10 -ml-2"
+                >
+                    <ArrowLeft className="w-4 h-4 mr-1.5" />
+                    Volver
+                </Button>
+            </div>
             <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8">
 
                 {/* Left Column: Configuration */}

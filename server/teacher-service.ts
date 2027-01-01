@@ -19,13 +19,19 @@ import {
   hasPersonalActiveSubscription,
   type PremiumSource,
 } from "../shared/subscription-utils.js";
+import {
+  FULL_MAP_TOKEN,
+  parseTeacherCategoryGradeRestriction,
+  resolveClassroomAssignedMapScopes,
+  sanitizeGradesForCategory,
+} from "../shared/subject-grades.js";
 
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
 export const DEFAULT_TRIAL_DAYS = 14;
 export const DEFAULT_TRIAL_MAX_STUDENTS = 5;
 export const DEFAULT_TRIAL_MAX_CLASSROOMS = 2;
-export const DEFAULT_TRIAL_MAX_CATEGORIES = 2;
+export const DEFAULT_TRIAL_MAX_CATEGORIES = 1;
 
 export function isDateNotExpired(endDate?: string | Date | null, now: Date = new Date()): boolean {
   if (!endDate) return true;
@@ -280,6 +286,19 @@ export async function getTeacherProfileWithSchool(userId: number) {
   const usedClassrooms = classroomRows.filter((c) => !c.isArchived).length;
   const catAccess = await getTeacherEffectiveCategoryAccess(userId, profile, school);
   const licenseActive = isTeacherLicenseActive(profile, school);
+  const effectiveAllowedCategoryGrades = school ? null : (catAccess.allowedCategoryGrades || null);
+  const isUnlimitedCategories =
+    licenseActive &&
+    catAccess.maxCategories === null &&
+    (!catAccess.allowedCategoryIds || catAccess.allowedCategoryIds.length === 0);
+  const needsCategoryOnboarding = Boolean(
+    !school &&
+      licenseActive &&
+      (profile.subscriptionStatus === "trial" || catAccess.maxCategories === 1) &&
+      catAccess.maxCategories !== null &&
+      (!catAccess.allowedCategoryIds || catAccess.allowedCategoryIds.length === 0) &&
+      catAccess.usedCategoryIds.length === 0
+  );
 
   return {
     ...profile,
@@ -291,6 +310,9 @@ export async function getTeacherProfileWithSchool(userId: number) {
     effectiveMaxClassrooms: school ? null : profile.maxClassrooms,
     effectiveMaxCategories: catAccess.maxCategories,
     effectiveAllowedCategoryIds: catAccess.allowedCategoryIds,
+    effectiveAllowedCategoryGrades,
+    isUnlimitedCategories,
+    needsCategoryOnboarding,
     usedStudents,
     usedClassrooms,
     usedCategoryIds: catAccess.usedCategoryIds,
@@ -525,6 +547,11 @@ export async function getTeacherEffectiveCategoryAccess(
   const allowedCategoryIds: number[] | null = Array.isArray(rawAllowed) && rawAllowed.length > 0
     ? rawAllowed.map(Number).filter((n) => Number.isFinite(n))
     : null;
+  const rawAllowedGrades = !school ? (profile as any)?.allowedCategoryGrades : null;
+  const allowedCategoryGrades: Record<string, string[]> | null =
+    rawAllowedGrades && typeof rawAllowedGrades === "object" && Object.keys(rawAllowedGrades).length > 0
+      ? rawAllowedGrades
+      : null;
 
   // Categories currently used across the teacher's active classrooms
   const clsRows = await db
@@ -551,6 +578,9 @@ export async function getTeacherEffectiveCategoryAccess(
           message: "Una o más materias seleccionadas no están incluidas en tu plan/colegio.",
         };
       }
+      // When allowedCategoryIds is explicitly set (e.g. a grade bundle like 9° -> [2, 22, 19]),
+      // any subset of those allowed categories is permitted.
+      return { ok: true };
     }
     if (maxCategories !== null && maxCategories !== undefined) {
       const combined = new Set([...usedCategoryIds, ...clean]);
@@ -567,30 +597,170 @@ export async function getTeacherEffectiveCategoryAccess(
   return {
     maxCategories,
     allowedCategoryIds,
+    allowedCategoryGrades,
     usedCategoryIds,
     validateCategorySelection,
   };
 }
 
-export async function assignCategoriesAdditive(userId: number, categoryIds: number[]): Promise<void> {
+export async function canTeacherAccessCategory(
+  teacherId: number,
+  categoryId: number,
+  options?: {
+    grade?: string | null;
+    allowIfAnyGradeUnlocked?: boolean;
+    preloadedProfile?: any;
+  }
+): Promise<{
+  allowed: boolean;
+  reason?: "expired" | "locked_category" | "locked_grade" | "needs_onboarding";
+  allowedGrades?: string[] | null;
+  message?: string;
+}> {
+  const profile = options?.preloadedProfile ?? (await getTeacherProfileWithSchool(teacherId));
+  if (!profile || !profile.licenseActive) {
+    return {
+      allowed: false,
+      reason: "expired",
+      message: "Tu prueba gratuita o licencia docente no está vigente. Mejora tu plan para continuar.",
+    };
+  }
+  if (profile.isUnlimitedCategories) {
+    return { allowed: true };
+  }
+
+  const targetCatId = Number(categoryId);
+  if (profile.effectiveAllowedCategoryIds && profile.effectiveAllowedCategoryIds.length > 0) {
+    if (!profile.effectiveAllowedCategoryIds.includes(targetCatId)) {
+      return {
+        allowed: false,
+        reason: "locked_category",
+        message: "Esta materia no está incluida en tu plan docente actual.",
+      };
+    }
+
+    const r = parseTeacherCategoryGradeRestriction(targetCatId, profile.effectiveAllowedCategoryGrades);
+    if (r.isRestricted && !options?.allowIfAnyGradeUnlocked) {
+      const reqGrade = options?.grade ? String(options.grade).replace(/^grade-/i, "").trim() : null;
+      const isFullRequest = !reqGrade || reqGrade.toLowerCase() === FULL_MAP_TOKEN;
+      if ((isFullRequest && !r.canUseFull) || (!isFullRequest && !r.allowedGrades.includes(reqGrade))) {
+        const gradeLabel = r.allowedGrades.map((g) => `${g}°`).join(", ");
+        const scopeDesc = r.canUseFull ? `el Súper Mapa y el grado ${gradeLabel}` : `el grado ${gradeLabel}`;
+        return {
+          allowed: false,
+          reason: "locked_grade",
+          allowedGrades: r.allowedGrades,
+          message: `Tu plan docente incluye únicamente ${scopeDesc} en esta materia.`,
+        };
+      }
+    }
+
+    return { allowed: true, allowedGrades: r.isRestricted ? r.allowedGrades : null };
+  }
+
+  if (profile.effectiveMaxCategories !== null && profile.effectiveMaxCategories !== undefined) {
+    const usedIds = profile.usedCategoryIds || [];
+    if (profile.needsCategoryOnboarding) {
+      return {
+        allowed: false,
+        reason: "needs_onboarding",
+        message: "Primero elige tu grado o materia de prueba.",
+      };
+    }
+    if (usedIds.length < profile.effectiveMaxCategories) {
+      return { allowed: true };
+    }
+    if (!usedIds.includes(targetCatId)) {
+      return {
+        allowed: false,
+        reason: "locked_category",
+        message: "Esta materia no está incluida en tu plan docente actual.",
+      };
+    }
+    return { allowed: true };
+  }
+
+  return { allowed: true };
+}
+
+export async function assignCategoriesAdditive(
+  userId: number,
+  categoryIds: number[],
+  categoryGrades?: Record<string, string[]> | null
+): Promise<void> {
   const clean = Array.from(new Set(categoryIds.map(Number).filter((n) => Number.isFinite(n) && n > 0)));
   if (clean.length === 0) return;
 
   for (const catId of clean) {
-    await db
-      .insert(userCategories)
-      .values({ userId, categoryId: catId })
-      .onConflictDoNothing();
+    const requestedRaw = categoryGrades?.[String(catId)];
+    const requestsFull =
+      Array.isArray(requestedRaw) &&
+      (requestedRaw.length === 0 ||
+        requestedRaw.some((g) => String(g ?? "").trim().toLowerCase() === FULL_MAP_TOKEN));
+    const sanitizedNew = Array.isArray(requestedRaw) ? sanitizeGradesForCategory(catId, requestedRaw) : [];
+
+    const [existing] = await db
+      .select({
+        id: userCategories.id,
+        assignedGrades: userCategories.assignedGrades,
+      })
+      .from(userCategories)
+      .where(and(eq(userCategories.userId, userId), eq(userCategories.categoryId, catId)))
+      .limit(1);
+
+    if (!existing) {
+      await db
+        .insert(userCategories)
+        .values({
+          userId,
+          categoryId: catId,
+          assignedGrades: requestsFull && !sanitizedNew.includes(FULL_MAP_TOKEN) ? [] : sanitizedNew,
+        })
+        .onConflictDoNothing();
+    } else if (sanitizedNew.length > 0 || requestsFull) {
+      const currentGrades = Array.isArray(existing.assignedGrades)
+        ? existing.assignedGrades.map(String).filter(Boolean)
+        : [];
+      const hasNumericNew = sanitizedNew.some((g) => g !== FULL_MAP_TOKEN);
+      if (currentGrades.length > 0) {
+        const toMerge = requestsFull
+          ? [FULL_MAP_TOKEN, ...currentGrades, ...sanitizedNew]
+          : [...currentGrades, ...sanitizedNew];
+        const merged = sanitizeGradesForCategory(catId, toMerge);
+        await db
+          .update(userCategories)
+          .set({ assignedGrades: merged })
+          .where(eq(userCategories.id, existing.id));
+      } else if (hasNumericNew) {
+        // Student currently has [] (Super Map) and is gaining a grade-specific view: preserve Super Map + add grade!
+        const merged = sanitizeGradesForCategory(catId, [FULL_MAP_TOKEN, ...sanitizedNew]);
+        await db
+          .update(userCategories)
+          .set({ assignedGrades: merged })
+          .where(eq(userCategories.id, existing.id));
+      }
+    }
   }
 }
 
 export async function syncAssignmentsToStudent(classroomId: number, studentId: number): Promise<void> {
   const assignments = await db
-    .select({ quizId: classroomAssignments.quizId, responseMode: classroomAssignments.responseMode })
+    .select({
+      quizId: classroomAssignments.quizId,
+      responseMode: classroomAssignments.responseMode,
+      targetStudentIds: classroomAssignments.targetStudentIds,
+    })
     .from(classroomAssignments)
     .where(eq(classroomAssignments.classroomId, classroomId));
 
   for (const a of assignments) {
+    if (
+      Array.isArray(a.targetStudentIds) &&
+      a.targetStudentIds.length > 0 &&
+      !a.targetStudentIds.map(Number).includes(Number(studentId))
+    ) {
+      continue;
+    }
     await db
       .insert(userQuizzes)
       .values({
@@ -706,7 +876,21 @@ export async function enrollStudentInClassroom(
 
   if (desiredStatus === "active") {
     if (Array.isArray(cls.defaultCategoryIds) && cls.defaultCategoryIds.length > 0) {
-      await assignCategoriesAdditive(studentId, cls.defaultCategoryIds);
+      const teacherRestrictedMap =
+        !isTeacherAdmin && !school && (teacherProfile as any)?.allowedCategoryGrades
+          ? ((teacherProfile as any).allowedCategoryGrades as Record<string, string[]>)
+          : null;
+
+      const scopes = resolveClassroomAssignedMapScopes(cls as any, teacherRestrictedMap);
+      const enrollGradesMap: Record<string, string[]> = {};
+      for (const s of scopes) {
+        const key = String(s.categoryId);
+        const token = s.grade === null ? FULL_MAP_TOKEN : s.grade;
+        if (!enrollGradesMap[key]) enrollGradesMap[key] = [];
+        if (!enrollGradesMap[key].includes(token)) enrollGradesMap[key].push(token);
+      }
+
+      await assignCategoriesAdditive(studentId, cls.defaultCategoryIds, enrollGradesMap);
     }
     await syncAssignmentsToStudent(classroomId, studentId);
   }
@@ -815,8 +999,31 @@ export async function getUserOriginMap() {
 // ── Chat, visibilidad y controles de convivencia por grupo ───────────────────
 
 export async function ensureClassroomChatColumns(): Promise<void> {
-  await db.execute(sql`ALTER TABLE classrooms ADD COLUMN IF NOT EXISTS allow_student_chat BOOLEAN NOT NULL DEFAULT true`);
-  await db.execute(sql`ALTER TABLE classrooms ADD COLUMN IF NOT EXISTS allow_external_search BOOLEAN NOT NULL DEFAULT true`);
+  const existingRows = Array.from(
+    await db.execute(sql`
+      SELECT table_name, column_name
+      FROM information_schema.columns
+      WHERE table_schema = current_schema()
+        AND (
+          (table_name = 'classrooms' AND column_name IN ('allow_student_chat', 'allow_external_search', 'default_category_grades'))
+          OR (table_name = 'classroom_assignments' AND column_name = 'target_student_ids')
+        )
+    `)
+  ) as Array<{ table_name: string; column_name: string }>;
+  const existing = new Set(existingRows.map((r) => `${r.table_name}.${r.column_name}`));
+
+  if (!existing.has("classrooms.allow_student_chat")) {
+    await db.execute(sql`ALTER TABLE classrooms ADD COLUMN IF NOT EXISTS allow_student_chat BOOLEAN NOT NULL DEFAULT true`);
+  }
+  if (!existing.has("classrooms.allow_external_search")) {
+    await db.execute(sql`ALTER TABLE classrooms ADD COLUMN IF NOT EXISTS allow_external_search BOOLEAN NOT NULL DEFAULT true`);
+  }
+  if (!existing.has("classrooms.default_category_grades")) {
+    await db.execute(sql`ALTER TABLE classrooms ADD COLUMN IF NOT EXISTS default_category_grades JSONB`);
+  }
+  if (!existing.has("classroom_assignments.target_student_ids")) {
+    await db.execute(sql`ALTER TABLE classroom_assignments ADD COLUMN IF NOT EXISTS target_student_ids JSONB`);
+  }
 }
 
 export interface StudentChatPolicy {

@@ -49,8 +49,10 @@ import {
   getPeerStudentIds,
   canUserSearchOrRequestStudent,
   canUsersChat,
+  canTeacherAccessCategory,
 } from './teacher-service.js';
 import { hasPersonalActiveSubscription } from '../shared/subscription-utils.js';
+import { GRADE_BUNDLES } from '../shared/subject-grades.js';
 import { registerTeacherRoutes } from './teacher-routes.js';
 
 //fin chat gpt cuestionarios a usuarios
@@ -1174,9 +1176,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const userId = req.session.userId;
     if (!userId) return res.status(401).json({ message: "Not authenticated" });
 
-    const { categoryIds } = req.body;
+    const { categoryIds, categoryGrades, selectedGrade } = req.body as {
+      categoryIds?: number[];
+      categoryGrades?: Record<number, string[]>;
+      selectedGrade?: string | number | null;
+    };
 
-    if (!Array.isArray(categoryIds)) {
+    const gradeKey =
+      selectedGrade !== undefined && selectedGrade !== null && String(selectedGrade).trim() !== ""
+        ? String(selectedGrade).replace(/^grade-/i, "").trim()
+        : null;
+    const bundle =
+      gradeKey && Object.prototype.hasOwnProperty.call(GRADE_BUNDLES, gradeKey)
+        ? GRADE_BUNDLES[gradeKey]
+        : undefined;
+
+    if (!bundle && !Array.isArray(categoryIds)) {
       return res.status(400).json({ message: "Invalid data format" });
     }
 
@@ -1185,21 +1200,50 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user) return res.status(404).json({ message: "User not found" });
 
       // Check subscription limits logic
-      // Free users: max 1 category
+      // Free users: 1 single school grade bundle (grade-scoped maps) OR max 1 category
       // Subscribed users: unlimited
       const freshUser = await ensureFreshSubscriptionStatus(user);
       const effective = await resolveEffectivePremium(freshUser);
       const isSubscribed = effective.isPremium;
 
-      if (!isSubscribed && categoryIds.length > 1) {
-        return res.status(403).json({
-          message: "Solo puedes seleccionar 1 materia con el plan gratuito. Suscríbete para acceder a todas.",
-          requiresSubscription: true
-        });
+      const buildBundlePayload = (b: Array<{ categoryId: number; grade: string | null }>) => {
+        const ids: number[] = [];
+        const gradesMap: Record<number, string[]> = {};
+        for (const item of b) {
+          if (!ids.includes(item.categoryId)) ids.push(item.categoryId);
+          gradesMap[item.categoryId] = item.grade !== null ? [item.grade] : [];
+        }
+        return { ids, gradesMap };
+      };
+
+      if (!isSubscribed) {
+        if (bundle && bundle.length > 0) {
+          const { ids, gradesMap } = buildBundlePayload(bundle);
+          await storage.updateUserCategories(userId, ids, gradesMap);
+          return res.json({ success: true, message: "Grado asignado correctamente" });
+        }
+
+        const safeIds = Array.isArray(categoryIds) ? categoryIds : [];
+        if (safeIds.length > 1) {
+          return res.status(403).json({
+            message: "Solo puedes seleccionar 1 materia con el plan gratuito. Suscríbete para acceder a todas.",
+            requiresSubscription: true
+          });
+        }
+
+        await storage.updateUserCategories(userId, safeIds, categoryGrades);
+        return res.json({ success: true, message: "Categorías actualizadas correctamente" });
       }
 
-      // We replace existing categories (delete all and insert new)
-      await storage.updateUserCategories(userId, categoryIds);
+      if (bundle && bundle.length > 0 && (!categoryGrades || Object.keys(categoryGrades).length === 0)) {
+        const { ids, gradesMap } = buildBundlePayload(bundle);
+        await storage.updateUserCategories(userId, ids, gradesMap);
+        return res.json({ success: true, message: "Grado asignado correctamente" });
+      }
+
+      const finalIds = Array.isArray(categoryIds) ? categoryIds : bundle ? buildBundlePayload(bundle).ids : [];
+      const finalGrades = categoryGrades || (bundle ? buildBundlePayload(bundle).gradesMap : undefined);
+      await storage.updateUserCategories(userId, finalIds, finalGrades);
 
       res.json({ success: true, message: "Categorías actualizadas correctamente" });
     } catch (error) {
@@ -1692,7 +1736,7 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
         return res.status(403).json({ message: "No tienes permiso para crear cuestionarios mágicos. Contacta al administrador." });
       }
 
-      const COST = (userId === 1 || userId === 2) ? 0 : 10;
+      const COST = (user.role === 'admin' || userId === 1 || userId === 2) ? 0 : 10;
       if (user.hintCredits < COST) {
         return res.status(403).json({ message: "No tienes suficientes créditos para realizar una creación mágica. ¡Sigue ganando créditos terminando cuestionarios o entrenamientos!" });
       }
@@ -1792,67 +1836,150 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
       if (isNaN(parsedCatId) || parsedCatId <= 0) {
         return res.status(400).json({ message: "Categoría inválida." });
       }
-      if (!Array.isArray(topics) || topics.length === 0 || topics.length > 8) {
-        return res.status(400).json({ message: "Debes seleccionar entre 1 y 8 temas o dominios." });
+      if (!Array.isArray(topics) || topics.length === 0 || topics.length > 25) {
+        return res.status(400).json({ message: "Debes seleccionar entre 1 y 25 temas o cuestionarios." });
       }
 
-      const targetCount = Math.min(25, Math.max(5, Number(questionCount) || 15));
-      const clampedMinutes = Math.min(90, Math.max(5, Number(timeLimitMinutes) || 25));
+      const actorUser = await storage.getUser(userId);
+      if (!actorUser) return res.status(404).json({ message: "Usuario no encontrado." });
+      const isActorAdmin = actorUser.role === "admin";
+      const isActorTeacher = actorUser.role === "teacher";
+
+      if (isActorTeacher) {
+        const access = await canTeacherAccessCategory(userId, parsedCatId, { allowIfAnyGradeUnlocked: true });
+        if (!access.allowed) {
+          return res.status(403).json({
+            message: access.message || "Esta materia no está incluida en tu plan docente actual.",
+          });
+        }
+      }
+
+      const targetCount = Math.min(25, Math.max(5, Math.round(Number(questionCount) || 15)));
+      const clampedMinutes = Math.min(90, Math.max(5, Math.round(Number(timeLimitMinutes) || 25)));
 
       // Shield against out-of-sync sequences after manual imports
       await storage.synchronizeSequences();
 
-      const seenQuestionIds = new Set<number>();
-      const topicPools: Array<{ label: string; questions: any[] }> = [];
-
-      for (const topic of topics) {
-        const subIds = Array.isArray(topic.subcategoryIds)
-          ? Array.from(new Set(topic.subcategoryIds.map(Number).filter((n) => !isNaN(n) && n > 0)))
+      // Batch-load all candidate quizzes once (no N+1) and exclude other users' private quizzes (IDOR fix)
+      const allSubIds = new Set<number>();
+      const allExplicitQuizIds = new Set<number>();
+      const normalizedTopicMeta = topics.map((t) => {
+        const subIds = Array.isArray(t.subcategoryIds)
+          ? Array.from(new Set(t.subcategoryIds.map(Number).filter((n) => Number.isFinite(n) && n > 0)))
           : [];
-        const explicitQuizIds = Array.isArray(topic.quizIds)
-          ? Array.from(new Set(topic.quizIds.map(Number).filter((n) => !isNaN(n) && n > 0)))
+        const quizIds = Array.isArray(t.quizIds)
+          ? Array.from(new Set(t.quizIds.map(Number).filter((n) => Number.isFinite(n) && n > 0)))
           : [];
+        subIds.forEach((s) => allSubIds.add(s));
+        quizIds.forEach((q) => allExplicitQuizIds.add(q));
+        return { label: String(t.label || "Tema").trim(), subIds, quizIds };
+      });
 
-        const matchedQuizIds = new Set<number>();
-        if (subIds.length > 0) {
-          const rows = await db
-            .select({ id: quizzes.id })
-            .from(quizzes)
-            .where(and(inArray(quizzes.subcategoryId, subIds), eq(quizzes.isAiGenerated, false)));
-          rows.forEach((r) => matchedQuizIds.add(r.id));
-        }
-        if (explicitQuizIds.length > 0) {
-          const rows = await db
-            .select({ id: quizzes.id })
-            .from(quizzes)
-            .where(and(inArray(quizzes.id, explicitQuizIds), eq(quizzes.isAiGenerated, false)));
-          rows.forEach((r) => matchedQuizIds.add(r.id));
-        }
+      const visibilityFilter = isActorAdmin
+        ? eq(quizzes.isAiGenerated, false)
+        : and(
+            eq(quizzes.isAiGenerated, false),
+            or(
+              eq(quizzes.isPublic, true),
+              isNull(quizzes.createdByUserId),
+              eq(quizzes.createdByUserId, userId)
+            )
+          );
 
-        const quizIdArr = Array.from(matchedQuizIds);
-        if (quizIdArr.length === 0) continue;
+      const candidateMap = new Map<
+        number,
+        { id: number; subcategoryId: number | null; categoryId: number | null; createdByUserId: number | null }
+      >();
 
-        const qRows = await db
-          .select()
-          .from(questionsTable)
-          .where(inArray(questionsTable.quizId, quizIdArr));
+      if (allSubIds.size > 0) {
+        const bySub = await db
+          .select({
+            id: quizzes.id,
+            subcategoryId: quizzes.subcategoryId,
+            categoryId: quizzes.categoryId,
+            createdByUserId: quizzes.createdByUserId,
+          })
+          .from(quizzes)
+          .where(and(inArray(quizzes.subcategoryId, Array.from(allSubIds)), visibilityFilter));
+        for (const r of bySub) candidateMap.set(r.id, r);
+      }
 
-        // Fisher-Yates shuffle
-        const shuffled = [...qRows];
-        for (let i = shuffled.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-        }
+      if (allExplicitQuizIds.size > 0) {
+        const byId = await db
+          .select({
+            id: quizzes.id,
+            subcategoryId: quizzes.subcategoryId,
+            categoryId: quizzes.categoryId,
+            createdByUserId: quizzes.createdByUserId,
+          })
+          .from(quizzes)
+          .where(and(inArray(quizzes.id, Array.from(allExplicitQuizIds)), visibilityFilter));
+        for (const r of byId) candidateMap.set(r.id, r);
+      }
 
-        const uniqueForTopic: any[] = [];
-        for (const q of shuffled) {
-          if (!seenQuestionIds.has(q.id)) {
-            seenQuestionIds.add(q.id);
-            uniqueForTopic.push(q);
+      if (isActorTeacher) {
+        const checkedCats = new Set<number>();
+        for (const q of Array.from(candidateMap.values())) {
+          if (q.createdByUserId !== userId && q.categoryId && !checkedCats.has(Number(q.categoryId))) {
+            checkedCats.add(Number(q.categoryId));
+            const srcAccess = await canTeacherAccessCategory(userId, Number(q.categoryId), {
+              allowIfAnyGradeUnlocked: true,
+            });
+            if (!srcAccess.allowed) {
+              return res.status(403).json({
+                message: srcAccess.message || "Uno o más temas pertenecen a una materia bloqueada en tu plan.",
+              });
+            }
           }
         }
-        if (uniqueForTopic.length > 0) {
-          topicPools.push({ label: String(topic.label || "Tema").trim(), questions: uniqueForTopic });
+      }
+
+      const allQuizIds = Array.from(candidateMap.keys());
+      if (allQuizIds.length === 0) {
+        return res.status(404).json({
+          message: "Los nodos seleccionados aún no tienen preguntas disponibles en el banco.",
+        });
+      }
+
+      const allQuestionsRows = await db
+        .select()
+        .from(questionsTable)
+        .where(inArray(questionsTable.quizId, allQuizIds));
+
+      const questionsByQuizId = new Map<number, typeof allQuestionsRows>();
+      for (const q of allQuestionsRows) {
+        const list = questionsByQuizId.get(q.quizId) || [];
+        list.push(q);
+        questionsByQuizId.set(q.quizId, list);
+      }
+
+      const shuffleArr = <T,>(arr: T[]): T[] => {
+        const copy = [...arr];
+        for (let i = copy.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [copy[i], copy[j]] = [copy[j], copy[i]];
+        }
+        return copy;
+      };
+
+      const topicPools: Array<{ label: string; questions: any[] }> = [];
+      for (const topic of normalizedTopicMeta) {
+        const matchedQuizIds = new Set<number>();
+        for (const qid of topic.quizIds) {
+          if (candidateMap.has(qid)) matchedQuizIds.add(qid);
+        }
+        for (const q of Array.from(candidateMap.values())) {
+          if (q.subcategoryId && topic.subIds.includes(Number(q.subcategoryId))) {
+            matchedQuizIds.add(q.id);
+          }
+        }
+        const bucketQs: any[] = [];
+        for (const qid of Array.from(matchedQuizIds)) {
+          const qs = questionsByQuizId.get(qid);
+          if (qs && qs.length > 0) bucketQs.push(...qs);
+        }
+        if (bucketQs.length > 0) {
+          topicPools.push({ label: topic.label, questions: shuffleArr(bucketQs) });
         }
       }
 
@@ -1862,19 +1989,25 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
         });
       }
 
-      // Proportional round-robin selection across topics
+      // Proportional round-robin selection across topics (dedup inside loop so overlapping topics don't starve)
+      const seenQuestionIds = new Set<number>();
       const selected: Array<{ question: any; sourceTopic: string }> = [];
       let round = 0;
-      let addedInRound = true;
-      while (selected.length < targetCount && addedInRound) {
-        addedInRound = false;
+      while (selected.length < targetCount) {
+        let addedInRound = false;
         for (const pool of topicPools) {
           if (selected.length >= targetCount) break;
+          while (round < pool.questions.length && seenQuestionIds.has(pool.questions[round].id)) {
+            pool.questions.splice(round, 1);
+          }
           if (round < pool.questions.length) {
-            selected.push({ question: pool.questions[round], sourceTopic: pool.label });
+            const picked = pool.questions[round];
+            seenQuestionIds.add(picked.id);
+            selected.push({ question: picked, sourceTopic: pool.label });
             addedInRound = true;
           }
         }
+        if (!addedInRound) break;
         round++;
       }
 
@@ -4096,13 +4229,42 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
   });
 
 
+  const filterQuizzesForTeacher = async (teacherId: number, list: any[]) => {
+    const profile = await getTeacherProfileWithSchool(teacherId);
+    if (!profile || !profile.licenseActive) {
+      return list.filter((q: any) => Number(q.createdByUserId) === Number(teacherId));
+    }
+    if (profile.isUnlimitedCategories) {
+      return list;
+    }
+    const usedIds = (profile.usedCategoryIds || []).map(Number);
+    const allowedIds: number[] | null =
+      Array.isArray(profile.effectiveAllowedCategoryIds) && profile.effectiveAllowedCategoryIds.length > 0
+        ? profile.effectiveAllowedCategoryIds.map(Number)
+        : profile.effectiveMaxCategories !== null
+          ? profile.needsCategoryOnboarding
+            ? []
+            : usedIds.length < profile.effectiveMaxCategories
+              ? null
+              : usedIds
+          : null;
+    if (!allowedIds) return list;
+    return list.filter(
+      (q: any) =>
+        Number(q.createdByUserId) === Number(teacherId) ||
+        (q.categoryId != null && allowedIds.includes(Number(q.categoryId)))
+    );
+  };
+
   // Quizzes endpoints
   apiRouter.get("/quizzes", async (req: Request, res: Response) => {
     try {
       const allQuizzes = await storage.getQuizzes();
       const userId = req.session?.userId;
+      let actorRole: string | undefined;
       if (userId) {
         const actor = await storage.getUser(userId);
+        actorRole = actor?.role;
         if (actor?.role === "admin") {
           return res.json(allQuizzes);
         }
@@ -4112,6 +4274,9 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
         q.createdByUserId == null ||
         (userId != null && Number(q.createdByUserId) === Number(userId))
       );
+      if (userId && actorRole === "teacher") {
+        return res.json(await filterQuizzesForTeacher(userId, visible));
+      }
       res.json(visible);
     } catch (error) {
       console.error("Quizzes fetch error:", error);
@@ -4393,6 +4558,19 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
       }
 
       const userId = req.session.userId;
+      if (userId) {
+        const actor = await storage.getUser(userId);
+        if (actor?.role === "teacher") {
+          const access = await canTeacherAccessCategory(userId, categoryId, { allowIfAnyGradeUnlocked: true });
+          if (!access.allowed) {
+            return res.status(403).json({
+              message: access.message || "Esta materia no está incluida en tu plan docente actual.",
+              lockedByTeacherPlan: true,
+              reason: access.reason,
+            });
+          }
+        }
+      }
       const quizzes = await storage.getQuizzesByCategory(categoryId, userId);
       res.json(quizzes);
     } catch (error) {
@@ -4414,6 +4592,23 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
 
       if (!quiz) {
         return res.status(404).json({ message: "Quiz not found" });
+      }
+
+      const viewerId = req.session.userId;
+      if (viewerId && quiz.createdByUserId !== viewerId && quiz.categoryId) {
+        const actor = await storage.getUser(viewerId);
+        if (actor?.role === "teacher") {
+          const access = await canTeacherAccessCategory(viewerId, Number(quiz.categoryId), {
+            allowIfAnyGradeUnlocked: true,
+          });
+          if (!access.allowed) {
+            return res.status(403).json({
+              message: access.message || "Esta materia no está incluida en tu plan docente actual.",
+              lockedByTeacherPlan: true,
+              reason: access.reason,
+            });
+          }
+        }
       }
 
       const cleanUrl = (v?: string | null): string | null => {
@@ -4513,6 +4708,23 @@ Genera SOLO el tip, sin saludos introductorios. Empieza directo con el concepto 
 
       if (!quiz) {
         return res.status(404).json({ message: "Quiz not found" });
+      }
+
+      const viewerId = req.session.userId;
+      if (viewerId && quiz.createdByUserId !== viewerId && quiz.categoryId) {
+        const actor = await storage.getUser(viewerId);
+        if (actor?.role === "teacher") {
+          const access = await canTeacherAccessCategory(viewerId, Number(quiz.categoryId), {
+            allowIfAnyGradeUnlocked: true,
+          });
+          if (!access.allowed) {
+            return res.status(403).json({
+              message: access.message || "Esta materia no está incluida en tu plan docente actual.",
+              lockedByTeacherPlan: true,
+              reason: access.reason,
+            });
+          }
+        }
       }
 
       const questions = await storage.getQuestionsByQuiz(quizId);
@@ -6140,8 +6352,15 @@ REGLAS ESTRICTAS:
   apiRouter.get("/quizzes/by-subcategory/:subcategoryId", async (req, res) => {
     try {
       const subcategoryId = parseInt(req.params.subcategoryId);
-      const quizzes = await storage.getQuizzesBySubcategory(subcategoryId);
-      res.json(quizzes);
+      const list = await storage.getQuizzesBySubcategory(subcategoryId);
+      const userId = req.session?.userId;
+      if (userId) {
+        const actor = await storage.getUser(userId);
+        if (actor?.role === "teacher") {
+          return res.json(await filterQuizzesForTeacher(userId, list));
+        }
+      }
+      res.json(list);
     } catch (err) {
       console.error("Error fetching quizzes by subcategory:", err);
       res.status(500).json({ message: "Error fetching quizzes" });

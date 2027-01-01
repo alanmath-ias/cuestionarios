@@ -768,8 +768,9 @@ export const teacherProfiles = pgTable("teacher_profiles", {
 	institution: text("institution"),
 	maxStudents: integer("max_students").default(5), // NULL = ilimitado
 	maxClassrooms: integer("max_classrooms").default(2), // NULL = ilimitado
-	maxCategories: integer("max_categories").default(2), // NULL = todas
+	maxCategories: integer("max_categories").default(1), // NULL = todas
 	allowedCategoryIds: jsonb("allowed_category_ids").$type<number[] | null>(),
+	allowedCategoryGrades: jsonb("allowed_category_grades").$type<Record<string, string[]> | null>(),
 	sponsorsPremium: boolean("sponsors_premium").default(true).notNull(),
 	canCreateQuizzes: boolean("can_create_quizzes").default(true).notNull(),
 	subscriptionStatus: text("subscription_status").default("trial").notNull(), // 'trial' | 'active' | 'paused' | 'expired'
@@ -787,6 +788,7 @@ export const classrooms = pgTable("classrooms", {
 	description: text("description"),
 	grade: text("grade"),
 	defaultCategoryIds: jsonb("default_category_ids").$type<number[]>().default([]).notNull(),
+	defaultCategoryGrades: jsonb("default_category_grades").$type<Record<string, string[]> | null>(),
 	joinCode: text("join_code").notNull().unique(),
 	joinEnabled: boolean("join_enabled").default(true).notNull(),
 	requiresApproval: boolean("requires_approval").default(false).notNull(),
@@ -814,6 +816,7 @@ export const classroomAssignments = pgTable("classroom_assignments", {
 	responseMode: text("response_mode").default("multiple_choice").notNull(),
 	dueAt: timestamp("due_at", { mode: "string" }),
 	notes: text("notes"),
+	targetStudentIds: jsonb("target_student_ids").$type<number[] | null>(),
 	createdAt: timestamp("created_at", { mode: "string" }).defaultNow().notNull(),
 });
 

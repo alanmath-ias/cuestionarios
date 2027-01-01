@@ -16,6 +16,8 @@ import {
     getNumericAssignedGrades,
     sanitizeGradesForCategory,
     formatAssignedGradesLabel,
+    parseTeacherCategoryGradeRestriction,
+    formatTeacherGradeRestrictionLabel,
 } from "@shared/subject-grades";
 
 interface Category {
@@ -28,6 +30,7 @@ interface Category {
 
 export interface TeacherPlanCategoryAccess {
     allowedCategoryIds: number[] | null;
+    allowedCategoryGrades?: Record<string, string[]> | null;
     maxCategories: number | null;
     usedCategoryIds: number[];
 }
@@ -122,11 +125,31 @@ export function UserCategoriesDialog({
         }
     }, [userCategories, isOpen, isTeacherMode, initialCategoryIds, initialCategoryGrades]);
 
+    const getCategoryRestriction = (categoryId: number) =>
+        parseTeacherCategoryGradeRestriction(categoryId, isTeacherMode ? planAccess?.allowedCategoryGrades : null);
+
+    const getRestrictedGradesForCategory = (categoryId: number): string[] | null => {
+        if (!isTeacherMode || !planAccess?.allowedCategoryGrades) return null;
+        const r = parseTeacherCategoryGradeRestriction(categoryId, planAccess.allowedCategoryGrades);
+        return r.isRestricted ? r.allowedGrades : null;
+    };
+
+    const isCategoryOutsideTeacherPlan = (categoryId: number): boolean => {
+        if (!isTeacherMode || !planAccess) return false;
+        return Boolean(
+            Array.isArray(planAccess.allowedCategoryIds) &&
+                planAccess.allowedCategoryIds.length > 0 &&
+                !planAccess.allowedCategoryIds.includes(categoryId)
+        );
+    };
+
     // Check whether a teacher can enable a given category under their plan
     const getCategoryPlanBlockReason = (categoryId: number): string | null => {
         if (!isTeacherMode || !planAccess) return null;
-        if (planAccess.allowedCategoryIds && !planAccess.allowedCategoryIds.includes(categoryId)) {
-            return "Fuera de tu plan";
+        // When an explicit allowlist is set (e.g. a grade bundle like 9° -> [2, 22, 19]),
+        // any subset of those allowed categories is permitted regardless of maxCategories.
+        if (Array.isArray(planAccess.allowedCategoryIds) && planAccess.allowedCategoryIds.length > 0) {
+            return planAccess.allowedCategoryIds.includes(categoryId) ? null : "Fuera de tu plan";
         }
         const alreadyAssignedInitially = (initialCategoryIds || []).includes(categoryId);
         const alreadyUsedByTeacher = (planAccess.usedCategoryIds || []).includes(categoryId);
@@ -154,14 +177,31 @@ export function UserCategoriesDialog({
     const updateCategoriesMutation = useMutation({
         mutationFn: async () => {
             if (!userId) throw new Error("No user selected");
+            const prevIds = Array.isArray(initialCategoryIds) ? initialCategoryIds.map(Number) : [];
             const payloadGrades: Record<number, string[]> = {};
             for (const cid of selectedCategories) {
-                payloadGrades[cid] = sanitizeGradesForCategory(cid, selectedGrades[cid] || []);
+                if (isTeacherMode && isCategoryOutsideTeacherPlan(cid)) continue;
+                const nextSanitized = sanitizeGradesForCategory(cid, selectedGrades[cid] || []);
+                if (isTeacherMode) {
+                    const wasAssigned = prevIds.includes(cid);
+                    if (wasAssigned) {
+                        const prevRaw =
+                            initialCategoryGrades && typeof initialCategoryGrades === "object"
+                                ? (initialCategoryGrades[cid] ?? [])
+                                : [];
+                        const prevUi = normalizeGradesForUi(cid, prevRaw);
+                        const nextUi = normalizeGradesForUi(cid, nextSanitized);
+                        const unchanged =
+                            prevUi.length === nextUi.length && prevUi.every((t) => nextUi.includes(t));
+                        if (unchanged) continue;
+                    }
+                }
+                payloadGrades[cid] = nextSanitized;
             }
 
             if (isTeacherMode) {
                 if (!classroomId) throw new Error("Grupo no especificado");
-                const prev = Array.isArray(initialCategoryIds) ? initialCategoryIds.map(Number) : [];
+                const prev = prevIds;
                 const addCategoryIds = selectedCategories.filter((id) => !prev.includes(id));
                 const removeCategoryIds = prev.filter((id) => !selectedCategories.includes(id));
                 const response = await fetch(`/api/teacher/classrooms/${classroomId}/members/${userId}/categories`, {
@@ -229,13 +269,51 @@ export function UserCategoriesDialog({
             }
             setSelectedCategories((prev) => [...prev, categoryId]);
             if (getAllowedGradesForCategory(categoryId).length > 0) {
+                const r = getCategoryRestriction(categoryId);
                 setSelectedGrades((prev) => {
+                    if (r.isRestricted) {
+                        return { ...prev, [categoryId]: r.rawTokens };
+                    }
                     const existing = prev[categoryId];
                     if (Array.isArray(existing) && existing.length > 0) return prev;
                     return { ...prev, [categoryId]: [FULL_MAP_TOKEN] };
                 });
             }
             return;
+        }
+        if (isTeacherMode && isCategoryOutsideTeacherPlan(categoryId)) {
+            toast({
+                title: "Materia previa del alumno",
+                description: "Esta materia pertenece a otro plan y se conserva intacta.",
+            });
+            return;
+        }
+        if (isTeacherMode) {
+            const r = getCategoryRestriction(categoryId);
+            if (r.isRestricted) {
+                const current = selectedGrades[categoryId] || [];
+                const outOfPlan = current.filter((t) =>
+                    t === FULL_MAP_TOKEN ? !r.canUseFull : !r.allowedGrades.includes(t)
+                );
+                if (outOfPlan.length > 0) {
+                    const hadInPlan = current.some((t) =>
+                        t === FULL_MAP_TOKEN ? r.canUseFull : r.allowedGrades.includes(t)
+                    );
+                    if (hadInPlan) {
+                        setSelectedGrades((prev) => ({ ...prev, [categoryId]: sortCategoryTokens(outOfPlan) }));
+                        toast({
+                            title: "Se quitaron tus grados",
+                            description: "Los demás grados del estudiante se conservan intactos.",
+                        });
+                    } else {
+                        toast({
+                            title: "Grados previos del alumno",
+                            description: "Los grados restantes pertenecen a otro plan y no se pueden eliminar desde tu cuenta.",
+                        });
+                    }
+                    return;
+                }
+            }
         }
         setSelectedCategories((prev) => prev.filter((id) => id !== categoryId));
         if (expandedCategoryId === categoryId) setExpandedCategoryId(null);
@@ -250,6 +328,15 @@ export function UserCategoriesDialog({
     };
 
     const handleToggleGradeInCategory = (categoryId: number, grade: string) => {
+        const r = getCategoryRestriction(categoryId);
+        if (r.isRestricted && !r.allowedGrades.includes(String(grade))) {
+            toast({
+                title: "Grado no incluido en tu plan",
+                description: `Tu plan permite únicamente ${formatTeacherGradeRestrictionLabel(categoryId, planAccess?.allowedCategoryGrades) || "los grados asignados"} en esta materia.`,
+                variant: "destructive",
+            });
+            return;
+        }
         const current = selectedGrades[categoryId] || [];
         const nextTokens = current.includes(grade)
             ? current.filter((g) => g !== grade)
@@ -266,6 +353,15 @@ export function UserCategoriesDialog({
     };
 
     const handleToggleFullMapForCategory = (categoryId: number) => {
+        const r = getCategoryRestriction(categoryId);
+        if (r.isRestricted && !r.canUseFull) {
+            toast({
+                title: "Súper Mapa no incluido en tu plan",
+                description: `Tu plan permite únicamente ${formatTeacherGradeRestrictionLabel(categoryId, planAccess?.allowedCategoryGrades) || "los grados asignados"} en esta materia.`,
+                variant: "destructive",
+            });
+            return;
+        }
         const current = selectedGrades[categoryId] || [];
         const nextTokens = current.includes(FULL_MAP_TOKEN)
             ? current.filter((t) => t !== FULL_MAP_TOKEN)
@@ -281,10 +377,22 @@ export function UserCategoriesDialog({
         setSelectedGrades((prev) => ({ ...prev, [categoryId]: nextTokens }));
     };
 
+    const getAllowedBundleItems = (grade: string) => {
+        const bundle = GRADE_BUNDLES[grade] || [];
+        return bundle.filter((item) => {
+            if (!allCategories.some((c) => c.id === item.categoryId)) return false;
+            if (!isTeacherMode || !planAccess) return true;
+            if (isCategoryOutsideTeacherPlan(item.categoryId)) return false;
+            if (item.grade === null) return true;
+            const r = getCategoryRestriction(item.categoryId);
+            return !r.isRestricted || r.allowedGrades.includes(String(item.grade));
+        });
+    };
+
     const isGradeBundleActive = (grade: string): boolean => {
-        const bundle = GRADE_BUNDLES[grade];
-        if (!bundle || bundle.length === 0) return false;
-        return bundle.every((item) => {
+        const effectiveBundle = getAllowedBundleItems(grade);
+        if (effectiveBundle.length === 0) return false;
+        return effectiveBundle.every((item) => {
             if (!selectedCategories.includes(item.categoryId)) return false;
             if (item.grade === null) return true;
             return (selectedGrades[item.categoryId] || []).includes(item.grade);
@@ -295,12 +403,13 @@ export function UserCategoriesDialog({
         const bundle = GRADE_BUNDLES[grade];
         if (!bundle) return;
 
+        const effectiveBundle = getAllowedBundleItems(grade);
         const alreadyFullyActive = isGradeBundleActive(grade);
 
         if (alreadyFullyActive) {
-            // Remove this grade from each bundled category while preserving FULL_MAP_TOKEN and other grades
+            // Remove this grade only from bundle categories allowed in the teacher's plan
             const nextGrades: Record<number, string[]> = { ...selectedGrades };
-            for (const item of bundle) {
+            for (const item of effectiveBundle) {
                 if (item.grade !== null) {
                     nextGrades[item.categoryId] = (nextGrades[item.categoryId] || []).filter((g) => g !== item.grade);
                 }
@@ -308,7 +417,7 @@ export function UserCategoriesDialog({
             setSelectedGrades(nextGrades);
             setSelectedCategories((prev) =>
                 prev.filter((cid) => {
-                    const entry = bundle.find((b) => b.categoryId === cid);
+                    const entry = effectiveBundle.find((b) => b.categoryId === cid);
                     if (!entry) return true;
                     if (entry.grade === null) return false;
                     return (nextGrades[cid] || []).length > 0;
@@ -327,22 +436,34 @@ export function UserCategoriesDialog({
             if (!existsInCatalog) continue;
 
             const wasAlreadySelected = nextCats.has(item.categoryId);
+            if (isTeacherMode && planAccess) {
+                const r = getCategoryRestriction(item.categoryId);
+                if (r.isRestricted && (item.grade === null ? !r.canUseFull : !r.allowedGrades.includes(String(item.grade)))) {
+                    skipped.push(allCategories.find((c) => c.id === item.categoryId)?.name || String(item.categoryId));
+                    continue;
+                }
+            }
             if (!wasAlreadySelected) {
                 if (isTeacherMode && planAccess) {
-                    if (planAccess.allowedCategoryIds && !planAccess.allowedCategoryIds.includes(item.categoryId)) {
-                        skipped.push(allCategories.find((c) => c.id === item.categoryId)?.name || String(item.categoryId));
-                        continue;
-                    }
-                    const alreadyAssignedInitially = (initialCategoryIds || []).includes(item.categoryId);
-                    const alreadyUsed = (planAccess.usedCategoryIds || []).includes(item.categoryId);
-                    if (planAccess.maxCategories !== null && !alreadyAssignedInitially && !alreadyUsed) {
-                        const pool = new Set<number>([
-                            ...(planAccess.usedCategoryIds || []),
-                            ...Array.from(nextCats).filter((id) => !planAccess.allowedCategoryIds || planAccess.allowedCategoryIds.includes(id)),
-                        ]);
-                        if (pool.size >= planAccess.maxCategories) {
+                    const hasAllowlist =
+                        Array.isArray(planAccess.allowedCategoryIds) && planAccess.allowedCategoryIds.length > 0;
+                    if (hasAllowlist) {
+                        if (!planAccess.allowedCategoryIds!.includes(item.categoryId)) {
                             skipped.push(allCategories.find((c) => c.id === item.categoryId)?.name || String(item.categoryId));
                             continue;
+                        }
+                    } else {
+                        const alreadyAssignedInitially = (initialCategoryIds || []).includes(item.categoryId);
+                        const alreadyUsed = (planAccess.usedCategoryIds || []).includes(item.categoryId);
+                        if (planAccess.maxCategories !== null && !alreadyAssignedInitially && !alreadyUsed) {
+                            const pool = new Set<number>([
+                                ...(planAccess.usedCategoryIds || []),
+                                ...Array.from(nextCats),
+                            ]);
+                            if (pool.size >= planAccess.maxCategories) {
+                                skipped.push(allCategories.find((c) => c.id === item.categoryId)?.name || String(item.categoryId));
+                                continue;
+                            }
                         }
                     }
                 }
@@ -402,11 +523,35 @@ export function UserCategoriesDialog({
                         <span>
                             Elige materias completas o fija uno o varios grados específicos dentro de cada materia.
                         </span>
-                        {isTeacherMode && planAccess && planAccess.maxCategories !== null && (
-                            <Badge className="bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 text-[10px] font-bold">
-                                Plan: {teacherUsedCount}/{planAccess.maxCategories} materias (grados ilimitados)
-                            </Badge>
-                        )}
+                        {isTeacherMode &&
+                            planAccess &&
+                            (planAccess.maxCategories !== null ||
+                                (Array.isArray(planAccess.allowedCategoryIds) &&
+                                    planAccess.allowedCategoryIds.length > 0)) && (() => {
+                                const allTokens = planAccess.allowedCategoryGrades
+                                    ? Object.values(planAccess.allowedCategoryGrades).flat().map((t) => String(t).trim()).filter(Boolean)
+                                    : [];
+                                const hasFullToken = allTokens.some((t) => t.toLowerCase() === FULL_MAP_TOKEN);
+                                const gradeValues = Array.from(
+                                    new Set(allTokens.filter((t) => t.toLowerCase() !== FULL_MAP_TOKEN))
+                                ).sort((a, b) => Number(a) - Number(b));
+                                const allowedCount = Array.isArray(planAccess.allowedCategoryIds)
+                                    ? planAccess.allowedCategoryIds.length
+                                    : 0;
+                                const badgeLabel =
+                                    gradeValues.length > 0
+                                        ? hasFullToken
+                                            ? `Plan: Súper + Grado ${gradeValues.map((g) => `${g}°`).join(", ")} (${allowedCount} mapa${allowedCount === 1 ? "" : "s"})`
+                                            : `Plan: Grado ${gradeValues.map((g) => `${g}°`).join(", ")} (${allowedCount} mapa${allowedCount === 1 ? "" : "s"} incluido${allowedCount === 1 ? "" : "s"})`
+                                        : allowedCount > 0
+                                            ? `Plan: ${allowedCount} materia${allowedCount === 1 ? "" : "s"} incluida${allowedCount === 1 ? "" : "s"} (grados ilimitados)`
+                                            : `Plan: ${teacherUsedCount}/${planAccess.maxCategories} materia${planAccess.maxCategories === 1 ? "" : "s"} (grados ilimitados)`;
+                                return (
+                                    <Badge className="bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 text-[10px] font-bold">
+                                        {badgeLabel}
+                                    </Badge>
+                                );
+                            })()}
                     </div>
                 </DialogHeader>
 
@@ -430,16 +575,31 @@ export function UserCategoriesDialog({
                             <div className="flex flex-wrap gap-1.5">
                                 {ALL_SCHOOL_GRADES.map((g) => {
                                     const active = isGradeBundleActive(g);
+                                    const bundle = GRADE_BUNDLES[g] || [];
+                                    const isGradeBundleAllowed =
+                                        !isTeacherMode ||
+                                        !planAccess ||
+                                        bundle.some((item) => {
+                                            if (isCategoryOutsideTeacherPlan(item.categoryId)) return false;
+                                            if (item.grade === null) return true;
+                                            const restricted = getRestrictedGradesForCategory(item.categoryId);
+                                            return !restricted || restricted.includes(String(item.grade));
+                                        });
+                                    if (isTeacherMode && planAccess && !isGradeBundleAllowed && !active) {
+                                        return null;
+                                    }
                                     return (
                                         <button
                                             key={g}
                                             type="button"
+                                            disabled={!isGradeBundleAllowed && !active}
                                             onClick={() => handleQuickToggleGradeBundle(g)}
                                             className={cn(
                                                 "h-8 sm:h-7 min-w-[40px] sm:min-w-[38px] px-2 rounded-lg text-xs font-bold border transition-all cursor-pointer",
                                                 active
                                                     ? "bg-cyan-500 text-slate-950 border-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.45)]"
-                                                    : "bg-slate-900 text-slate-300 border-white/10 hover:bg-slate-800 hover:border-cyan-400/50 hover:text-white"
+                                                    : "bg-slate-900 text-slate-300 border-white/10 hover:bg-slate-800 hover:border-cyan-400/50 hover:text-white",
+                                                !isGradeBundleAllowed && !active && "opacity-40 cursor-not-allowed"
                                             )}
                                             title={
                                                 active
@@ -463,13 +623,27 @@ export function UserCategoriesDialog({
                             ) : (
                                 allCategories.map((category) => {
                                     const isSelected = selectedCategories.includes(category.id);
+                                    const outsidePlan = isCategoryOutsideTeacherPlan(category.id);
+                                    const restriction = getCategoryRestriction(category.id);
+                                    const restrictionLabel = formatTeacherGradeRestrictionLabel(category.id, isTeacherMode ? planAccess?.allowedCategoryGrades : null);
                                     const blockReason = !isSelected ? getCategoryPlanBlockReason(category.id) : null;
                                     const allowedGrades = getAllowedGradesForCategory(category.id);
+                                    const visibleGrades = restriction.isRestricted
+                                        ? allowedGrades.filter((g) => restriction.allowedGrades.includes(g))
+                                        : allowedGrades;
                                     const hasGrades = allowedGrades.length > 0;
                                     const rangeLabel = getCategoryGradeRangeLabel(category.id);
                                     const catGrades = selectedGrades[category.id] || [];
+                                    const outOfPlanGrades = restriction.isRestricted
+                                        ? catGrades.filter(
+                                              (t) =>
+                                                  t === FULL_MAP_TOKEN
+                                                      ? !restriction.canUseFull
+                                                      : !restriction.allowedGrades.includes(t)
+                                          )
+                                        : [];
                                     const gradesSummary = formatAssignedGradesLabel(catGrades);
-                                    const isExpanded = isSelected && hasGrades && expandedCategoryId === category.id;
+                                    const isExpanded = isSelected && hasGrades && !outsidePlan && expandedCategoryId === category.id;
 
                                     return (
                                         <div
@@ -494,9 +668,15 @@ export function UserCategoriesDialog({
                                                         <div className={cn("font-semibold text-sm truncate", isSelected ? "text-blue-200" : "text-slate-200")}>
                                                             {category.name}
                                                         </div>
-                                                        {hasGrades ? (
+                                                        {isSelected && outsidePlan ? (
+                                                            <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                                                                Previa del alumno
+                                                            </div>
+                                                        ) : hasGrades ? (
                                                             <div className="text-[10px] text-slate-400">
-                                                                Mapas por grado: {rangeLabel}
+                                                                {restrictionLabel
+                                                                    ? `Incluido: ${restrictionLabel}`
+                                                                    : `Mapas por grado: ${rangeLabel}`}
                                                             </div>
                                                         ) : blockReason ? (
                                                             <div className="text-[10px] text-amber-300/90 flex items-center gap-1">
@@ -507,7 +687,7 @@ export function UserCategoriesDialog({
                                                 </div>
 
                                                 <div className="flex items-center gap-1.5 shrink-0">
-                                                    {isSelected && hasGrades && (
+                                                    {isSelected && hasGrades && !outsidePlan && (
                                                         <button
                                                             type="button"
                                                             onClick={(e) => {
@@ -555,19 +735,21 @@ export function UserCategoriesDialog({
                                                         </span>
                                                     </div>
                                                     <div className="flex flex-wrap gap-1.5">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleToggleFullMapForCategory(category.id)}
-                                                            className={cn(
-                                                                "h-8 sm:h-7 px-2.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer",
-                                                                catGrades.includes(FULL_MAP_TOKEN)
-                                                                    ? "bg-blue-600 text-white border-blue-400"
-                                                                    : "bg-slate-900 text-slate-300 border-white/15 hover:bg-slate-800 hover:text-white"
-                                                            )}
-                                                        >
-                                                            Súper Mapa
-                                                        </button>
-                                                        {allowedGrades.map((g) => {
+                                                        {(!restriction.isRestricted || restriction.canUseFull) && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleToggleFullMapForCategory(category.id)}
+                                                                className={cn(
+                                                                    "h-8 sm:h-7 px-2.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer",
+                                                                    catGrades.includes(FULL_MAP_TOKEN)
+                                                                        ? "bg-blue-600 text-white border-blue-400"
+                                                                        : "bg-slate-900 text-slate-300 border-white/15 hover:bg-slate-800 hover:text-white"
+                                                                )}
+                                                            >
+                                                                Súper Mapa
+                                                            </button>
+                                                        )}
+                                                        {visibleGrades.map((g) => {
                                                             const gActive = catGrades.includes(g);
                                                             return (
                                                                 <button
@@ -585,6 +767,16 @@ export function UserCategoriesDialog({
                                                                 </button>
                                                             );
                                                         })}
+                                                        {outOfPlanGrades.map((t) => (
+                                                            <span
+                                                                key={`ext-${t}`}
+                                                                title="Asignado previamente fuera de tu plan (se conserva intacto)"
+                                                                className="h-8 sm:h-7 px-2 rounded-lg text-[11px] font-semibold border border-white/10 bg-slate-900/60 text-slate-400 inline-flex items-center gap-1"
+                                                            >
+                                                                <Lock className="w-2.5 h-2.5 opacity-70" />
+                                                                {t === FULL_MAP_TOKEN ? "Súper Mapa" : `${t}°`}
+                                                            </span>
+                                                        ))}
                                                     </div>
                                                 </div>
                                             )}

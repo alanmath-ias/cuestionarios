@@ -76,6 +76,17 @@ import { ChallengeDialog } from "@/components/social/ChallengeDialog";
 import { FloatingChat } from "@/components/chat/FloatingChat";
 import { FloatingWhatsApp } from "@/components/ui/FloatingWhatsApp";
 import { VersionMonitor } from "@/components/layout/VersionMonitor";
+import { recordAppRoute } from "@/lib/smart-back";
+
+function AppHistoryTracker() {
+  const [location] = useLocation();
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      recordAppRoute(window.location.pathname + window.location.search);
+    }
+  }, [location]);
+  return null;
+}
 
 
 //Protectroute que permite el ingreso a cuestionarios publicos (encuesta + diagnósticos de nivelación):
@@ -132,7 +143,11 @@ function ProtectedRoute({ component: Component, ...rest }: { component: any, pat
       } else if (user?.role === 'admin' && rest.path === '/') {
         navigate('/admin'); // Redirige a /admin si el usuario es administrador
       } else if (user?.role === 'teacher' && (rest.path === '/' || rest.path === '/dashboard')) {
-        navigate('/teacher');
+        if (typeof window !== 'undefined' && localStorage.getItem('pendingSchoolJoinCode')) {
+          navigate('/welcome');
+        } else {
+          navigate('/teacher');
+        }
       } else if (user?.role === 'parent') {
         // Allow parents to access specific routes like quiz, results, and category
         const allowedParentRoutes = ['/parent-dashboard', '/quiz/', '/results/', '/category/', '/profile'];
@@ -565,6 +580,7 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <DuelProvider>
         <VideoProvider>
+        <AppHistoryTracker />
         <Router />
         <ImpersonationBanner />
         <Toaster />

@@ -1,11 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useQuery } from '@tanstack/react-query';
 import { UserMenu } from '@/components/ui/user-menu';
-import { Menu as MenuIcon, X as CloseIcon, Youtube, Instagram, Globe, HelpCircle, Wand2 } from 'lucide-react';
+import { Menu as MenuIcon, X as CloseIcon, Youtube, Instagram, Globe, HelpCircle, Wand2, Sparkles } from 'lucide-react';
 import { FaTiktok, FaFacebook } from 'react-icons/fa';
 import logo from '@/assets/images/logo.png';
 import { GlobalSearch } from '@/components/ui/global-search';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { TeacherHint } from '@/components/teacher/TeacherHint';
 import { startTour } from '@/lib/tour';
 
 interface User {
@@ -26,12 +28,25 @@ interface HeaderProps {
 
 export function Header({ user, pendingCount }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [location] = useLocation();
+  const [location, setLocation] = useLocation();
   const isAdmin = user?.role === 'admin';
   const isTeacher = user?.role === 'teacher';
   const isCoordinator = Boolean(user?.teacherProfile?.isSchoolCoordinator);
   const homeHref = user ? (isTeacher ? "/teacher" : isAdmin ? "/admin" : "/dashboard") : "/";
   const [showTourHint, setShowTourHint] = useState(false);
+  const [teacherHelpOpen, setTeacherHelpOpen] = useState(false);
+  const teacherHelpRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!teacherHelpOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (teacherHelpRef.current && !teacherHelpRef.current.contains(e.target as Node)) {
+        setTeacherHelpOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [teacherHelpOpen]);
 
   // Consulta de cuestionarios completados del usuario (aprovecha la caché de react-query)
   const { data: userQuizzes } = useQuery<any[]>({
@@ -198,40 +213,62 @@ export function Header({ user, pendingCount }: HeaderProps) {
             )}
 
             {isTeacher && (
-              <>
+              <TooltipProvider delayDuration={450}>
                 <li>
-                  <Link href="/teacher/classrooms" onClick={() => setMenuOpen(false)}>
-                    <span className="text-slate-300 hover:text-cyan-400 transition-colors cursor-pointer">Mis Grupos</span>
-                  </Link>
+                  <TeacherHint content="Crea salones, gestiona alumnos y comparte códigos o QR de ingreso." side="bottom" disabled={menuOpen}>
+                    <Link href="/teacher/classrooms" onClick={() => setMenuOpen(false)}>
+                      <span className="text-slate-300 hover:text-cyan-400 transition-colors cursor-pointer">Mis Grupos</span>
+                    </Link>
+                  </TeacherHint>
                 </li>
                 <li>
-                  <Link href="/teacher/maps" onClick={() => setMenuOpen(false)}>
-                    <span className="text-slate-300 hover:text-emerald-400 transition-colors cursor-pointer">Mapas</span>
-                  </Link>
+                  <TeacherHint content="Explora tus mapas, asigna ejercicios o personaliza nodos." side="bottom" disabled={menuOpen}>
+                    <Link href="/teacher/maps" onClick={() => setMenuOpen(false)}>
+                      <span className="text-slate-300 hover:text-emerald-400 transition-colors cursor-pointer">Mapas</span>
+                    </Link>
+                  </TeacherHint>
                 </li>
                 <li>
-                  <Link href="/teacher/grade" onClick={() => setMenuOpen(false)}>
-                    <span className="text-slate-300 hover:text-amber-400 transition-colors cursor-pointer">Calificar</span>
-                  </Link>
+                  <TeacherHint content="Prepara la guía de tu clase con IA, fórmulas, videos y quizzes." side="bottom" disabled={menuOpen}>
+                    <Link href="/teacher/class-assistant" onClick={() => setMenuOpen(false)}>
+                      <span className="inline-flex items-center gap-1 text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer font-semibold">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Asistente IA
+                      </span>
+                    </Link>
+                  </TeacherHint>
                 </li>
                 <li>
-                  <Link href="/teacher/challenges" onClick={() => setMenuOpen(false)}>
-                    <span className="text-slate-300 hover:text-purple-400 transition-colors cursor-pointer">Retos</span>
-                  </Link>
+                  <TeacherHint content="Revisa respuestas abiertas y entregas pendientes de tus grupos." side="bottom" disabled={menuOpen}>
+                    <Link href="/teacher/grade" onClick={() => setMenuOpen(false)}>
+                      <span className="text-slate-300 hover:text-amber-400 transition-colors cursor-pointer">Calificar</span>
+                    </Link>
+                  </TeacherHint>
                 </li>
                 <li>
-                  <Link href="/teacher/quizzes" onClick={() => setMenuOpen(false)}>
-                    <span className="text-slate-300 hover:text-blue-400 transition-colors cursor-pointer">Mis Quizzes</span>
-                  </Link>
+                  <TeacherHint content="Lanza duelos y competencias en vivo para tus estudiantes." side="bottom" disabled={menuOpen}>
+                    <Link href="/teacher/challenges" onClick={() => setMenuOpen(false)}>
+                      <span className="text-slate-300 hover:text-purple-400 transition-colors cursor-pointer">Retos</span>
+                    </Link>
+                  </TeacherHint>
+                </li>
+                <li>
+                  <TeacherHint content="Crea cuestionarios propios manualmente o con IA." side="bottom" disabled={menuOpen}>
+                    <Link href="/teacher/quizzes" onClick={() => setMenuOpen(false)}>
+                      <span className="text-slate-300 hover:text-blue-400 transition-colors cursor-pointer">Mis Quizzes</span>
+                    </Link>
+                  </TeacherHint>
                 </li>
                 {isCoordinator && (
                   <li>
-                    <Link href="/teacher/school" onClick={() => setMenuOpen(false)}>
-                      <span className="text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer font-semibold">Mi Colegio</span>
-                    </Link>
+                    <TeacherHint content="Vista institucional consolidada de profesores y cursos del colegio." side="bottom" disabled={menuOpen}>
+                      <Link href="/teacher/school" onClick={() => setMenuOpen(false)}>
+                        <span className="text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer font-semibold">Mi Colegio</span>
+                      </Link>
+                    </TeacherHint>
                   </li>
                 )}
-              </>
+              </TooltipProvider>
             )}
 
             {/* Redes sociales en versión móvil (Visible para todos) */}
@@ -253,8 +290,77 @@ export function Header({ user, pendingCount }: HeaderProps) {
         {/* Redes sociales (versión desktop) y menú de usuario */}
         <div className="flex items-center gap-3 md:gap-6">
 
-          {/* Botón de Ayuda (Visible siempre excepto admin) */}
-          {!isAdmin && (
+          {/* Botón de Ayuda (Guía docente para profesores, Tour para estudiantes/padres) */}
+          {!isAdmin && isTeacher && (
+            <div className="relative" ref={teacherHelpRef}>
+              <button
+                type="button"
+                onClick={() => setTeacherHelpOpen((prev) => !prev)}
+                className="text-slate-400 hover:text-white transition-colors focus:outline-none cursor-pointer"
+                title="Guía rápida docente"
+                aria-label="Guía rápida docente"
+              >
+                <HelpCircle size={20} />
+              </button>
+
+              {teacherHelpOpen && (
+                <div className="absolute top-10 right-0 w-72 sm:w-80 bg-slate-950/95 border border-cyan-500/30 shadow-2xl rounded-2xl p-4 z-50 backdrop-blur-xl animate-in fade-in slide-in-from-top-2 space-y-3">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                    <span className="text-sm font-extrabold text-white">Guía rápida docente</span>
+                    <button
+                      type="button"
+                      onClick={() => setTeacherHelpOpen(false)}
+                      className="text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <CloseIcon size={14} />
+                    </button>
+                  </div>
+                  <ul className="space-y-2 text-xs text-slate-300 leading-snug">
+                    <li><strong className="text-cyan-300">Mis Grupos:</strong> crea salones, comparte código/QR o genera cuentas para niños sin correo.</li>
+                    <li><strong className="text-emerald-300">Mapas:</strong> revisa temas, asigna ejercicios visualmente o personaliza nodos para un grupo.</li>
+                    <li><strong className="text-indigo-300">Asistente IA:</strong> genera tu guía de clase con fórmulas, videos y quizzes listos.</li>
+                    <li><strong className="text-purple-300">Retos:</strong> lanza duelos en vivo para motivar al salón.</li>
+                  </ul>
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTeacherHelpOpen(false);
+                        localStorage.removeItem('teacher_quickstart_dismissed');
+                        window.dispatchEvent(new Event('teacher-show-quickstart'));
+                        if (location !== '/teacher') {
+                          setLocation('/teacher?guide=1');
+                        }
+                      }}
+                      className="py-1.5 px-2.5 text-[11px] font-bold bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg transition cursor-pointer"
+                    >
+                      Primeros pasos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTeacherHelpOpen(false);
+                        setLocation('/teacher/maps');
+                      }}
+                      className="py-1.5 px-2.5 text-[11px] font-bold bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-lg border border-white/10 transition cursor-pointer"
+                    >
+                      Ver mis mapas
+                    </button>
+                  </div>
+                  <a
+                    href="https://wa.me/573208056799?text=Hola%2C%20tengo%20una%20duda%20con%20mi%20cuenta%20docente%20en%20AlanMath"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block text-center text-[11px] text-emerald-300 hover:text-emerald-200 font-semibold pt-0.5"
+                  >
+                    Soporte por WhatsApp →
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!isAdmin && !isTeacher && (
             <div className="relative">
               <button
                 id="tour-trigger-button"

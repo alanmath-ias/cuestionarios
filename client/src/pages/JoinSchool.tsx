@@ -25,11 +25,16 @@ export default function JoinSchoolPage() {
     retry: false,
   });
 
+  // Clear stale pending code if this invite is invalid, inactive, disabled, or full
   useEffect(() => {
-    if (code) {
-      localStorage.setItem("pendingSchoolJoinCode", code);
+    if (!code) return;
+    if (isLoading) return;
+    if (error || !info?.schoolId || !info.joinEnabled || !info.active || info.full) {
+      if (localStorage.getItem("pendingSchoolJoinCode") === code) {
+        localStorage.removeItem("pendingSchoolJoinCode");
+      }
     }
-  }, [code]);
+  }, [code, isLoading, error, info]);
 
   const joinMutation = useMutation({
     mutationFn: async () => {
@@ -39,6 +44,8 @@ export default function JoinSchoolPage() {
     onSuccess: () => {
       localStorage.removeItem("pendingSchoolJoinCode");
       queryClient.invalidateQueries({ queryKey: ["/api/user"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/teacher/dashboard"] });
       setDone(true);
       toast({ title: "¡Vinculado al colegio!", description: "Ya tienes acceso a tu panel docente." });
       setTimeout(() => setLocation("/teacher"), 1500);
@@ -112,7 +119,10 @@ export default function JoinSchoolPage() {
                   <Button
                     className="w-full bg-indigo-600 hover:bg-indigo-500"
                     disabled={!!info.full}
-                    onClick={() => setLocation(`/auth?mode=register&school=${code}`)}
+                    onClick={() => {
+                      localStorage.setItem("pendingSchoolJoinCode", code);
+                      setLocation(`/auth?mode=register&school=${code}`);
+                    }}
                   >
                     Registrarme como docente
                   </Button>
@@ -120,7 +130,10 @@ export default function JoinSchoolPage() {
                     variant="outline"
                     className="w-full border-white/10 text-slate-200"
                     disabled={!!info.full}
-                    onClick={() => setLocation(`/auth?mode=login&school=${code}`)}
+                    onClick={() => {
+                      localStorage.setItem("pendingSchoolJoinCode", code);
+                      setLocation(`/auth?mode=login&school=${code}`);
+                    }}
                   >
                     Ya tengo cuenta (vincularme)
                   </Button>

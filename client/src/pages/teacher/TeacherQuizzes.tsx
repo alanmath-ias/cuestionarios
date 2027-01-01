@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { useSmartBack } from "@/lib/smart-back";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -48,8 +49,15 @@ const emptyQuestionDraft = () => ({
   ] as DraftAnswer[],
 });
 
+const formatQuizMinutes = (raw?: number | null) => {
+  const n = Number(raw || 0);
+  if (!Number.isFinite(n) || n <= 0) return 20;
+  return n >= 60 ? Math.round(n / 60) : Math.round(n);
+};
+
 export default function TeacherQuizzes() {
   const { toast } = useToast();
+  const goBack = useSmartBack("/teacher");
   const [createOpen, setCreateOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [editingQuizId, setEditingQuizId] = useState<number | null>(null);
@@ -187,14 +195,21 @@ export default function TeacherQuizzes() {
   });
 
   const assignMutation = useMutation({
-    mutationFn: async () =>
-      apiRequest("POST", `/api/teacher/classrooms/${assignClassroomId}/assignments`, {
+    mutationFn: async () => {
+      const targetClassroomId = Number(assignClassroomId);
+      await apiRequest("POST", `/api/teacher/classrooms/${targetClassroomId}/assignments`, {
         quizId: assignQuiz.id,
         responseMode: "multiple_choice",
         dueAt: assignDueAt || null,
         notes: assignNotes || null,
-      }),
-    onSuccess: () => {
+      });
+      return targetClassroomId;
+    },
+    onSuccess: (targetClassroomId) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/teacher/classrooms"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/teacher/dashboard"] });
+      queryClient.invalidateQueries({ queryKey: [`/api/teacher/classrooms/${targetClassroomId}/detail`] });
+      queryClient.invalidateQueries({ queryKey: [`/api/teacher/classrooms/${targetClassroomId}/gradebook`] });
       setAssignQuiz(null);
       setAssignClassroomId("");
       setAssignDueAt("");
@@ -218,11 +233,9 @@ export default function TeacherQuizzes() {
       <div className="max-w-7xl mx-auto space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Link href="/teacher">
-              <Button variant="ghost" size="icon" className="text-slate-400 hover:text-white">
-                <ArrowLeft className="h-5 w-5" />
-              </Button>
-            </Link>
+            <Button variant="ghost" size="icon" onClick={goBack} className="text-slate-400 hover:text-white" title="Volver">
+              <ArrowLeft className="h-5 w-5" />
+            </Button>
             <div>
               <h1 className="text-2xl md:text-3xl font-black text-white flex items-center gap-2">
                 <FilePlus2 className="h-7 w-7 text-blue-400" />
@@ -281,7 +294,7 @@ export default function TeacherQuizzes() {
                   <div className="flex flex-wrap gap-1.5 text-[11px]">
                     <Badge variant="outline" className="border-white/10 text-slate-300">{q.categoryName || "General"}</Badge>
                     <Badge variant="outline" className="border-white/10 text-slate-300">{q.totalQuestions} preg.</Badge>
-                    <Badge variant="outline" className="border-white/10 text-slate-300">{q.timeLimit} min</Badge>
+                    <Badge variant="outline" className="border-white/10 text-slate-300">{formatQuizMinutes(q.timeLimit)} min</Badge>
                   </div>
                   <div className="flex items-center gap-2 pt-2 border-t border-white/5">
                     <Button size="sm" variant="outline" className="flex-1 border-white/15" onClick={() => { setEditingQuizId(q.id); setQuestionDraft(emptyQuestionDraft()); setEditingQuestionId(null); }}>

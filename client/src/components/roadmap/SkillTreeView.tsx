@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import { cn } from '@/lib/utils';
 import { ArithmeticNode } from '../../data/arithmetic-map-data';
-import { CheckCircle, Lock, Play, Star, Shield, Hexagon, Box, Trophy, ArrowRight, MousePointerClick, BookOpen, Crown, Construction, Maximize, ZoomIn, ZoomOut, RotateCcw, LayoutDashboard, Search, X, CheckCircle2, AlertTriangle, PlayCircle, Medal, Award, Sparkles, Rocket, Target, Compass, Landmark, Zap, Terminal, Flame, Layers, Flower2, Wand2, Gem, Heart, ChevronDown, ChevronUp, BarChart2, GraduationCap } from 'lucide-react';
+import { CheckCircle, Lock, Play, Star, Shield, Hexagon, Box, Trophy, ArrowRight, MousePointerClick, BookOpen, Crown, Construction, Maximize, ZoomIn, ZoomOut, RotateCcw, LayoutDashboard, Search, X, CheckCircle2, AlertTriangle, PlayCircle, Medal, Award, Sparkles, Rocket, Target, Compass, Landmark, Zap, Terminal, Flame, Layers, Flower2, Wand2, Gem, Heart, ChevronDown, ChevronUp, BarChart2, GraduationCap, UserPlus, Users, ArrowLeft, Eye, EyeOff, Save, SlidersHorizontal, Loader2 } from 'lucide-react';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { TransformWrapper, TransformComponent, ReactZoomPanPinchRef } from "react-zoom-pan-pinch";
 import { Button } from '@/components/ui/button';
@@ -26,6 +26,8 @@ import { Switch } from "@/components/ui/switch";
 import { useSession } from "@/hooks/useSession";
 import { getCreditConfig } from '@shared/credit-config';
 import { getArithmeticQuizIds, getAlgebraQuizIds, getQuizzesForNode } from '@/lib/mastery-utils';
+import { compactMapNodesForView } from '@/lib/map-compaction';
+import { replaceCurrentAppRoute } from '@/lib/smart-back';
 import { useTheme } from '@/lib/theme';
 import { getGradeThemeMeta, getGeometryThemeMeta, getStatisticsThemeMeta, isFeminineTheme } from '@/lib/gradeThemeContent';
 import {
@@ -74,6 +76,7 @@ interface SkillTreeViewProps {
     allQuizzes?: any[]; // Passed from parent
     isAdmin?: boolean;
     isTeacher?: boolean;
+    isSpectatorMode?: boolean;
     canExploreAllNodes?: boolean;
     isClassBuilderMode?: boolean;
     onToggleClassBuilderMode?: () => void;
@@ -83,6 +86,50 @@ interface SkillTreeViewProps {
     onRemoveClassQuiz?: (quizId: number) => void;
     onClearClassSelection?: () => void;
     onLaunchClassAssistant?: () => void;
+    // Assign Mode (Teacher / Admin)
+    isAssignMode?: boolean;
+    assignTargetClassroom?: { id: number; name: string; grade?: string | null; studentCount?: number } | null;
+    queuedAssignQuizzes?: { id: number; title: string; nodeLabel?: string }[];
+    onOpenAssignMode?: () => void;
+    onExitAssignMode?: () => void;
+    onChangeAssignGroup?: () => void;
+    onRemoveQueuedAssignQuiz?: (quizId: number) => void;
+    onClearQueuedAssignQuizzes?: () => void;
+    onConfirmQueuedAssignments?: () => void;
+    // Graphical Map Customize Mode (Teacher / Admin)
+    isCustomizeMode?: boolean;
+    customizePreviewAsStudent?: boolean;
+    customizeTool?: 'visibility' | 'required';
+    customizeClassroom?: { id: number; name: string } | null;
+    customizeMapLabel?: string;
+    customizeGroupExpectedGrade?: string | null;
+    onSwitchCustomizeToExpectedGrade?: () => void;
+    customizeHiddenIds?: string[];
+    customizeRequiredIds?: string[];
+    isSavingCustomize?: boolean;
+    customizeHasChanges?: boolean;
+    onOpenCustomizeMode?: () => void;
+    onExitCustomizeMode?: () => void;
+    onBackToCustomizeClassroom?: () => void;
+    onChangeCustomizeGroup?: () => void;
+    onToggleCustomizeNode?: (nodeId: string) => void;
+    onChangeCustomizeTool?: (tool: 'visibility' | 'required') => void;
+    onToggleCustomizePreview?: () => void;
+    onResetCustomize?: () => void;
+    onSaveCustomize?: () => void;
+    // Controlled Exam Builder Mode for Teacher Classrooms
+    externalExamBuilderMode?: boolean;
+    onExternalExamBuilderModeChange?: (active: boolean) => void;
+    examTargetClassroom?: { id: number; name: string; grade?: string | null; studentCount?: number } | null;
+    teacherClassroomsForExam?: Array<{ id: number; name: string; grade?: string | null; studentCount?: number }>;
+    onChangeExamClassroom?: () => void;
+    onBackToExamClassroom?: () => void;
+    onExamAssignedToClassroom?: (classroomId: number) => void;
+    selectedExamNodeIds?: string[];
+    selectedExamQuizzes?: Array<{ id: number; title: string; nodeId: string; nodeLabel: string }>;
+    onToggleExamWholeNode?: (nodeId: string) => void;
+    onRemoveExamTopic?: (topicKey: string) => void;
+    onClearExamSelection?: () => void;
     subcategories?: any[]; // For admin tooltips
     categoryId: number; // For mapping identification
     nodeMappings?: any[]; // Dynamic content overrides
@@ -100,6 +147,7 @@ interface SkillTreeViewProps {
 export const SkillTreeView = React.memo(function SkillTreeView({ 
     nodes, progressMap, onNodeClick, title, description, 
     allQuizzes = [], isAdmin = false, isTeacher = false,
+    isSpectatorMode = false,
     canExploreAllNodes = false,
     isClassBuilderMode = false,
     onToggleClassBuilderMode,
@@ -109,6 +157,47 @@ export const SkillTreeView = React.memo(function SkillTreeView({
     onRemoveClassQuiz,
     onClearClassSelection,
     onLaunchClassAssistant,
+    isAssignMode = false,
+    assignTargetClassroom = null,
+    queuedAssignQuizzes = [],
+    onOpenAssignMode,
+    onExitAssignMode,
+    onChangeAssignGroup,
+    onRemoveQueuedAssignQuiz,
+    onClearQueuedAssignQuizzes,
+    onConfirmQueuedAssignments,
+    isCustomizeMode = false,
+    customizePreviewAsStudent = false,
+    customizeTool = 'visibility',
+    customizeClassroom = null,
+    customizeMapLabel,
+    customizeGroupExpectedGrade = null,
+    onSwitchCustomizeToExpectedGrade,
+    customizeHiddenIds = [],
+    customizeRequiredIds = [],
+    isSavingCustomize = false,
+    customizeHasChanges = false,
+    onOpenCustomizeMode,
+    onExitCustomizeMode,
+    onBackToCustomizeClassroom,
+    onChangeCustomizeGroup,
+    onToggleCustomizeNode,
+    onChangeCustomizeTool,
+    onToggleCustomizePreview,
+    onResetCustomize,
+    onSaveCustomize,
+    externalExamBuilderMode,
+    onExternalExamBuilderModeChange,
+    examTargetClassroom = null,
+    teacherClassroomsForExam = [],
+    onChangeExamClassroom,
+    onBackToExamClassroom,
+    onExamAssignedToClassroom,
+    selectedExamNodeIds: controlledExamNodeIds,
+    selectedExamQuizzes: controlledExamQuizzes,
+    onToggleExamWholeNode,
+    onRemoveExamTopic,
+    onClearExamSelection,
     subcategories = [], 
     categoryId, nodeMappings = [], allQuizzesForAdmin = [],
     gradeLevel = null, mapOverlay = null
@@ -116,8 +205,66 @@ export const SkillTreeView = React.memo(function SkillTreeView({
     const { session } = useSession();
     const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(null);
     const [isInteractive, setIsInteractive] = useState(false);
-    const [isExamBuilderMode, setIsExamBuilderMode] = useState(false);
-    const [selectedExamNodeIds, setSelectedExamNodeIds] = useState<string[]>([]);
+    const [internalExamBuilderMode, setInternalExamBuilderMode] = useState(false);
+    const [internalExamNodeIds, setInternalExamNodeIds] = useState<string[]>([]);
+    const selectedExamNodeIds =
+        controlledExamNodeIds !== undefined ? controlledExamNodeIds : internalExamNodeIds;
+    const selectedExamQuizzes =
+        controlledExamQuizzes !== undefined ? controlledExamQuizzes : [];
+
+    const setSelectedExamNodeIds = (next: string[] | ((prev: string[]) => string[])) => {
+        const resolved = typeof next === 'function' ? next(selectedExamNodeIds) : next;
+        if (controlledExamNodeIds === undefined) {
+            setInternalExamNodeIds(resolved);
+        }
+    };
+
+    const toggleWholeExamNode = (nodeId: string) => {
+        if (onToggleExamWholeNode) {
+            onToggleExamWholeNode(nodeId);
+            return;
+        }
+        setInternalExamNodeIds((prev) => {
+            if (prev.includes(nodeId)) return prev.filter((id) => id !== nodeId);
+            if (prev.length >= 20) {
+                toast({
+                    title: "Límite alcanzado",
+                    description: "Puedes seleccionar máximo 20 temas o cuestionarios por parcial.",
+                    variant: "destructive",
+                });
+                return prev;
+            }
+            return [...prev, nodeId];
+        });
+    };
+
+    const removeExamTopicByKey = (topicKey: string) => {
+        if (onRemoveExamTopic) {
+            onRemoveExamTopic(topicKey);
+            return;
+        }
+        setInternalExamNodeIds((prev) => prev.filter((id) => id !== topicKey));
+    };
+
+    const clearExamSelectionAll = () => {
+        if (onClearExamSelection) {
+            onClearExamSelection();
+        } else {
+            setInternalExamNodeIds([]);
+        }
+    };
+
+    const isExamBuilderMode =
+        externalExamBuilderMode !== undefined ? externalExamBuilderMode : internalExamBuilderMode;
+    const setIsExamBuilderMode = (next: boolean | ((prev: boolean) => boolean)) => {
+        const resolved = typeof next === 'function' ? next(isExamBuilderMode) : next;
+        if (onExternalExamBuilderModeChange) {
+            onExternalExamBuilderModeChange(resolved);
+        } else {
+            setInternalExamBuilderMode(resolved);
+        }
+        if (!resolved) clearExamSelectionAll();
+    };
     const [showExamBuilderDialog, setShowExamBuilderDialog] = useState(false);
     const [showMapErrorNotebook, setShowMapErrorNotebook] = useState(false);
 
@@ -128,7 +275,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
             if (!res.ok) return { totalActiveErrors: 0, byCategory: [], items: [] };
             return res.json();
         },
-        enabled: Boolean(session?.userId && categoryId > 0),
+        enabled: Boolean(session?.userId && categoryId > 0 && !isTeacher),
         staleTime: 1000 * 60,
     });
 
@@ -387,6 +534,25 @@ export const SkillTreeView = React.memo(function SkillTreeView({
         setPendingSequence('none');
     };
 
+    const effectiveHiddenIds = isCustomizeMode
+        ? customizeHiddenIds
+        : (mapOverlay?.hiddenNodeIds || []);
+    const effectiveRequiredIds = isCustomizeMode
+        ? customizeRequiredIds
+        : (mapOverlay?.requiredNodeIds || []);
+    const shouldCompactHidden =
+        ((!isCustomizeMode && !isTeacher && !isAdmin && effectiveHiddenIds.length > 0) ||
+            (isCustomizeMode && customizePreviewAsStudent && effectiveHiddenIds.length > 0) ||
+            (isExamBuilderMode && Boolean(examTargetClassroom) && effectiveHiddenIds.length > 0));
+
+    const { visibleNodes: displayNodes } = useMemo(
+        () =>
+            shouldCompactHidden
+                ? compactMapNodesForView(nodes, effectiveHiddenIds)
+                : { visibleNodes: nodes, hiddenCount: 0 },
+        [nodes, effectiveHiddenIds, shouldCompactHidden]
+    );
+
     // Calculate Multi-purpose progress metrics
     const { totalVisibleQuizzes, nodeProgress, nodeAverages, nodeCompletedCount, nodeTotalQuizzes } = React.useMemo(() => {
         if (!allQuizzes || allQuizzes.length === 0) return { totalVisibleQuizzes: 0, nodeProgress: {}, nodeAverages: {}, nodeCompletedCount: {}, nodeTotalQuizzes: {} };
@@ -409,7 +575,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                 if (visited.has(currentId)) continue;
                 visited.add(currentId);
 
-                const children = nodes.filter(n => n.requires.includes(currentId));
+                const children = displayNodes.filter(n => n.requires.includes(currentId));
                 for (const child of children) {
                     // Stop at the next container boundary so counts stay within one family
                     if (child.behavior !== 'container' && !child.id.endsWith('mastery') && !visited.has(child.id)) {
@@ -421,7 +587,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
             return descendants;
         };
 
-        nodes.forEach(node => {
+        displayNodes.forEach(node => {
             if (node.id.endsWith('mastery')) return;
 
             let contextQuizzes: any[] = [];
@@ -437,7 +603,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
             if (node.behavior === 'container') {
                 // For containers, we aggregate EVERY individual quiz in their family branch
                 const familyIds = getDescendantIds(node.id);
-                const familyNodes = nodes.filter(n => familyIds.includes(n.id));
+                const familyNodes = displayNodes.filter(n => familyIds.includes(n.id));
 
                 familyNodes.forEach(fn => {
                     const fnMapping = nodeMappings?.find(m => m.nodeId === fn.id);
@@ -507,7 +673,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
             nodeCompletedCount: completedCountMapLocal,
             nodeTotalQuizzes: totalQuizzesMapLocal
         };
-    }, [nodes, allQuizzes, nodeMappings]);
+    }, [displayNodes, allQuizzes, nodeMappings]);
 
     // Get highlighted nodes recursively (stops at next container)
     const getHighlightedNodes = (rootId: string | null): Set<string> => {
@@ -521,7 +687,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
             highlighted.add(currentId);
 
             // Find direct children: nodes that require the currentId
-            const children = nodes.filter(n => n.requires.includes(currentId));
+            const children = displayNodes.filter(n => n.requires.includes(currentId));
 
             for (const child of children) {
                 // Traverse down IF:
@@ -538,7 +704,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
         return highlighted;
     };
 
-    const highlightedSet = React.useMemo(() => getHighlightedNodes(highlightedNodeId), [highlightedNodeId, nodes]);
+    const highlightedSet = React.useMemo(() => getHighlightedNodes(highlightedNodeId), [highlightedNodeId, displayNodes]);
 
     // Styles for custom shapes
     const styles = (
@@ -609,8 +775,8 @@ export const SkillTreeView = React.memo(function SkillTreeView({
     // Account for initialScale when calculating center offset
     const initialX = (containerWidth - (MAP_WIDTH * INITIAL_SCALE)) / 2;
 
-    const minLevel = nodes.length > 0 ? Math.min(...nodes.map(n => n.level)) : 0;
-    const maxLevel = nodes.length > 0 ? Math.max(...nodes.map(n => n.level)) : 0;
+    const minLevel = displayNodes.length > 0 ? Math.min(...displayNodes.map(n => n.level)) : 0;
+    const maxLevel = displayNodes.length > 0 ? Math.max(...displayNodes.map(n => n.level)) : 0;
 
     // Helper to get coordinates
     const getNodePos = (node: ArithmeticNode) => ({
@@ -624,30 +790,38 @@ export const SkillTreeView = React.memo(function SkillTreeView({
     const handleNodeInteraction = (e: React.MouseEvent, node: ArithmeticNode, isLocked: boolean) => {
         e.stopPropagation(); // Prevent background click from clearing highlight
 
+        // Ignore mastery node during special teacher/exam builder modes
+        if (
+            node.id.endsWith('mastery') &&
+            ((isCustomizeMode && !customizePreviewAsStudent) || isClassBuilderMode || isExamBuilderMode)
+        ) {
+            return;
+        }
+
+        // Graphical Customize Mode (Teacher / Admin): 1-click toggle visibility or required directly on map
+        if (isCustomizeMode && !customizePreviewAsStudent) {
+            onToggleCustomizeNode?.(node.id);
+            return;
+        }
+
         // Class Builder Mode (Teacher / Admin): toggle node selection for IA Class Assistant
-        if (isClassBuilderMode && !node.id.endsWith('mastery')) {
+        if (isClassBuilderMode) {
             const mapping = nodeMappings?.find((m) => m.nodeId === node.id);
             const effectiveLabel = mapping?.overrideLabel || node.label;
             onToggleClassNode?.(node.id, effectiveLabel);
             return;
         }
 
-        // Exam Builder Mode: toggle node selection instead of opening quizzes
-        if (isExamBuilderMode && !node.id.endsWith('mastery')) {
-            setSelectedExamNodeIds((prev) => {
-                if (prev.includes(node.id)) {
-                    return prev.filter((id) => id !== node.id);
-                }
-                if (prev.length >= 6) {
-                    toast({
-                        title: "Límite alcanzado",
-                        description: "Puedes seleccionar máximo 6 nodos por simulacro.",
-                        variant: "destructive",
-                    });
-                    return prev;
-                }
-                return [...prev, node.id];
-            });
+        // Exam Builder Mode: containers toggle the whole unit (skip empty containers); regular nodes open their dialog
+        // so the teacher/student can pick specific quizzes or click "+ Todo el tema".
+        if (isExamBuilderMode) {
+            if (node.behavior === 'container') {
+                if ((nodeTotalQuizzes[node.id] || 0) === 0) return;
+                toggleWholeExamNode(node.id);
+                return;
+            }
+            if ((nodeTotalQuizzes[node.id] || 0) === 0 && !isAdmin && !isTeacher) return;
+            onNodeClick(node);
             return;
         }
 
@@ -703,8 +877,10 @@ export const SkillTreeView = React.memo(function SkillTreeView({
         };
 
         if (node.behavior === 'container') {
+            const hiddenSet = new Set(effectiveHiddenIds);
             nodes.forEach((candidate) => {
                 if (candidate.behavior === 'container' || candidate.id.endsWith('mastery')) return;
+                if (hiddenSet.has(candidate.id)) return;
                 if (nodeDomainMap.get(candidate.id)?.id === node.id) {
                     collectFromNode(candidate);
                 }
@@ -715,7 +891,9 @@ export const SkillTreeView = React.memo(function SkillTreeView({
 
         const overrideLabel = nodeMappings?.find((m) => m.nodeId === node.id)?.overrideLabel;
         return {
+            kind: 'node',
             nodeId: node.id,
+            sourceNodeId: node.id,
             label: (overrideLabel || node.label || '').replace(/\n/g, ' ').trim(),
             description: node.description,
             subcategoryIds: Array.from(subIdSet),
@@ -724,11 +902,22 @@ export const SkillTreeView = React.memo(function SkillTreeView({
     };
 
     const selectedExamTopics: SelectedExamTopic[] = useMemo(() => {
-        return selectedExamNodeIds
+        const nodeTopics = selectedExamNodeIds
             .map((id) => nodes.find((n) => n.id === id))
             .filter((n): n is ArithmeticNode => Boolean(n))
             .map(resolveTopicPayloadForNode);
-    }, [selectedExamNodeIds, nodes, nodeMappings, nodeDomainMap]);
+        const quizTopics: SelectedExamTopic[] = selectedExamQuizzes.map((q) => ({
+            kind: 'quiz',
+            nodeId: `quiz-${q.id}`,
+            sourceNodeId: q.nodeId,
+            quizId: q.id,
+            nodeLabel: q.nodeLabel,
+            label: q.title,
+            subcategoryIds: [],
+            quizIds: [q.id],
+        }));
+        return [...nodeTopics, ...quizTopics];
+    }, [selectedExamNodeIds, selectedExamQuizzes, nodes, nodeMappings, nodeDomainMap, effectiveHiddenIds]);
 
     const triggerReloadButton = () => {
         setShowReloadButton(true);
@@ -786,6 +975,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
             setTimeout(() => {
                 const newUrl = window.location.pathname + window.location.search.replace(/([?&])(focusNode|source|quizTitle|quizScore|score|nodeCompleted|familyCompleted)=[^&]+(&|$)/g, '$1').replace(/[?&]$/, '');
                 window.history.replaceState({}, '', newUrl);
+                replaceCurrentAppRoute(newUrl);
             }, 6000);
         }
 
@@ -990,6 +1180,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                 fetch('/api/user/clear-medal-alert', { method: 'POST', credentials: 'include' }).catch(() => {});
                 const newUrl = window.location.pathname + window.location.search.replace(/([?&])(focusNode|source|quizTitle|quizScore|score|nodeCompleted|familyCompleted)=[^&]+(&|$)/g, '$1').replace(/[?&]$/, '');
                 window.history.replaceState({}, '', newUrl);
+                replaceCurrentAppRoute(newUrl);
             }, 700);
         }
     }, [nodes, allQuizzes, processedScrollId, processedCelebrationId, nodeProgress, progressMap]);
@@ -998,10 +1189,10 @@ export const SkillTreeView = React.memo(function SkillTreeView({
     // (Native, additional subcategories, or guest quizzes)
     const mapQuizIds = useMemo(() => {
         const ids = new Set<number>();
-        if (!nodes || !allQuizzes) return ids;
+        if (!displayNodes || !allQuizzes) return ids;
 
-        // 1. Pre-calculate criteria for all nodes to avoid repeated finds/maps
-        const criteriaList = nodes.map(node => {
+        // 1. Pre-calculate criteria for all visible nodes to avoid repeated finds/maps
+        const criteriaList = displayNodes.map(node => {
             const mapping = nodeMappings?.find(m => m.nodeId === node.id);
             const subId = mapping ? mapping.subcategoryId : node.subcategoryId;
             const additionalSubs = mapping?.additionalSubcategories || node.additionalSubcategories || [];
@@ -1036,7 +1227,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
         });
 
         return ids;
-    }, [nodes, nodeMappings, allQuizzes]);
+    }, [displayNodes, nodeMappings, allQuizzes]);
 
     // Automatic Scroll to Last Worked Node FOR THIS MAP / GRADE (if no focusNode in URL)
     useEffect(() => {
@@ -1056,7 +1247,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
         }
 
         // We skip if nodes aren't ready or if we already processed the scroll for this specific map/grade.
-        if (nodes.length === 0 || allQuizzes.length === 0 || lastWorkedScrollKey.current === currentMapKey) return;
+        if (displayNodes.length === 0 || allQuizzes.length === 0 || lastWorkedScrollKey.current === currentMapKey) return;
 
         const isUserAdmin = isAdmin || session?.role === 'admin';
         const isMapPreviouslyCompleted = !isUserAdmin && !!(
@@ -1065,8 +1256,8 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                           (session?.tourStatus as any)?.completedMaps?.[String(categoryId)]))
         );
 
-        // If map was previously completed, check if admin added new quizzes to any node
-        const newContentNode = nodes.find(n => {
+        // If map was previously completed, check if admin added new quizzes to any visible node
+        const newContentNode = displayNodes.find(n => {
             if (n.behavior === 'container' || n.id.endsWith('mastery')) return false;
             const total = nodeTotalQuizzes[n.id] || 0;
             const done = nodeCompletedCount[n.id] || 0;
@@ -1110,8 +1301,8 @@ export const SkillTreeView = React.memo(function SkillTreeView({
             
         if (!recentQuiz) return;
         
-        // Find node for this quiz in current map (excluding containers and mastery nodes)
-        let targetNode = nodes.find(n => {
+        // Find node for this quiz in current visible map (excluding containers and mastery nodes)
+        let targetNode = displayNodes.find(n => {
             if (n.behavior === 'container' || n.id.endsWith('mastery')) return false;
             const mapping = nodeMappings?.find(m => m.nodeId === n.id);
             const subId = mapping ? mapping.subcategoryId : n.subcategoryId;
@@ -1143,7 +1334,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                 }
             }, 800);
         }
-    }, [nodes, allQuizzes, mapQuizIds, nodeMappings, categoryId, gradeLevel, session, nodeTotalQuizzes, nodeCompletedCount]);
+    }, [displayNodes, allQuizzes, mapQuizIds, nodeMappings, categoryId, gradeLevel, session, nodeTotalQuizzes, nodeCompletedCount]);
 
     // Search Logic
     const [searchQuery, setSearchQuery] = useState("");
@@ -1168,7 +1359,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
             })
             .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
             .slice(0, 10);
-    }, [searchQuery, allQuizzes]);
+    }, [searchQuery, allQuizzes, mapQuizIds]);
 
     // Handle click outside to close search
     useEffect(() => {
@@ -1182,8 +1373,8 @@ export const SkillTreeView = React.memo(function SkillTreeView({
     }, []);
 
     const handleSearchSelect = (quiz: any) => {
-        // Find the node that contains this quiz (considering static data and dynamic mappings)
-        let targetNode = nodes.find(n => {
+        // Find the visible node that contains this quiz (considering static data and dynamic mappings)
+        let targetNode = displayNodes.find(n => {
             const mapping = nodeMappings?.find(m => m.nodeId === n.id);
             const subId = mapping ? mapping.subcategoryId : n.subcategoryId;
             const additionalSubs = mapping?.additionalSubcategories || n.additionalSubcategories || [];
@@ -1547,80 +1738,175 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                         </AnimatePresence>
                     </div>
 
-                    {/* Armar Parcial / Simulacro + Preparar Clase (IA) toggles */}
+                    {/* Armar Parcial / Simulacro + Preparar Clase (IA) + Asignar Actividades + Personalizar Mapa toggles */}
                     {session?.userId && (
                         <div className="pointer-events-auto relative z-30 w-full max-w-[280px] sm:max-w-sm md:max-w-none flex flex-col gap-2">
+                            {(isTeacher || isAdmin) && onOpenCustomizeMode && (
+                                <Tooltip delayDuration={450}>
+                                    <TooltipTrigger asChild>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                if (isCustomizeMode) {
+                                                    onExitCustomizeMode?.();
+                                                    return;
+                                                }
+                                                onOpenCustomizeMode();
+                                            }}
+                                            className={cn(
+                                                "w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider border transition-all shadow-lg backdrop-blur-md",
+                                                isCustomizeMode && customizeClassroom
+                                                    ? "bg-teal-600 text-white border-teal-300 shadow-[0_0_20px_rgba(20,184,166,0.5)] hover:bg-teal-500"
+                                                    : "bg-slate-900/90 text-teal-300 border-teal-500/45 hover:bg-teal-500/20 hover:border-teal-400"
+                                            )}
+                                        >
+                                            <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                                            <span className="truncate">
+                                                {isCustomizeMode && customizeClassroom
+                                                    ? `Salir de Personalizar`
+                                                    : "Personalizar para grupo"}
+                                            </span>
+                                            {isCustomizeMode && customizeHiddenIds.length > 0 && (
+                                                <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-rose-500/90 text-white text-[10px] font-black leading-none">
+                                                    -{customizeHiddenIds.length}
+                                                </span>
+                                            )}
+                                        </button>
+                                    </TooltipTrigger>
+                                    <TooltipContent side="left" className="max-w-[240px] bg-slate-900/95 border border-white/15 text-slate-100 text-xs leading-snug px-3 py-2 shadow-xl backdrop-blur-md z-[80]">
+                                        Crea o edita una versión solo para un grupo (sin alterar el Mapa Oficial).
+                                    </TooltipContent>
+                                </Tooltip>
+                            )}
+
+                            {(isTeacher || isAdmin) && onOpenAssignMode && (
+                                <Tooltip delayDuration={450}>
+                                    <TooltipTrigger asChild>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                if (isAssignMode) {
+                                                    onExitAssignMode?.();
+                                                    return;
+                                                }
+                                                onOpenAssignMode();
+                                            }}
+                                            className={cn(
+                                                "w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider border transition-all shadow-lg backdrop-blur-md",
+                                                isAssignMode && assignTargetClassroom
+                                                    ? "bg-emerald-600 text-white border-emerald-300 shadow-[0_0_20px_rgba(16,185,129,0.5)] hover:bg-emerald-500"
+                                                    : "bg-slate-900/90 text-emerald-300 border-emerald-500/45 hover:bg-emerald-500/20 hover:border-emerald-400"
+                                            )}
+                                        >
+                                            <UserPlus className="w-4 h-4 shrink-0" />
+                                            <span className="truncate">
+                                                {isAssignMode && assignTargetClassroom
+                                                    ? `Salir de Asignar (${assignTargetClassroom.name})`
+                                                    : "Asignar Actividades"}
+                                            </span>
+                                            {queuedAssignQuizzes.length > 0 && (
+                                                <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-white/20 text-white text-[10px] font-black leading-none">
+                                                    {queuedAssignQuizzes.length}
+                                                </span>
+                                            )}
+                                        </button>
+                                    </TooltipTrigger>
+                                    <TooltipContent side="left" className="max-w-[240px] bg-slate-900/95 border border-white/15 text-slate-100 text-xs leading-snug px-3 py-2 shadow-xl backdrop-blur-md z-[80]">
+                                        Selecciona nodos o cuestionarios del mapa y asígnalos en lote a un grupo o alumno.
+                                    </TooltipContent>
+                                </Tooltip>
+                            )}
+
                             {(isTeacher || isAdmin) && onToggleClassBuilderMode && (
+                                <Tooltip delayDuration={450}>
+                                    <TooltipTrigger asChild>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                onToggleClassBuilderMode();
+                                            }}
+                                            className={cn(
+                                                "w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider border transition-all shadow-lg backdrop-blur-md",
+                                                isClassBuilderMode
+                                                    ? "bg-indigo-600 text-white border-indigo-300 shadow-[0_0_20px_rgba(99,102,241,0.55)] hover:bg-indigo-500"
+                                                    : "bg-slate-900/90 text-indigo-300 border-indigo-500/45 hover:bg-indigo-500/20 hover:border-indigo-400"
+                                            )}
+                                        >
+                                            <GraduationCap className="w-4 h-4 shrink-0" />
+                                            <span>
+                                                {isClassBuilderMode ? "Salir de Modo Clase" : "Preparar Clase (IA)"}
+                                            </span>
+                                            {(selectedClassNodes.length > 0 || selectedClassQuizzes.length > 0) && (
+                                                <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-white/20 text-white text-[10px] font-black leading-none">
+                                                    {selectedClassNodes.length + selectedClassQuizzes.length}
+                                                </span>
+                                            )}
+                                        </button>
+                                    </TooltipTrigger>
+                                    <TooltipContent side="left" className="max-w-[240px] bg-slate-900/95 border border-white/15 text-slate-100 text-xs leading-snug px-3 py-2 shadow-xl backdrop-blur-md z-[80]">
+                                        Elige nodos o temas específicos para generar tu guía de clase con IA y recursos.
+                                    </TooltipContent>
+                                </Tooltip>
+                            )}
+
+                            {!isSpectatorMode && session?.role !== 'parent' && (
                                 <button
                                     type="button"
                                     onClick={() => {
-                                        if (!isClassBuilderMode && isExamBuilderMode) {
-                                            setIsExamBuilderMode(false);
-                                            setSelectedExamNodeIds([]);
+                                        if (onExternalExamBuilderModeChange) {
+                                            onExternalExamBuilderModeChange(!isExamBuilderMode);
+                                            return;
                                         }
-                                        onToggleClassBuilderMode();
+                                        if (!isExamBuilderMode && isClassBuilderMode && onToggleClassBuilderMode) {
+                                            onToggleClassBuilderMode();
+                                        }
+                                        if (!isExamBuilderMode && isAssignMode && onExitAssignMode) {
+                                            onExitAssignMode();
+                                        }
+                                        setIsExamBuilderMode(!isExamBuilderMode);
                                     }}
                                     className={cn(
                                         "w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider border transition-all shadow-lg backdrop-blur-md",
-                                        isClassBuilderMode
-                                            ? "bg-indigo-600 text-white border-indigo-300 shadow-[0_0_20px_rgba(99,102,241,0.55)] hover:bg-indigo-500"
-                                            : "bg-slate-900/90 text-indigo-300 border-indigo-500/45 hover:bg-indigo-500/20 hover:border-indigo-400"
+                                        isExamBuilderMode
+                                            ? "bg-amber-500 text-slate-950 border-amber-300 shadow-[0_0_20px_rgba(245,158,11,0.45)] hover:bg-amber-400"
+                                            : "bg-slate-900/90 text-amber-300 border-amber-500/40 hover:bg-amber-500/15 hover:border-amber-400"
                                     )}
                                 >
-                                    <GraduationCap className="w-4 h-4 shrink-0" />
+                                    <Layers className="w-4 h-4 shrink-0" />
                                     <span>
-                                        {isClassBuilderMode ? "Salir de Modo Clase" : "Preparar Clase (IA)"}
+                                        {isExamBuilderMode
+                                            ? (isTeacher || isAdmin)
+                                                ? "Salir de Armar Parcial"
+                                                : "Salir de Simular Parcial"
+                                            : (isTeacher || isAdmin)
+                                                ? "Armar Parcial"
+                                                : "Simular Parcial"}
                                     </span>
-                                    {(selectedClassNodes.length > 0 || selectedClassQuizzes.length > 0) && (
-                                        <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-white/20 text-white text-[10px] font-black leading-none">
-                                            {selectedClassNodes.length + selectedClassQuizzes.length}
-                                        </span>
-                                    )}
                                 </button>
                             )}
 
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    if (!isExamBuilderMode && isClassBuilderMode && onToggleClassBuilderMode) {
-                                        onToggleClassBuilderMode();
-                                    }
-                                    setIsExamBuilderMode((prev) => {
-                                        if (prev) setSelectedExamNodeIds([]);
-                                        return !prev;
-                                    });
-                                }}
-                                className={cn(
-                                    "w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider border transition-all shadow-lg backdrop-blur-md",
-                                    isExamBuilderMode
-                                        ? "bg-amber-500 text-slate-950 border-amber-300 shadow-[0_0_20px_rgba(245,158,11,0.45)] hover:bg-amber-400"
-                                        : "bg-slate-900/90 text-amber-300 border-amber-500/40 hover:bg-amber-500/15 hover:border-amber-400"
-                                )}
-                            >
-                                <Layers className="w-4 h-4 shrink-0" />
-                                <span>{isExamBuilderMode ? "Salir de Modo Parcial" : "Armar Parcial / Simulacro"}</span>
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={() => setShowMapErrorNotebook(true)}
-                                className={cn(
-                                    "w-full flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold uppercase tracking-wider border transition-all shadow-lg backdrop-blur-md",
-                                    (mapErrorNotebook?.totalActiveErrors || 0) > 0
-                                        ? "bg-rose-950/85 text-rose-200 border-rose-400/50 hover:bg-rose-900/80 shadow-[0_0_16px_rgba(244,63,94,0.22)]"
-                                        : "bg-slate-900/90 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/10"
-                                )}
-                            >
-                                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                                <span>Errores de esta materia</span>
-                                {(mapErrorNotebook?.totalActiveErrors || 0) > 0 ? (
-                                    <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none">
-                                        {mapErrorNotebook?.totalActiveErrors}
-                                    </span>
-                                ) : (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                )}
-                            </button>
+                            {!isTeacher && !isSpectatorMode && session?.role !== 'parent' && (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowMapErrorNotebook(true)}
+                                    className={cn(
+                                        "w-full flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold uppercase tracking-wider border transition-all shadow-lg backdrop-blur-md",
+                                        (mapErrorNotebook?.totalActiveErrors || 0) > 0
+                                            ? "bg-rose-950/85 text-rose-200 border-rose-400/50 hover:bg-rose-900/80 shadow-[0_0_16px_rgba(244,63,94,0.22)]"
+                                            : "bg-slate-900/90 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/10"
+                                    )}
+                                >
+                                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Errores de esta materia</span>
+                                    {(mapErrorNotebook?.totalActiveErrors || 0) > 0 ? (
+                                        <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none">
+                                            {mapErrorNotebook?.totalActiveErrors}
+                                        </span>
+                                    ) : (
+                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                    )}
+                                </button>
+                            )}
                         </div>
                     )}
 
@@ -2206,7 +2492,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
 
                                         {/* Silver / Gold Medal Node Overlays (Positioned directly on top of target node in map) */}
                                         {celebratingNodeId && (() => {
-                                            const targetNode = nodes.find(n => n.id === celebratingNodeId);
+                                            const targetNode = displayNodes.find(n => n.id === celebratingNodeId);
                                             if (!targetNode) return null;
                                             const pos = getNodePos(targetNode);
 
@@ -2320,10 +2606,10 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                 </filter>
                                             </defs>
 
-                                            {nodes.map(node => {
+                                            {displayNodes.map(node => {
                                                 if (node.id.endsWith('mastery')) return null;
                                                 return node.requires.map(reqId => {
-                                                    const parent = nodes.find(n => n.id === reqId);
+                                                    const parent = displayNodes.find(n => n.id === reqId);
                                                     if (!parent) return null;
 
                                                     const pPos = getNodePos(parent);
@@ -2363,7 +2649,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                         </svg>
 
                                         {/* Nodes Layer */}
-                                        {nodes.map((node, index) => {
+                                        {displayNodes.map((node, index) => {
                                             const pos = getNodePos(node);
                                             let status = progressMap[node.id] || 'locked';
 
@@ -2373,8 +2659,19 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                             const isLocked = status === 'locked' && !node.id.endsWith('mastery');
 
                                             const isHighlighted = highlightedSet.has(node.id);
-                                            const isOverlayHidden = !!mapOverlay?.hiddenNodeIds?.includes(node.id);
-                                            const isOverlayRequired = !!mapOverlay?.requiredNodeIds?.includes(node.id);
+                                            const isOverlayHidden = !shouldCompactHidden && effectiveHiddenIds.includes(node.id);
+                                            const isOverlayRequired = effectiveRequiredIds.includes(node.id);
+                                            const isEditingCustomize = isCustomizeMode && !customizePreviewAsStudent && !node.id.endsWith('mastery');
+                                            const isCoveredBySelectedContainer =
+                                                isExamBuilderMode &&
+                                                node.behavior !== 'container' &&
+                                                !node.id.endsWith('mastery') &&
+                                                (nodeTotalQuizzes[node.id] || 0) > 0 &&
+                                                !selectedExamNodeIds.includes(node.id) &&
+                                                Boolean(
+                                                    nodeDomainMap.get(node.id)?.id &&
+                                                    selectedExamNodeIds.includes(nodeDomainMap.get(node.id)!.id)
+                                                );
 
                                             return (
                                                 <Tooltip key={node.id}>
@@ -2423,9 +2720,12 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                         <div
                                                             className={cn(
                                                                 "relative group rounded-3xl transition-all duration-200",
-                                                                isOverlayHidden && "opacity-30 grayscale",
+                                                                isOverlayHidden && !isEditingCustomize && "opacity-30 grayscale",
+                                                                isOverlayHidden && isEditingCustomize && "opacity-35 grayscale ring-2 ring-rose-500/80 ring-offset-2 ring-offset-slate-950/90",
                                                                 isOverlayRequired && "ring-2 ring-amber-400 ring-offset-2 ring-offset-slate-950/80 shadow-[0_0_24px_rgba(251,191,36,0.45)]",
                                                                 isExamBuilderMode && selectedExamNodeIds.includes(node.id) && "ring-4 ring-amber-400 ring-offset-4 ring-offset-slate-950/90 shadow-[0_0_30px_rgba(245,158,11,0.65)] scale-105",
+                                                                isCoveredBySelectedContainer && "ring-2 ring-amber-400/75 ring-offset-2 ring-offset-slate-950/90 shadow-[0_0_18px_rgba(245,158,11,0.35)]",
+                                                                isExamBuilderMode && !selectedExamNodeIds.includes(node.id) && !isCoveredBySelectedContainer && selectedExamQuizzes.some((q) => q.nodeId === node.id) && "ring-4 ring-violet-400 ring-offset-4 ring-offset-slate-950/90 shadow-[0_0_26px_rgba(167,139,250,0.6)] scale-[1.03]",
                                                                 selectedClassNodes.some((cnItem) => cnItem.nodeId === node.id) && "ring-4 ring-indigo-400 ring-offset-4 ring-offset-slate-950/90 shadow-[0_0_30px_rgba(99,102,241,0.7)] scale-105"
                                                             )}
                                                         >
@@ -2435,15 +2735,44 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                                                 </div>
                                                             )}
                                                             {isOverlayHidden && !isOverlayRequired && (
-                                                                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-40 whitespace-nowrap px-2 py-0.5 rounded-full bg-slate-800/95 border border-white/20 text-slate-300 text-[9px] font-semibold shadow pointer-events-none">
-                                                                    No requerido
+                                                                <div className={cn(
+                                                                    "absolute -top-3.5 left-1/2 -translate-x-1/2 z-40 whitespace-nowrap px-2 py-0.5 rounded-full text-[9px] font-bold shadow pointer-events-none flex items-center gap-1",
+                                                                    isEditingCustomize
+                                                                        ? "bg-rose-600 text-white border border-rose-300/70"
+                                                                        : "bg-slate-800/95 border border-white/20 text-slate-300"
+                                                                )}>
+                                                                    {isEditingCustomize && <EyeOff className="w-2.5 h-2.5" />}
+                                                                    {isEditingCustomize ? "Oculto" : "No requerido"}
+                                                                </div>
+                                                            )}
+                                                            {isEditingCustomize && !isOverlayHidden && !isOverlayRequired && (
+                                                                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-40 whitespace-nowrap px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-[9px] font-bold shadow pointer-events-none flex items-center gap-1">
+                                                                    <Eye className="w-2.5 h-2.5" />
+                                                                    Visible
+                                                                </div>
+                                                            )}
+                                                            {isCoveredBySelectedContainer && (
+                                                                <div className="absolute -top-3 -left-3 z-40 px-2 py-0.5 rounded-full bg-amber-400/90 text-slate-950 border-2 border-slate-950 text-[9px] font-black flex items-center gap-1 shadow-lg pointer-events-none">
+                                                                    <CheckCircle2 className="w-2.5 h-2.5 stroke-[2.8]" />
+                                                                    En unidad
                                                                 </div>
                                                             )}
                                                             {isExamBuilderMode && selectedExamNodeIds.includes(node.id) && (
-                                                                <div className="absolute -top-3 -left-3 z-40 w-7 h-7 rounded-full bg-amber-400 text-slate-950 border-2 border-slate-950 flex items-center justify-center shadow-lg pointer-events-none">
-                                                                    <CheckCircle2 className="w-4 h-4 stroke-[2.8]" />
+                                                                <div className="absolute -top-3 -left-3 z-40 px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 border-2 border-slate-950 text-[9px] font-black flex items-center gap-1 shadow-lg pointer-events-none">
+                                                                    <CheckCircle2 className="w-3 h-3 stroke-[2.8]" />
+                                                                    Completo
                                                                 </div>
                                                             )}
+                                                            {isExamBuilderMode && !selectedExamNodeIds.includes(node.id) && (() => {
+                                                                const partialCount = selectedExamQuizzes.filter((q) => q.nodeId === node.id).length;
+                                                                if (partialCount === 0) return null;
+                                                                const totalInNode = nodeTotalQuizzes[node.id] || 0;
+                                                                return (
+                                                                    <div className="absolute -top-3 -left-3 z-40 px-2 py-0.5 rounded-full bg-violet-500 text-white border-2 border-slate-950 text-[9px] font-black flex items-center gap-1 shadow-lg pointer-events-none">
+                                                                        {totalInNode > 0 ? `${partialCount}/${totalInNode}` : `${partialCount} quiz`}
+                                                                    </div>
+                                                                );
+                                                            })()}
                                                             {selectedClassNodes.some((cnItem) => cnItem.nodeId === node.id) && (
                                                                 <div className="absolute -top-3 -right-3 z-40 px-2 py-0.5 rounded-full bg-indigo-500 text-white border-2 border-slate-950 text-[9px] font-black flex items-center gap-1 shadow-lg pointer-events-none">
                                                                     <GraduationCap className="w-3 h-3" />
@@ -3292,12 +3621,325 @@ export const SkillTreeView = React.memo(function SkillTreeView({
             </div>
             </div>
 
+            {/* Single unified floating dock for Customize Mode & Student Preview (Teacher / Admin) */}
+            <AnimatePresence>
+                {(isTeacher || isAdmin) && !isExamBuilderMode && isCustomizeMode && customizeClassroom && (() => {
+                    const editableCount = nodes.filter((n) => !n.id.endsWith('mastery')).length;
+                    const hiddenCount = customizeHiddenIds.filter((id) => nodes.some((n) => n.id === id && !n.id.endsWith('mastery'))).length;
+                    const visibleCount = Math.max(0, editableCount - hiddenCount);
+                    const requiredCount = customizeRequiredIds.filter((id) => nodes.some((n) => n.id === id && !n.id.endsWith('mastery'))).length;
+                    return (
+                        <div className="fixed bottom-4 inset-x-0 z-40 flex justify-center px-3 pointer-events-none">
+                            <motion.div
+                                initial={{ opacity: 0, y: 24 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: 24 }}
+                                className={cn(
+                                    "pointer-events-auto w-full max-w-4xl bg-slate-950/95 border rounded-2xl shadow-[0_12px_40px_rgba(0,0,0,0.75)] backdrop-blur-xl px-4 py-3 flex flex-col gap-2.5",
+                                    customizePreviewAsStudent ? "border-cyan-400/55" : "border-teal-400/55"
+                                )}
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                                        {customizePreviewAsStudent ? (
+                                            <span className="inline-flex items-center gap-1.5 font-extrabold uppercase tracking-wider text-cyan-300">
+                                                <Eye className="w-4 h-4 shrink-0" />
+                                                Vista Estudiante: <strong className="text-white">{customizeClassroom.name}</strong>
+                                            </span>
+                                        ) : (
+                                            <span className="inline-flex items-center gap-1.5 font-extrabold uppercase tracking-wider text-teal-300">
+                                                <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                                                Personalizando: <strong className="text-white">{customizeClassroom.name}</strong>
+                                            </span>
+                                        )}
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-500/15 text-emerald-200 border border-emerald-400/35">
+                                            {customizeMapLabel || title}
+                                        </span>
+                                        {!customizePreviewAsStudent && onChangeCustomizeGroup && (
+                                            <button
+                                                type="button"
+                                                onClick={onChangeCustomizeGroup}
+                                                className="text-[11px] font-bold text-cyan-300 hover:text-cyan-200 underline cursor-pointer"
+                                            >
+                                                Cambiar grupo
+                                            </button>
+                                        )}
+                                        {onBackToCustomizeClassroom ? (
+                                            <button
+                                                type="button"
+                                                onClick={onBackToCustomizeClassroom}
+                                                className="text-[11px] font-semibold text-slate-400 hover:text-white inline-flex items-center gap-0.5 cursor-pointer"
+                                            >
+                                                <ArrowLeft className="w-3 h-3" /> Volver al grupo
+                                            </button>
+                                        ) : (
+                                            <Link
+                                                href={`/teacher/classrooms/${customizeClassroom.id}?tab=map`}
+                                                className="text-[11px] font-semibold text-slate-400 hover:text-white inline-flex items-center gap-0.5"
+                                            >
+                                                <ArrowLeft className="w-3 h-3" /> Volver al grupo
+                                            </Link>
+                                        )}
+                                    </div>
+                                    <div className="flex items-center gap-2 text-[11px] font-bold">
+                                        <span className="text-emerald-300">{visibleCount} visibles</span>
+                                        <span className="text-slate-600">·</span>
+                                        <span className="text-rose-300">{hiddenCount} ocultos</span>
+                                        {requiredCount > 0 && (
+                                            <>
+                                                <span className="text-slate-600">·</span>
+                                                <span className="text-amber-300">★ {requiredCount} metas</span>
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {customizeGroupExpectedGrade && onSwitchCustomizeToExpectedGrade && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-amber-950/45 border border-amber-500/40 text-[11px] text-amber-200">
+                                        <span>
+                                            <strong>Aviso:</strong> <strong>{customizeClassroom.name}</strong> es <strong>Grado {customizeGroupExpectedGrade}°</strong> — estás viendo otro mapa.
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={onSwitchCustomizeToExpectedGrade}
+                                            className="px-2.5 py-0.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold transition cursor-pointer shrink-0"
+                                        >
+                                            Ir a Grado {customizeGroupExpectedGrade}°
+                                        </button>
+                                    </div>
+                                )}
+
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                    {!customizePreviewAsStudent ? (
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <button
+                                                type="button"
+                                                onClick={() => onChangeCustomizeTool?.('visibility')}
+                                                className={cn(
+                                                    "h-8 px-3 rounded-lg text-[11px] font-bold border transition-all flex items-center gap-1.5 cursor-pointer",
+                                                    customizeTool === 'visibility'
+                                                        ? "bg-rose-600/30 border-rose-400 text-rose-100"
+                                                        : "bg-slate-900 border-white/10 text-slate-400 hover:text-white"
+                                                )}
+                                            >
+                                                <EyeOff className="w-3.5 h-3.5" />
+                                                Ocultar / Mostrar
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => onChangeCustomizeTool?.('required')}
+                                                className={cn(
+                                                    "h-8 px-3 rounded-lg text-[11px] font-bold border transition-all flex items-center gap-1.5 cursor-pointer",
+                                                    customizeTool === 'required'
+                                                        ? "bg-amber-500/25 border-amber-400 text-amber-100"
+                                                        : "bg-slate-900 border-white/10 text-slate-400 hover:text-white"
+                                                )}
+                                            >
+                                                <Star className="w-3.5 h-3.5" />
+                                                Marcar Meta
+                                            </button>
+                                            <span className="text-[11px] text-slate-400 hidden md:inline ml-1">
+                                                Toca cualquier nodo en el mapa
+                                            </span>
+                                        </div>
+                                    ) : (
+                                        <span className="text-xs text-cyan-100/90 font-medium">
+                                            Así ven este mapa los alumnos de <strong>{customizeClassroom.name}</strong> (el Mapa Oficial no se modifica).
+                                        </span>
+                                    )}
+
+                                    <div className="flex items-center gap-2 shrink-0 justify-end flex-wrap">
+                                        {customizePreviewAsStudent ? (
+                                            <>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    onClick={onToggleCustomizePreview}
+                                                    className="h-8 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs px-3 gap-1.5"
+                                                >
+                                                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                                                    Editar mapa
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={onExitCustomizeMode}
+                                                    className="h-8 border-white/20 text-slate-200 hover:bg-white/10 text-xs font-bold px-3"
+                                                >
+                                                    Ver mapa oficial
+                                                </Button>
+                                                {isSavingCustomize || customizeHasChanges ? (
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        disabled={isSavingCustomize}
+                                                        onClick={onSaveCustomize}
+                                                        className="h-8 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs px-4 gap-1.5"
+                                                    >
+                                                        {isSavingCustomize ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                                                        Guardar cambios
+                                                    </Button>
+                                                ) : (
+                                                    <span className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-xs font-bold">
+                                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                                                        Guardado
+                                                    </span>
+                                                )}
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={onToggleCustomizePreview}
+                                                    className="h-8 border-cyan-400/40 text-cyan-200 hover:bg-cyan-500/20 text-xs font-bold gap-1.5"
+                                                >
+                                                    <Eye className="w-3.5 h-3.5" />
+                                                    Vista Estudiante
+                                                </Button>
+                                                {(hiddenCount > 0 || requiredCount > 0) && (
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="ghost"
+                                                        onClick={onResetCustomize}
+                                                        className="h-8 text-slate-400 hover:text-white text-xs"
+                                                    >
+                                                        Restaurar
+                                                    </Button>
+                                                )}
+                                                {isSavingCustomize || customizeHasChanges ? (
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        disabled={isSavingCustomize}
+                                                        onClick={onSaveCustomize}
+                                                        className="h-8 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs px-4 gap-1.5"
+                                                    >
+                                                        {isSavingCustomize ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                                                        Guardar cambios
+                                                    </Button>
+                                                ) : (
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-xs font-bold">
+                                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                                                            Guardado
+                                                        </span>
+                                                        <Button
+                                                            type="button"
+                                                            size="sm"
+                                                            variant="outline"
+                                                            onClick={onExitCustomizeMode}
+                                                            className="h-8 border-white/20 text-white hover:bg-white/10 font-bold text-xs px-3"
+                                                        >
+                                                            Listo
+                                                        </Button>
+                                                    </div>
+                                                )}
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
+                            </motion.div>
+                        </div>
+                    );
+                })()}
+            </AnimatePresence>
+
+            {/* Floating dock for Assign Mode (Teacher / Admin) */}
+            <AnimatePresence>
+                {(isTeacher || isAdmin) && !isExamBuilderMode && isAssignMode && assignTargetClassroom && (
+                    <div className="fixed bottom-4 inset-x-0 z-40 flex justify-center px-3 pointer-events-none">
+                        <motion.div
+                            initial={{ opacity: 0, y: 24 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: 24 }}
+                            className="pointer-events-auto w-full max-w-3xl bg-slate-950/95 border border-emerald-400/55 rounded-2xl shadow-[0_12px_40px_rgba(0,0,0,0.7)] backdrop-blur-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                    <span className="inline-flex items-center gap-1.5 font-extrabold uppercase tracking-wider text-emerald-300">
+                                        <Users className="w-4 h-4 shrink-0" />
+                                        Asignando a: <strong className="text-white">{assignTargetClassroom.name}</strong>
+                                    </span>
+                                    {onChangeAssignGroup && (
+                                        <button
+                                            type="button"
+                                            onClick={onChangeAssignGroup}
+                                            className="text-[11px] font-bold text-cyan-300 hover:text-cyan-200 underline cursor-pointer"
+                                        >
+                                            Cambiar grupo
+                                        </button>
+                                    )}
+                                    <Link
+                                        href={`/teacher/classrooms/${assignTargetClassroom.id}`}
+                                        className="text-[11px] font-semibold text-slate-400 hover:text-white inline-flex items-center gap-0.5"
+                                    >
+                                        <ArrowLeft className="w-3 h-3" /> Volver al grupo
+                                    </Link>
+                                </div>
+                                {queuedAssignQuizzes.length === 0 ? (
+                                    <p className="text-[11px] text-slate-400">
+                                        Toca cualquier nodo o usa el buscador arriba para elegir actividades y asignarlas.
+                                    </p>
+                                ) : (
+                                    <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                                        {queuedAssignQuizzes.map((q) => (
+                                            <span
+                                                key={`aq-${q.id}`}
+                                                className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-emerald-100"
+                                            >
+                                                <span className="truncate max-w-[160px]">{q.title}</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onRemoveQueuedAssignQuiz?.(q.id)}
+                                                    className="hover:text-white cursor-pointer"
+                                                >
+                                                    <X className="w-2.5 h-2.5" />
+                                                </button>
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0 justify-end">
+                                {queuedAssignQuizzes.length > 0 && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={onClearQueuedAssignQuizzes}
+                                        className="text-slate-400 hover:text-white text-xs"
+                                    >
+                                        Limpiar
+                                    </Button>
+                                )}
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={queuedAssignQuizzes.length === 0}
+                                    onClick={onConfirmQueuedAssignments}
+                                    className="bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs px-4 gap-1.5"
+                                >
+                                    <UserPlus className="w-3.5 h-3.5" />
+                                    Asignar ({queuedAssignQuizzes.length}) →
+                                </Button>
+                            </div>
+                        </motion.div>
+                    </div>
+                )}
+            </AnimatePresence>
+
             {/* Floating dock for Class Assistant selection mode (Teacher / Admin) */}
             <AnimatePresence>
                 {(isTeacher || isAdmin) &&
                     !isExamBuilderMode &&
+                    !isCustomizeMode &&
+                    !isAssignMode &&
                     (isClassBuilderMode || selectedClassNodes.length > 0 || selectedClassQuizzes.length > 0) && (
-                        <div className="fixed bottom-4 inset-x-0 z-[120] flex justify-center px-3 pointer-events-none">
+                        <div className="fixed bottom-4 inset-x-0 z-40 flex justify-center px-3 pointer-events-none">
                             <motion.div
                                 initial={{ opacity: 0, y: 24 }}
                                 animate={{ opacity: 1, y: 0 }}
@@ -3381,7 +4023,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
             {/* Floating dock for Exam Builder selection mode */}
             <AnimatePresence>
                 {isExamBuilderMode && !showExamBuilderDialog && (
-                    <div className="fixed bottom-4 inset-x-0 z-[120] flex justify-center px-3 pointer-events-none">
+                    <div className="fixed bottom-4 inset-x-0 z-40 flex justify-center px-3 pointer-events-none">
                         <motion.div
                             initial={{ opacity: 0, y: 24 }}
                             animate={{ opacity: 1, y: 0 }}
@@ -3389,31 +4031,85 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                             className="pointer-events-auto w-full max-w-2xl bg-slate-950/95 border border-amber-400/50 rounded-2xl shadow-[0_12px_40px_rgba(0,0,0,0.65)] backdrop-blur-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                         >
                             <div className="min-w-0 flex-1 space-y-1">
-                                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-extrabold uppercase tracking-wider text-amber-300">
                                     <Layers className="w-4 h-4 shrink-0" />
                                     <span>
-                                        {selectedExamTopics.length === 0
-                                            ? "Toca de 1 a 6 nodos para armar tu parcial"
-                                            : `${selectedExamTopics.length} tema(s) seleccionado(s)`}
+                                        {examTargetClassroom
+                                            ? `Armando parcial para: ${examTargetClassroom.name}`
+                                            : (isTeacher || isAdmin)
+                                                ? "Armando Parcial"
+                                                : "Simulando Parcial"}
                                     </span>
+                                    {examTargetClassroom && onChangeExamClassroom && (
+                                        <button
+                                            type="button"
+                                            onClick={onChangeExamClassroom}
+                                            className="text-[11px] normal-case font-bold text-cyan-300 hover:text-cyan-200 underline cursor-pointer"
+                                        >
+                                            Cambiar grupo
+                                        </button>
+                                    )}
+                                    {examTargetClassroom && onBackToExamClassroom && (
+                                        <button
+                                            type="button"
+                                            onClick={onBackToExamClassroom}
+                                            className="text-[11px] normal-case font-semibold text-slate-400 hover:text-white inline-flex items-center gap-0.5 cursor-pointer"
+                                        >
+                                            <ArrowLeft className="w-3 h-3" /> Volver al grupo
+                                        </button>
+                                    )}
+                                    {examTargetClassroom && Array.isArray(mapOverlay?.hiddenNodeIds) && mapOverlay.hiddenNodeIds.length > 0 && (
+                                        <span className="text-[10px] normal-case font-semibold px-2 py-0.5 rounded-full bg-teal-500/15 border border-teal-400/35 text-teal-200">
+                                            Mapa activo del grupo
+                                        </span>
+                                    )}
                                 </div>
+                                {selectedExamTopics.length === 0 && (
+                                    <p className="text-[11px] text-slate-300">
+                                        Toca un nodo en el mapa para elegir cuestionarios específicos o incluir todo el tema.
+                                    </p>
+                                )}
                                 {selectedExamTopics.length > 0 && (
-                                    <div className="flex flex-wrap gap-1.5 max-h-14 overflow-y-auto">
-                                        {selectedExamTopics.map((t) => (
-                                            <span
-                                                key={t.nodeId}
-                                                className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-100"
-                                            >
-                                                <span className="truncate max-w-[140px]">{t.label}</span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setSelectedExamNodeIds((prev) => prev.filter((id) => id !== t.nodeId))}
-                                                    className="hover:text-white"
+                                    <div className="text-[10.5px] font-semibold text-slate-300">
+                                        {(() => {
+                                            const nCount = selectedExamTopics.filter((t) => t.kind === 'node').length;
+                                            const qCount = selectedExamTopics.filter((t) => t.kind === 'quiz').length;
+                                            const parts: string[] = [];
+                                            if (nCount > 0) parts.push(`${nCount} tema${nCount === 1 ? '' : 's'} completo${nCount === 1 ? '' : 's'}`);
+                                            if (qCount > 0) parts.push(`${qCount} cuestionario${qCount === 1 ? '' : 's'}`);
+                                            return parts.join(' · ');
+                                        })()}
+                                    </div>
+                                )}
+                                {selectedExamTopics.length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5 max-h-16 overflow-y-auto">
+                                        {selectedExamTopics.map((t) => {
+                                            const isQuiz = t.kind === 'quiz';
+                                            return (
+                                                <span
+                                                    key={t.nodeId}
+                                                    className={cn(
+                                                        "inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border",
+                                                        isQuiz
+                                                            ? "bg-violet-500/20 border-violet-400/45 text-violet-100"
+                                                            : "bg-amber-500/15 border-amber-400/45 text-amber-100"
+                                                    )}
+                                                    title={isQuiz && t.nodeLabel ? `${t.label} (${t.nodeLabel})` : t.label}
                                                 >
-                                                    <X className="w-2.5 h-2.5" />
-                                                </button>
-                                            </span>
-                                        ))}
+                                                    <span className={cn("text-[8.5px] font-black uppercase", isQuiz ? "text-violet-300" : "text-amber-300")}>
+                                                        {isQuiz ? "QUIZ:" : "TEMA:"}
+                                                    </span>
+                                                    <span className="truncate max-w-[140px]">{t.label}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => removeExamTopicByKey(t.nodeId)}
+                                                        className="hover:text-white cursor-pointer"
+                                                    >
+                                                        <X className="w-2.5 h-2.5" />
+                                                    </button>
+                                                </span>
+                                            );
+                                        })}
                                     </div>
                                 )}
                             </div>
@@ -3423,7 +4119,7 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                         type="button"
                                         size="sm"
                                         variant="ghost"
-                                        onClick={() => setSelectedExamNodeIds([])}
+                                        onClick={clearExamSelectionAll}
                                         className="text-slate-400 hover:text-white text-xs"
                                     >
                                         Limpiar
@@ -3436,7 +4132,11 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                                     onClick={() => setShowExamBuilderDialog(true)}
                                     className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs px-4"
                                 >
-                                    Crear Simulacro ({selectedExamTopics.length})
+                                    {examTargetClassroom
+                                        ? `Configurar Parcial (${selectedExamTopics.length}) →`
+                                        : (isTeacher || isAdmin)
+                                            ? `Configurar Parcial (${selectedExamTopics.length})`
+                                            : `Simular Parcial (${selectedExamTopics.length})`}
                                 </Button>
                             </div>
                         </motion.div>
@@ -3450,23 +4150,30 @@ export const SkillTreeView = React.memo(function SkillTreeView({
                 categoryId={categoryId}
                 categoryTitle={title}
                 selectedTopics={selectedExamTopics}
-                onRemoveTopic={(id) => setSelectedExamNodeIds((prev) => prev.filter((nid) => nid !== id))}
+                onRemoveTopic={removeExamTopicByKey}
                 onClearSelection={() => {
-                    setSelectedExamNodeIds([]);
+                    clearExamSelectionAll();
+                }}
+                onExamCreated={() => {
                     setIsExamBuilderMode(false);
                 }}
                 canUseAi={Boolean(session?.canCreateAiQuizzes)}
                 credits={Number((session as any)?.hintCredits ?? 0)}
                 userId={session?.userId}
                 userRole={(session as any)?.role}
+                targetClassroom={examTargetClassroom}
+                availableClassrooms={teacherClassroomsForExam}
+                onExamAssignedToClassroom={onExamAssignedToClassroom}
             />
 
-            <ErrorNotebookDialog
-                isOpen={showMapErrorNotebook}
-                onClose={() => setShowMapErrorNotebook(false)}
-                initialCategoryId={categoryId}
-                categoryName={title}
-            />
+            {!isTeacher && (
+                <ErrorNotebookDialog
+                    isOpen={showMapErrorNotebook}
+                    onClose={() => setShowMapErrorNotebook(false)}
+                    initialCategoryId={categoryId}
+                    categoryName={title}
+                />
+            )}
             
             {isAdmin && configNode && (
                 <NodeConfigDialog

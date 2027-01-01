@@ -2,7 +2,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, AlertCircle, CheckCircle2, XCircle, ArrowRight, ArrowLeft, Timer, Lightbulb, Flag, Clock, Trophy, Home, BookOpen, ShieldCheck, ShieldOff, Brain, Zap, Pencil, Save, Trash2, Check, X as CloseIcon, Eye, EyeOff, Copy, Power, Link2, Bot, Crown, Sparkles, RotateCcw, KeyRound, Radio, LayoutGrid, Minimize2, Maximize2, GraduationCap, Users, Swords } from "lucide-react";
+import { Loader2, AlertCircle, CheckCircle2, XCircle, ArrowRight, ArrowLeft, Timer, Lightbulb, Flag, Clock, Trophy, Home, BookOpen, ShieldCheck, ShieldOff, Brain, Zap, Pencil, Save, Trash2, Check, X as CloseIcon, Eye, EyeOff, Copy, Power, Link2, Bot, Crown, Sparkles, RotateCcw, KeyRound, Radio, LayoutGrid, Minimize2, Maximize2, GraduationCap, Users, Swords, Lock } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -468,7 +468,7 @@ const ActiveQuiz = () => {
   const [editQuizTimeMinutes, setEditQuizTimeMinutes] = useState<number>(0);
 
   const isAdmin = session?.role === 'admin' && !session?.isImpersonating;
-  const isTeacherSpectator = session?.role === 'teacher' && !session?.isImpersonating;
+  const isTeacherSpectator = session?.role === 'teacher';
   const canCopyRawContent = isAdmin || session?.userId === 2;
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copiedAI, setCopiedAI] = useState(false);
@@ -779,10 +779,16 @@ const ActiveQuiz = () => {
       if (res.status === 401) {
         await new Promise(resolve => setTimeout(resolve, 1500));
         const retry = await fetch(url, { credentials: 'include' });
-        if (!retry.ok) throw new Error(`${retry.status}: Error al cargar preguntas`);
+        if (!retry.ok) {
+          const errBody = await retry.json().catch(() => null);
+          throw new Error(`${retry.status}: ${errBody?.message || 'Error al cargar preguntas'}`);
+        }
         return retry.json();
       }
-      if (!res.ok) throw new Error(`${res.status}: Error al cargar preguntas`);
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        throw new Error(`${res.status}: ${errBody?.message || 'Error al cargar preguntas'}`);
+      }
       return res.json();
     },
     // Esperar a que la sesión esté confirmada antes de disparar el fetch
@@ -2034,6 +2040,37 @@ const ActiveQuiz = () => {
           <Button onClick={() => setLocation("/dashboard")} className="bg-amber-600 hover:bg-amber-700 text-white shadow-lg shadow-amber-500/20 font-bold relative z-10">
             Volver al Inicio
           </Button>
+        </div>
+      );
+    }
+
+    const errMsg = errorQuestions instanceof Error ? errorQuestions.message : "";
+    const isTeacherLocked = isTeacherSpectator && errMsg.startsWith("403:");
+    if (isTeacherLocked) {
+      return (
+        <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl bg-slate-900/90 border border-amber-500/35 p-6 sm:p-8 text-center space-y-5 shadow-2xl">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center">
+              <Lock className="w-7 h-7 text-amber-400" />
+            </div>
+            <div className="space-y-2">
+              <h2 className="text-xl sm:text-2xl font-black text-white">Contenido no incluido en tu plan</h2>
+              <p className="text-sm text-slate-400 leading-relaxed">
+                {errMsg.replace(/^403:\s*/, "") || "Esta materia no está incluida en tu plan docente actual."}
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
+              <Button variant="outline" onClick={() => setLocation('/teacher/maps')}>
+                Ver mis mapas
+              </Button>
+              <Button
+                onClick={() => setLocation('/subscription')}
+                className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold"
+              >
+                <Crown className="w-4 h-4 mr-1.5" /> Mejorar plan
+              </Button>
+            </div>
+          </div>
         </div>
       );
     }

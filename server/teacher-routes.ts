@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import type { Router, Request, Response } from "express";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "./db.js";
 import { storage } from "./storage.js";
 import {
@@ -37,6 +37,7 @@ import {
   canTeacherManageStudent,
   getOwnedClassroom,
   getTeacherEffectiveCategoryAccess,
+  canTeacherAccessCategory,
   assignCategoriesAdditive,
   enrollStudentInClassroom,
   createTrialTeacherProfile,
@@ -49,7 +50,40 @@ import { DuelServer } from "./duel-server.js";
 import { sendTeacherSignupAdminEmail } from "./email-utils.js";
 import { generateAiQuizData, generateTeacherLessonPlan } from "./ai-utils.js";
 import { hashPassword } from "./password-utils.js";
-import { sanitizeGradesForCategory } from "../shared/subject-grades.js";
+import {
+  GRADE_BUNDLES,
+  FULL_MAP_TOKEN,
+  hasFullMapAssigned,
+  parseTeacherCategoryGradeRestriction,
+  sanitizeGradesForCategory,
+  sanitizeClassroomCategoryGrades,
+  resolveClassroomAssignedMapScopes,
+  classroomHasMapScope,
+} from "../shared/subject-grades.js";
+
+function normalizeTimeLimitToSeconds(raw: unknown, defaultMinutes = 20): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return defaultMinutes * 60;
+  return n <= 180 ? Math.round(n * 60) : Math.round(n);
+}
+
+function stripMasteryIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(new Set(raw.map(String).filter((id) => id.length > 0 && !id.endsWith("mastery"))));
+}
+
+function sanitizeCustomNodeQuizzes(raw: unknown): Record<string, number[]> {
+  if (!raw || typeof raw !== "object") return {};
+  const result: Record<string, number[]> = {};
+  for (const [nodeId, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!nodeId || nodeId.endsWith("mastery") || !Array.isArray(list)) continue;
+    const cleanIds = Array.from(
+      new Set(list.map(Number).filter((n) => Number.isInteger(n) && n > 0))
+    );
+    if (cleanIds.length > 0) result[nodeId] = cleanIds;
+  }
+  return result;
+}
 
 function sanitizeSlug(name: string): string {
   return name
@@ -76,6 +110,9 @@ export function registerTeacherRoutes(
   );
   db.execute(sql`ALTER TABLE user_categories ADD COLUMN IF NOT EXISTS assigned_grades jsonb NOT NULL DEFAULT '[]'::jsonb`).catch(
     (err) => console.error("[teacher-routes] Error ensuring user_categories.assigned_grades:", err)
+  );
+  db.execute(sql`ALTER TABLE teacher_profiles ADD COLUMN IF NOT EXISTS allowed_category_grades jsonb`).catch(
+    (err) => console.error("[teacher-routes] Error ensuring teacher_profiles.allowed_category_grades:", err)
   );
 
   // Middleware: Teacher or Admin
@@ -570,6 +607,26 @@ export function registerTeacherRoutes(
       if (body.maxCategories !== undefined) patch.maxCategories = body.maxCategories === "" || body.maxCategories === null ? null : Number(body.maxCategories);
       if (body.allowedCategoryIds !== undefined) {
         patch.allowedCategoryIds = Array.isArray(body.allowedCategoryIds) && body.allowedCategoryIds.length > 0 ? body.allowedCategoryIds.map(Number) : null;
+        if (patch.allowedCategoryIds === null) {
+          patch.allowedCategoryGrades = null;
+        }
+      }
+      if (patch.maxCategories === null && (patch.allowedCategoryIds === null || (patch.allowedCategoryIds === undefined && !existing?.allowedCategoryIds))) {
+        patch.allowedCategoryGrades = null;
+      }
+      if (body.allowedCategoryGrades !== undefined) {
+        if (body.allowedCategoryGrades && typeof body.allowedCategoryGrades === "object") {
+          const sanitizedMap: Record<string, string[]> = {};
+          for (const [k, v] of Object.entries(body.allowedCategoryGrades)) {
+            const cid = Number(k);
+            if (!Number.isFinite(cid) || cid <= 0) continue;
+            const s = sanitizeGradesForCategory(cid, v);
+            if (s.length > 0) sanitizedMap[String(cid)] = s;
+          }
+          patch.allowedCategoryGrades = Object.keys(sanitizedMap).length > 0 ? sanitizedMap : null;
+        } else {
+          patch.allowedCategoryGrades = null;
+        }
       }
       if (body.sponsorsPremium !== undefined) patch.sponsorsPremium = Boolean(body.sponsorsPremium);
       if (body.canCreateQuizzes !== undefined) patch.canCreateQuizzes = Boolean(body.canCreateQuizzes);
@@ -954,6 +1011,54 @@ export function registerTeacherRoutes(
   // FASE 2 & 3: PANEL DEL PROFESOR — DASHBOARD, GRUPOS, NOTAS, ERRORES
   // =========================================================================
 
+  const getClassroomMapCustomizationsByIds = async (classroomIds: number[]) => {
+    const cleanIds = Array.from(new Set(classroomIds.map(Number).filter((n) => Number.isFinite(n) && n > 0)));
+    const map = new Map<
+      number,
+      Array<{ categoryId: number; grade: string; hiddenCount: number; requiredCount: number; customQuizCount: number }>
+    >();
+    if (cleanIds.length === 0) return map;
+    const rows = Array.from(
+      await db.execute(sql`
+        SELECT
+          classroom_id,
+          category_id,
+          COALESCE(grade, '') AS grade,
+          hidden_node_ids,
+          required_node_ids,
+          custom_node_quizzes
+        FROM classroom_map_configs
+        WHERE classroom_id IN (${sql.join(cleanIds.map((id) => sql`${id}`), sql`, `)})
+      `)
+    ) as any[];
+    for (const r of rows) {
+      const cid = Number(r.classroom_id);
+      const hiddenArr: string[] = Array.isArray(r.hidden_node_ids)
+        ? r.hidden_node_ids.map(String).filter((nid: string) => !nid.endsWith("mastery"))
+        : [];
+      const requiredArr: string[] = Array.isArray(r.required_node_ids)
+        ? r.required_node_ids.map(String).filter((nid: string) => !nid.endsWith("mastery"))
+        : [];
+      let customQuizCount = 0;
+      if (r.custom_node_quizzes && typeof r.custom_node_quizzes === "object") {
+        for (const [nid, list] of Object.entries(r.custom_node_quizzes)) {
+          if (nid.endsWith("mastery")) continue;
+          if (Array.isArray(list)) customQuizCount += list.length;
+        }
+      }
+      const list = map.get(cid) || [];
+      list.push({
+        categoryId: Number(r.category_id),
+        grade: String(r.grade || "").replace(/^grade-/i, "").trim(),
+        hiddenCount: hiddenArr.length,
+        requiredCount: requiredArr.length,
+        customQuizCount,
+      });
+      map.set(cid, list);
+    }
+    return map;
+  };
+
   apiRouter.get("/teacher/dashboard", requireTeacherOrAdmin, async (req: Request, res: Response) => {
     const actor = (req as any).actor;
     try {
@@ -1063,6 +1168,19 @@ export function registerTeacherRoutes(
             ) as any[])
           : [{ cnt: 0 }];
 
+      const totalAssignmentsRows =
+        myClassrooms.length > 0
+          ? (Array.from(
+              await db.execute(sql`
+                SELECT COUNT(*)::int AS cnt
+                FROM classroom_assignments
+                WHERE classroom_id IN (${sql.join(myClassrooms.map((c) => sql`${c.id}`), sql`, `)})
+              `)
+            ) as any[])
+          : [{ cnt: 0 }];
+
+      const dashboardCustomizationsMap = await getClassroomMapCustomizationsByIds(myClassrooms.map((c) => c.id));
+
       res.json({
         profile,
         kpis: {
@@ -1071,10 +1189,14 @@ export function registerTeacherRoutes(
           pendingApprovals: Number(pendingApprovalsRows[0]?.cnt || 0),
           pendingSubmissions,
           totalCompleted,
+          totalAssignments: Number(totalAssignmentsRows[0]?.cnt || 0),
         },
         atRiskStudents,
         recentActivity,
-        classrooms: myClassrooms,
+        classrooms: myClassrooms.map((c) => ({
+          ...c,
+          mapCustomizations: dashboardCustomizationsMap.get(c.id) || [],
+        })),
       });
     } catch (err) {
       console.error("[teacher/dashboard]", err);
@@ -1103,6 +1225,7 @@ export function registerTeacherRoutes(
       ) as any[];
 
       const profile = actor.role === "teacher" ? await getTeacherProfileWithSchool(actor.id) : null;
+      const clsCustomizationsMap = await getClassroomMapCustomizationsByIds(rows.map((r) => Number(r.id)));
 
       res.json({
         classrooms: rows.map((r) => ({
@@ -1114,6 +1237,10 @@ export function registerTeacherRoutes(
           description: r.description,
           grade: r.grade,
           defaultCategoryIds: Array.isArray(r.default_category_ids) ? r.default_category_ids.map(Number) : [],
+          defaultCategoryGrades:
+            r.default_category_grades && typeof r.default_category_grades === "object"
+              ? r.default_category_grades
+              : null,
           joinCode: r.join_code,
           joinEnabled: Boolean(r.join_enabled),
           requiresApproval: Boolean(r.requires_approval),
@@ -1122,6 +1249,7 @@ export function registerTeacherRoutes(
           studentCount: Number(r.student_count || 0),
           pendingCount: Number(r.pending_count || 0),
           assignmentCount: Number(r.assignment_count || 0),
+          mapCustomizations: clsCustomizationsMap.get(Number(r.id)) || [],
         })),
         profile,
       });
@@ -1133,7 +1261,7 @@ export function registerTeacherRoutes(
 
   apiRouter.post("/teacher/classrooms", requireTeacherOrAdmin, async (req: Request, res: Response) => {
     const actor = (req as any).actor;
-    const { name, description, grade, defaultCategoryIds, requiresApproval } = req.body || {};
+    const { name, description, grade, defaultCategoryIds, defaultCategoryGrades, requiresApproval } = req.body || {};
     if (!name || typeof name !== "string" || !name.trim()) {
       return res.status(400).json({ message: "El nombre del grupo es obligatorio." });
     }
@@ -1143,12 +1271,18 @@ export function registerTeacherRoutes(
       const cleanCats = Array.isArray(defaultCategoryIds)
         ? Array.from(new Set(defaultCategoryIds.map(Number).filter((n) => Number.isFinite(n) && n > 0)))
         : [];
+      let teacherAllowedGrades: Record<string, string[]> | null = null;
 
       if (actor.role === "teacher") {
         const profile = await getTeacherProfileWithSchool(actor.id);
         if (!profile || !profile.licenseActive) {
           return res.status(403).json({
             message: "Tu licencia docente o periodo de prueba no está vigente. Contacta al administrador para renovarla.",
+          });
+        }
+        if (profile.needsCategoryOnboarding) {
+          return res.status(403).json({
+            message: "Primero elige tu grado o materia inicial en la pantalla de bienvenida.",
           });
         }
         schoolId = profile.schoolId;
@@ -1162,11 +1296,19 @@ export function registerTeacherRoutes(
         }
 
         const catAccess = await getTeacherEffectiveCategoryAccess(actor.id);
+        teacherAllowedGrades = catAccess.allowedCategoryGrades || null;
         const validation = catAccess.validateCategorySelection(cleanCats);
         if (!validation.ok) {
           return res.status(403).json({ message: validation.message });
         }
       }
+
+      const cleanGrades =
+        defaultCategoryGrades && typeof defaultCategoryGrades === "object"
+          ? sanitizeClassroomCategoryGrades(cleanCats, defaultCategoryGrades, teacherAllowedGrades)
+          : cleanCats.length > 0 && teacherAllowedGrades
+            ? sanitizeClassroomCategoryGrades(cleanCats, null, teacherAllowedGrades)
+            : null;
 
       const joinCode = await generateJoinCode("ALM");
       const [created] = await db
@@ -1178,6 +1320,7 @@ export function registerTeacherRoutes(
           description: description?.trim() || null,
           grade: grade?.trim() || null,
           defaultCategoryIds: cleanCats,
+          defaultCategoryGrades: cleanGrades,
           joinCode,
           joinEnabled: true,
           requiresApproval: Boolean(requiresApproval),
@@ -1215,32 +1358,95 @@ export function registerTeacherRoutes(
         (body.allowStudentChat !== undefined && Boolean(body.allowStudentChat) !== Boolean((cls as any).allowStudentChat)) ||
         (body.allowExternalSearch !== undefined && Boolean(body.allowExternalSearch) !== Boolean((cls as any).allowExternalSearch));
 
+      let teacherAllowedGrades: Record<string, string[]> | null = null;
+      if (actor.role === "teacher") {
+        const profile = await getTeacherProfileWithSchool(actor.id);
+        if (!profile || !profile.licenseActive) {
+          return res.status(403).json({
+            message: "Tu licencia docente o periodo de prueba no está vigente. Contacta al administrador para renovarla.",
+          });
+        }
+        if (patch.isArchived === false && cls.isArchived === true) {
+          if (profile.effectiveMaxClassrooms !== null && profile.effectiveMaxClassrooms !== undefined) {
+            if (profile.usedClassrooms >= profile.effectiveMaxClassrooms) {
+              return res.status(403).json({
+                message: `Tu plan permite hasta ${profile.effectiveMaxClassrooms} grupos activos.`,
+              });
+            }
+          }
+          if (body.defaultCategoryIds === undefined) {
+            const catAccess = await getTeacherEffectiveCategoryAccess(actor.id);
+            const existingCats = Array.isArray(cls.defaultCategoryIds)
+              ? Array.from(new Set(cls.defaultCategoryIds.map(Number).filter((n: number) => Number.isFinite(n) && n > 0)))
+              : [];
+            const hasExplicitAllowlist =
+              Array.isArray(catAccess.allowedCategoryIds) && catAccess.allowedCategoryIds.length > 0;
+            if (hasExplicitAllowlist && existingCats.some((cid) => !catAccess.allowedCategoryIds!.includes(cid))) {
+              return res.status(403).json({
+                message: "No puedes reactivar este grupo porque contiene materias que ya no están incluidas en tu plan.",
+              });
+            }
+            if (!hasExplicitAllowlist && catAccess.maxCategories !== null && catAccess.maxCategories !== undefined) {
+              const otherRows = await db
+                .select({ defaultCategoryIds: classrooms.defaultCategoryIds })
+                .from(classrooms)
+                .where(
+                  and(
+                    eq(classrooms.teacherId, actor.id),
+                    eq(classrooms.isArchived, false),
+                    ne(classrooms.id, id)
+                  )
+                );
+              const otherUsed = new Set<number>();
+              for (const r of otherRows) {
+                if (Array.isArray(r.defaultCategoryIds)) {
+                  for (const cid of r.defaultCategoryIds) otherUsed.add(Number(cid));
+                }
+              }
+              const combined = new Set([...otherUsed, ...existingCats]);
+              if (combined.size > catAccess.maxCategories) {
+                return res.status(403).json({
+                  message: `Reactivar este grupo supera tu límite de ${catAccess.maxCategories} materia(s) asignables.`,
+                });
+              }
+            }
+          }
+        }
+        const catAccess = await getTeacherEffectiveCategoryAccess(actor.id);
+        teacherAllowedGrades = catAccess.allowedCategoryGrades || null;
+      }
+
       if (body.defaultCategoryIds !== undefined) {
         const cleanCats: number[] = Array.isArray(body.defaultCategoryIds)
           ? Array.from(new Set((body.defaultCategoryIds as any[]).map((x) => Number(x)).filter((n: number) => Number.isFinite(n) && n > 0)))
           : [];
         if (actor.role === "teacher") {
           const catAccess = await getTeacherEffectiveCategoryAccess(actor.id);
-          // Validate excluding this classroom's existing categories so editing works cleanly
-          const otherRows = await db
-            .select({ defaultCategoryIds: classrooms.defaultCategoryIds })
-            .from(classrooms)
-            .where(and(eq(classrooms.teacherId, actor.id), eq(classrooms.isArchived, false)));
-          const otherUsed = new Set<number>();
-          for (const r of otherRows) {
-            if (Array.isArray(r.defaultCategoryIds)) {
-              for (const cid of r.defaultCategoryIds) {
-                if (!cls.defaultCategoryIds.includes(cid)) otherUsed.add(Number(cid));
-              }
-            }
-          }
-          if (catAccess.allowedCategoryIds) {
+          const hasExplicitAllowlist = Array.isArray(catAccess.allowedCategoryIds) && catAccess.allowedCategoryIds.length > 0;
+          if (hasExplicitAllowlist) {
             const bad = cleanCats.filter((cid) => !catAccess.allowedCategoryIds!.includes(cid));
             if (bad.length > 0) {
               return res.status(403).json({ message: "Una o más materias no están incluidas en tu plan." });
             }
-          }
-          if (catAccess.maxCategories !== null && catAccess.maxCategories !== undefined) {
+          } else if (catAccess.maxCategories !== null && catAccess.maxCategories !== undefined) {
+            const otherRows = await db
+              .select({ defaultCategoryIds: classrooms.defaultCategoryIds })
+              .from(classrooms)
+              .where(
+                and(
+                  eq(classrooms.teacherId, actor.id),
+                  eq(classrooms.isArchived, false),
+                  ne(classrooms.id, id)
+                )
+              );
+            const otherUsed = new Set<number>();
+            for (const r of otherRows) {
+              if (Array.isArray(r.defaultCategoryIds)) {
+                for (const cid of r.defaultCategoryIds) {
+                  otherUsed.add(Number(cid));
+                }
+              }
+            }
             const combined = new Set([...otherUsed, ...cleanCats]);
             if (combined.size > catAccess.maxCategories) {
               return res.status(403).json({
@@ -1250,9 +1456,53 @@ export function registerTeacherRoutes(
           }
         }
         patch.defaultCategoryIds = cleanCats;
+        const sourceGradesMap =
+          body.defaultCategoryGrades !== undefined
+            ? (body.defaultCategoryGrades && typeof body.defaultCategoryGrades === "object"
+                ? body.defaultCategoryGrades
+                : null)
+            : ((cls as any).defaultCategoryGrades && typeof (cls as any).defaultCategoryGrades === "object"
+                ? (cls as any).defaultCategoryGrades
+                : null);
+        if (sourceGradesMap || teacherAllowedGrades) {
+          patch.defaultCategoryGrades = sanitizeClassroomCategoryGrades(cleanCats, sourceGradesMap, teacherAllowedGrades);
+        } else {
+          patch.defaultCategoryGrades = null;
+        }
+      } else if (body.defaultCategoryGrades !== undefined) {
+        const effectiveCats = Array.isArray(cls.defaultCategoryIds) ? cls.defaultCategoryIds.map(Number) : [];
+        const rawMap = body.defaultCategoryGrades && typeof body.defaultCategoryGrades === "object"
+          ? body.defaultCategoryGrades
+          : null;
+        patch.defaultCategoryGrades =
+          rawMap || teacherAllowedGrades
+            ? sanitizeClassroomCategoryGrades(effectiveCats, rawMap, teacherAllowedGrades)
+            : null;
       }
 
       const [updated] = await db.update(classrooms).set(patch).where(eq(classrooms.id, id)).returning();
+
+      const shouldSyncMembers = Boolean(body.syncToExistingMembers) && (patch.defaultCategoryIds !== undefined || patch.defaultCategoryGrades !== undefined);
+      if (shouldSyncMembers && Array.isArray(updated.defaultCategoryIds) && updated.defaultCategoryIds.length > 0) {
+        const activeMembers = await db
+          .select({ studentId: classroomMembers.studentId })
+          .from(classroomMembers)
+          .where(and(eq(classroomMembers.classroomId, id), eq(classroomMembers.status, "active")));
+        if (activeMembers.length > 0) {
+          const scopes = resolveClassroomAssignedMapScopes(updated as any, teacherAllowedGrades);
+          const enrollGradesMap: Record<string, string[]> = {};
+          for (const s of scopes) {
+            const key = String(s.categoryId);
+            const token = s.grade === null ? FULL_MAP_TOKEN : s.grade;
+            if (!enrollGradesMap[key]) enrollGradesMap[key] = [];
+            if (!enrollGradesMap[key].includes(token)) enrollGradesMap[key].push(token);
+          }
+          for (const m of activeMembers) {
+            await assignCategoriesAdditive(m.studentId, updated.defaultCategoryIds.map(Number), enrollGradesMap);
+          }
+        }
+      }
+
       if (chatPolicyChanged && DuelServer.instance) {
         const activeMembers = await db
           .select({ studentId: classroomMembers.studentId })
@@ -1359,18 +1609,20 @@ export function registerTeacherRoutes(
               const access = await getTeacherEffectiveCategoryAccess(actor.id);
               return {
                 allowedCategoryIds: access.allowedCategoryIds,
+                allowedCategoryGrades: access.allowedCategoryGrades || null,
                 maxCategories: access.maxCategories,
                 usedCategoryIds: Array.from(access.usedCategoryIds || []),
               };
             })()
-          : { allowedCategoryIds: null, maxCategories: null, usedCategoryIds: [] };
+          : { allowedCategoryIds: null, allowedCategoryGrades: null, maxCategories: null, usedCategoryIds: [] };
 
       const activeMemberIds = memberRows.filter((m) => m.status === "active").map((m) => Number(m.student_id));
+      const activeMemberSet = new Set(activeMemberIds);
 
       const assignmentRows = Array.from(
         await db.execute(sql`
           SELECT
-            ca.id, ca.quiz_id, ca.response_mode, ca.due_at, ca.notes, ca.created_at,
+            ca.id, ca.quiz_id, ca.response_mode, ca.due_at, ca.notes, ca.created_at, ca.target_student_ids,
             q.title AS quiz_title, q.category_id, q.difficulty, q.total_questions,
             c.name AS category_name
           FROM classroom_assignments ca
@@ -1381,24 +1633,36 @@ export function registerTeacherRoutes(
         `)
       ) as any[];
 
-      const completedCountsMap = new Map<number, number>();
+      const completedUsersByQuiz = new Map<number, Set<number>>();
       if (activeMemberIds.length > 0 && assignmentRows.length > 0) {
-        const qIds = assignmentRows.map((a) => Number(a.quiz_id));
+        const qIds = Array.from(new Set(assignmentRows.map((a) => Number(a.quiz_id))));
         const progRows = Array.from(
           await db.execute(sql`
-            SELECT sp.quiz_id, COUNT(DISTINCT sp.user_id)::int AS cnt
+            SELECT DISTINCT sp.quiz_id, sp.user_id
             FROM student_progress sp
             WHERE sp.status = 'completed'
               AND sp.user_id IN (${sql.join(activeMemberIds.map((uid) => sql`${uid}`), sql`, `)})
               AND sp.quiz_id IN (${sql.join(qIds.map((qid) => sql`${qid}`), sql`, `)})
-            GROUP BY sp.quiz_id
           `)
         ) as any[];
-        for (const p of progRows) completedCountsMap.set(Number(p.quiz_id), Number(p.cnt));
+        for (const p of progRows) {
+          const qid = Number(p.quiz_id);
+          let set = completedUsersByQuiz.get(qid);
+          if (!set) {
+            set = new Set<number>();
+            completedUsersByQuiz.set(qid, set);
+          }
+          set.add(Number(p.user_id));
+        }
       }
 
+      const detailCustomizationsMap = await getClassroomMapCustomizationsByIds([id]);
+
       res.json({
-        classroom: cls,
+        classroom: {
+          ...cls,
+          mapCustomizations: detailCustomizationsMap.get(id) || [],
+        },
         teacherCategoryAccess,
         members: memberRows.map((m) => {
           const streak = (m.tour_status && typeof m.tour_status === "object") ? (m.tour_status as any).globalStreak?.current || 0 : 0;
@@ -1419,21 +1683,35 @@ export function registerTeacherRoutes(
             isOnline: DuelServer.instance?.isUserOnline(Number(m.student_id)) || false,
           };
         }),
-        assignments: assignmentRows.map((a) => ({
-          id: Number(a.id),
-          quizId: Number(a.quiz_id),
-          quizTitle: a.quiz_title,
-          categoryId: Number(a.category_id),
-          categoryName: a.category_name || "",
-          difficulty: a.difficulty,
-          totalQuestions: Number(a.total_questions || 0),
-          responseMode: a.response_mode,
-          dueAt: a.due_at,
-          notes: a.notes,
-          createdAt: a.created_at,
-          completedCount: completedCountsMap.get(Number(a.quiz_id)) || 0,
-          totalMembers: activeMemberIds.length,
-        })),
+        assignments: assignmentRows.map((a) => {
+          const rawTarget: number[] | null =
+            Array.isArray(a.target_student_ids) && a.target_student_ids.length > 0
+              ? Array.from(new Set<number>(a.target_student_ids.map(Number).filter((n: number) => Number.isFinite(n) && n > 0)))
+              : null;
+          const effectiveTargets = rawTarget
+            ? rawTarget.filter((uid) => activeMemberSet.has(uid))
+            : activeMemberIds;
+          const doneSet = completedUsersByQuiz.get(Number(a.quiz_id));
+          const completedCount = doneSet
+            ? effectiveTargets.filter((uid) => doneSet.has(uid)).length
+            : 0;
+          return {
+            id: Number(a.id),
+            quizId: Number(a.quiz_id),
+            quizTitle: a.quiz_title,
+            categoryId: Number(a.category_id),
+            categoryName: a.category_name || "",
+            difficulty: a.difficulty,
+            totalQuestions: Number(a.total_questions || 0),
+            responseMode: a.response_mode,
+            dueAt: a.due_at,
+            notes: a.notes,
+            createdAt: a.created_at,
+            targetStudentIds: rawTarget,
+            completedCount,
+            totalMembers: effectiveTargets.length,
+          };
+        }),
       });
     } catch (err) {
       console.error("[teacher/classrooms/:id/detail]", err);
@@ -1500,50 +1778,208 @@ export function registerTeacherRoutes(
       const cls = await getOwnedClassroom({ id: actor.id, role: actor.role }, classroomId);
       if (!cls) return res.status(403).json({ message: "No tienes permiso sobre este grupo." });
 
+      // IDOR fix: verify studentId is an active member of this classroom
+      const [membership] = await db
+        .select({ id: classroomMembers.id })
+        .from(classroomMembers)
+        .where(
+          and(
+            eq(classroomMembers.classroomId, classroomId),
+            eq(classroomMembers.studentId, studentId),
+            eq(classroomMembers.status, "active")
+          )
+        )
+        .limit(1);
+      if (!membership) {
+        return res.status(403).json({ message: "El estudiante no pertenece activamente a este grupo." });
+      }
+
+      const existingRowsBefore = await db
+        .select({
+          categoryId: userCategories.categoryId,
+          assignedGrades: userCategories.assignedGrades,
+        })
+        .from(userCategories)
+        .where(eq(userCategories.userId, studentId));
+      const existingGradesByCat = new Map<number, string[]>();
+      for (const r of existingRowsBefore) {
+        existingGradesByCat.set(r.categoryId, Array.isArray(r.assignedGrades) ? r.assignedGrades : []);
+      }
+
+      let teacherGradeRestrictions: Record<string, string[]> | null = null;
+      let effectiveRemoveIds = removeIds;
+      const pendingGradeUpdates = new Map<number, { mode: "set"; grades: string[] } | { mode: "delete" }>();
+
       if (actor.role === "teacher") {
         const access = await getTeacherEffectiveCategoryAccess(actor.id);
+        teacherGradeRestrictions = access.allowedCategoryGrades || null;
         if (addIds.length > 0) {
           const validation = access.validateCategorySelection(addIds);
           if (!validation.ok) {
             return res.status(403).json({ message: validation.message || "Una o más materias exceden tu plan." });
           }
         }
-        if (rawCategoryGrades && access.allowedCategoryIds) {
-          const gradeCatIds = Object.keys(rawCategoryGrades)
-            .map(Number)
-            .filter((n) => Number.isFinite(n) && n > 0 && !removeIds.includes(n));
-          const disallowed = gradeCatIds.filter((cid) => !access.allowedCategoryIds!.includes(cid));
-          if (disallowed.length > 0) {
-            return res.status(403).json({ message: "No puedes modificar grados de materias fuera de tu plan." });
+        const scopedCategorySet: Set<number> | null =
+          Array.isArray(access.allowedCategoryIds) && access.allowedCategoryIds.length > 0
+            ? new Set(access.allowedCategoryIds.map(Number))
+            : access.maxCategories !== null
+              ? new Set([
+                  ...(access.usedCategoryIds || []).map(Number),
+                  ...((cls.defaultCategoryIds || []).map(Number)),
+                  ...addIds,
+                ])
+              : null;
+
+        if (scopedCategorySet) {
+          effectiveRemoveIds = removeIds.filter((cid) => scopedCategorySet.has(cid));
+        }
+
+        // Defense-in-depth: never DELETE a category row if the teacher is grade-restricted on it
+        // and the student holds pre-existing grades (or Super Map) outside the teacher's allowed scope.
+        if (effectiveRemoveIds.length > 0 && teacherGradeRestrictions) {
+          const keptRemoveIds: number[] = [];
+          for (const cid of effectiveRemoveIds) {
+            const r = parseTeacherCategoryGradeRestriction(cid, teacherGradeRestrictions);
+            if (!r.isRestricted || !existingGradesByCat.has(cid)) {
+              keptRemoveIds.push(cid);
+              continue;
+            }
+            const existingRaw = existingGradesByCat.get(cid) || [];
+            const existingHadFull = hasFullMapAssigned(cid, existingRaw);
+            const existingNumeric = sanitizeGradesForCategory(cid, existingRaw).filter((g) => g !== FULL_MAP_TOKEN);
+            const preservedFull = existingHadFull && !r.canUseFull;
+            const preservedNumeric = existingNumeric.filter((g) => !r.allowedGrades.includes(g));
+            if (preservedFull || preservedNumeric.length > 0) {
+              const preservedTokens: string[] = [];
+              if (preservedFull) preservedTokens.push(FULL_MAP_TOKEN);
+              for (const g of preservedNumeric) preservedTokens.push(g);
+              pendingGradeUpdates.set(cid, {
+                mode: "set",
+                grades: sanitizeGradesForCategory(cid, preservedTokens),
+              });
+            } else {
+              keptRemoveIds.push(cid);
+            }
           }
+          effectiveRemoveIds = keptRemoveIds;
+        }
+
+        if (rawCategoryGrades) {
+          for (const [key, val] of Object.entries(rawCategoryGrades)) {
+            const cid = Number(key);
+            if (!Number.isFinite(cid) || cid <= 0 || effectiveRemoveIds.includes(cid)) continue;
+            if (scopedCategorySet && !scopedCategorySet.has(cid)) {
+              return res.status(403).json({ message: "No puedes modificar grados de materias fuera de tu plan." });
+            }
+            const r = parseTeacherCategoryGradeRestriction(cid, teacherGradeRestrictions);
+            if (!r.isRestricted) {
+              pendingGradeUpdates.set(cid, { mode: "set", grades: sanitizeGradesForCategory(cid, val) });
+              continue;
+            }
+            const existingRaw = existingGradesByCat.get(cid) || [];
+            const hasExistingRow = existingGradesByCat.has(cid);
+            const existingHadFull = hasExistingRow && hasFullMapAssigned(cid, existingRaw);
+            const existingNumeric = hasExistingRow
+              ? sanitizeGradesForCategory(cid, existingRaw).filter((g) => g !== FULL_MAP_TOKEN)
+              : [];
+
+            const rawArr = Array.isArray(val) ? val : [];
+            const wantsFull =
+              rawArr.length === 0 ||
+              rawArr.some((g) => String(g ?? "").trim().toLowerCase() === FULL_MAP_TOKEN);
+            const reqNumeric = sanitizeGradesForCategory(cid, rawArr).filter((g) => g !== FULL_MAP_TOKEN);
+
+            // Reject only if teacher tries to ADD full map or a numeric grade outside their plan that the student did not already have
+            if (wantsFull && !r.canUseFull && !existingHadFull) {
+              return res.status(403).json({
+                message: `Tu plan docente no incluye el Súper Mapa en esta materia (permite únicamente: ${r.allowedGrades.map((g) => `${g}°`).join(", ")}).`,
+              });
+            }
+            const disallowedAdded = reqNumeric.filter(
+              (g) => !r.allowedGrades.includes(g) && !existingNumeric.includes(g)
+            );
+            if (disallowedAdded.length > 0) {
+              const scopeDesc = r.canUseFull
+                ? `el Súper Mapa y ${r.allowedGrades.map((g) => `${g}°`).join(", ")}`
+                : r.allowedGrades.map((g) => `${g}°`).join(", ");
+              return res.status(403).json({
+                message: `Tu plan docente permite asignar únicamente ${scopeDesc} en esta materia.`,
+              });
+            }
+
+            // Preserve any pre-existing tokens outside the teacher's allowed scope
+            const preservedFull = existingHadFull && !r.canUseFull;
+            const preservedNumeric = existingNumeric.filter((g) => !r.allowedGrades.includes(g));
+            const teacherSelectedFull = r.canUseFull && wantsFull;
+            const teacherSelectedNumeric = reqNumeric.filter((g) => r.allowedGrades.includes(g));
+
+            const mergedTokens: string[] = [];
+            if (preservedFull || teacherSelectedFull) mergedTokens.push(FULL_MAP_TOKEN);
+            for (const g of [...preservedNumeric, ...teacherSelectedNumeric]) {
+              if (!mergedTokens.includes(g)) mergedTokens.push(g);
+            }
+
+            if (mergedTokens.length === 0) {
+              pendingGradeUpdates.set(cid, { mode: "delete" });
+            } else {
+              pendingGradeUpdates.set(cid, {
+                mode: "set",
+                grades: sanitizeGradesForCategory(cid, mergedTokens),
+              });
+            }
+          }
+        }
+      } else if (rawCategoryGrades) {
+        for (const [key, val] of Object.entries(rawCategoryGrades)) {
+          const cid = Number(key);
+          if (!Number.isFinite(cid) || cid <= 0 || effectiveRemoveIds.includes(cid)) continue;
+          pendingGradeUpdates.set(cid, { mode: "set", grades: sanitizeGradesForCategory(cid, val) });
         }
       }
 
       if (addIds.length > 0) {
-        await assignCategoriesAdditive(studentId, addIds);
+        const gradesForAdd: Record<string, string[]> = {};
+        if (actor.role === "teacher" && teacherGradeRestrictions) {
+          for (const cid of addIds) {
+            const r = parseTeacherCategoryGradeRestriction(cid, teacherGradeRestrictions);
+            const suppliedInBody = rawCategoryGrades && Object.prototype.hasOwnProperty.call(rawCategoryGrades, String(cid));
+            if (r.isRestricted && !suppliedInBody) {
+              gradesForAdd[String(cid)] = r.rawTokens;
+            }
+          }
+        }
+        await assignCategoriesAdditive(
+          studentId,
+          addIds,
+          Object.keys(gradesForAdd).length > 0 ? gradesForAdd : null
+        );
       }
-      if (removeIds.length > 0) {
+      if (effectiveRemoveIds.length > 0) {
         await db
           .delete(userCategories)
-          .where(and(eq(userCategories.userId, studentId), inArray(userCategories.categoryId, removeIds)));
+          .where(and(eq(userCategories.userId, studentId), inArray(userCategories.categoryId, effectiveRemoveIds)));
       }
 
-      // Persist sanitized assigned_grades for remaining categories when provided
-      if (rawCategoryGrades) {
+      // Persist sanitized/merged assigned_grades (or delete when teacher unchecked their last grade and student had no others)
+      if (pendingGradeUpdates.size > 0) {
         const existingRows = await db
           .select({ categoryId: userCategories.categoryId })
           .from(userCategories)
           .where(eq(userCategories.userId, studentId));
         const existingSet = new Set(existingRows.map((r) => r.categoryId));
 
-        for (const [key, val] of Object.entries(rawCategoryGrades)) {
-          const cid = Number(key);
-          if (!Number.isFinite(cid) || cid <= 0 || !existingSet.has(cid) || removeIds.includes(cid)) continue;
-          const sanitized = sanitizeGradesForCategory(cid, val);
-          await db
-            .update(userCategories)
-            .set({ assignedGrades: sanitized })
-            .where(and(eq(userCategories.userId, studentId), eq(userCategories.categoryId, cid)));
+        for (const [cid, action] of pendingGradeUpdates.entries()) {
+          if (!existingSet.has(cid) || effectiveRemoveIds.includes(cid)) continue;
+          if (action.mode === "delete") {
+            await db
+              .delete(userCategories)
+              .where(and(eq(userCategories.userId, studentId), eq(userCategories.categoryId, cid)));
+          } else {
+            await db
+              .update(userCategories)
+              .set({ assignedGrades: action.grades })
+              .where(and(eq(userCategories.userId, studentId), eq(userCategories.categoryId, cid)));
+          }
         }
       }
 
@@ -1571,35 +2007,40 @@ export function registerTeacherRoutes(
     }
   });
 
-  // Assign a quiz to the entire classroom (or subset of students)
+  // Assign one or more quizzes to the entire classroom (or subset of students)
   apiRouter.post("/teacher/classrooms/:id/assignments", requireTeacherOrAdmin, async (req: Request, res: Response) => {
     const actor = (req as any).actor;
     const classroomId = Number(req.params.id);
-    const { quizId, responseMode, dueAt, notes, studentIds } = req.body || {};
+    const { quizId, quizIds, responseMode, dueAt, notes, studentIds } = req.body || {};
 
-    if (!quizId || isNaN(Number(quizId))) {
-      return res.status(400).json({ message: "Debes seleccionar un cuestionario." });
+    const cleanQuizIds = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(quizIds) ? quizIds : []),
+          ...(quizId !== undefined && quizId !== null && quizId !== "" ? [quizId] : []),
+        ]
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n > 0)
+      )
+    );
+
+    if (cleanQuizIds.length === 0) {
+      return res.status(400).json({ message: "Debes seleccionar al menos un cuestionario." });
     }
     try {
       const cls = await getOwnedClassroom({ id: actor.id, role: actor.role }, classroomId);
       if (!cls) return res.status(403).json({ message: "No tienes permiso sobre este grupo." });
 
-      const quiz = await storage.getQuiz(Number(quizId));
-      if (!quiz) return res.status(404).json({ message: "Cuestionario no encontrado." });
-
       const mode = responseMode === "direct_input" ? "direct_input" : "multiple_choice";
-
-      const [assignment] = await db
-        .insert(classroomAssignments)
-        .values({
-          classroomId,
-          teacherId: actor.id,
-          quizId: quiz.id,
-          responseMode: mode,
-          dueAt: dueAt ? new Date(dueAt).toISOString() : null,
-          notes: notes?.trim() || null,
-        })
-        .returning();
+      let dueAtIso: string | null = null;
+      if (dueAt) {
+        const parsedDue = new Date(dueAt);
+        if (Number.isNaN(parsedDue.getTime())) {
+          return res.status(400).json({ message: "Fecha límite inválida." });
+        }
+        dueAtIso = parsedDue.toISOString();
+      }
+      const cleanNotes = typeof notes === "string" && notes.trim() ? notes.trim() : null;
 
       // Determine recipients
       const activeMembers = await db
@@ -1608,19 +2049,130 @@ export function registerTeacherRoutes(
         .where(and(eq(classroomMembers.classroomId, classroomId), eq(classroomMembers.status, "active")));
       const memberSet = new Set(activeMembers.map((m) => m.studentId));
 
-      const targets =
-        Array.isArray(studentIds) && studentIds.length > 0
-          ? studentIds.map(Number).filter((sid) => memberSet.has(sid))
-          : Array.from(memberSet);
+      const isSubsetRequest = Array.isArray(studentIds);
+      const targets = isSubsetRequest
+        ? Array.from(new Set(studentIds.map(Number).filter((sid) => memberSet.has(sid))))
+        : Array.from(memberSet);
 
-      for (const sid of targets) {
-        await db
-          .insert(userQuizzes)
-          .values({ userId: sid, quizId: quiz.id, responseMode: mode })
-          .onConflictDoNothing();
+      if (isSubsetRequest && targets.length === 0) {
+        return res.status(400).json({ message: "Ninguno de los estudiantes seleccionados pertenece activamente a este grupo." });
+      }
+      const targetIdsToStore = isSubsetRequest ? targets : null;
+
+      const teacherProfile = actor.role === "teacher" ? await getTeacherProfileWithSchool(actor.id) : null;
+      if (actor.role === "teacher" && (!teacherProfile || !teacherProfile.licenseActive)) {
+        return res.status(403).json({
+          message: "Tu prueba gratuita o licencia docente no está vigente. Mejora tu plan para continuar.",
+          lockedByTeacherPlan: true,
+          reason: "expired",
+        });
       }
 
-      res.status(201).json({ success: true, assignment, assignedCount: targets.length });
+      // Phase 1: Validate all quizzes BEFORE writing (no partial commits, no private quiz theft)
+      const validQuizzes: any[] = [];
+      for (const qId of cleanQuizIds) {
+        const quiz = await storage.getQuiz(qId);
+        if (!quiz) {
+          if (cleanQuizIds.length === 1) {
+            return res.status(404).json({ message: "Cuestionario no encontrado." });
+          }
+          continue;
+        }
+        const isAllowedVisibility =
+          actor.role === "admin" ||
+          Boolean(quiz.isPublic) ||
+          quiz.createdByUserId == null ||
+          Number(quiz.createdByUserId) === Number(actor.id);
+        if (!isAllowedVisibility) {
+          return res.status(403).json({ message: "No puedes asignar cuestionarios privados de otro usuario." });
+        }
+        if (actor.role === "teacher" && quiz.createdByUserId !== actor.id && quiz.categoryId) {
+          const access = await canTeacherAccessCategory(actor.id, Number(quiz.categoryId), {
+            allowIfAnyGradeUnlocked: true,
+            preloadedProfile: teacherProfile,
+          });
+          if (!access.allowed) {
+            return res.status(403).json({
+              message: access.message || "Esta materia no está incluida en tu plan docente actual.",
+              lockedByTeacherPlan: true,
+              reason: access.reason,
+            });
+          }
+        }
+        validQuizzes.push(quiz);
+      }
+
+      if (validQuizzes.length === 0) {
+        return res.status(404).json({ message: "No se encontraron cuestionarios válidos para asignar." });
+      }
+
+      // Phase 2: Persist assignments + user_quizzes
+      const savedAssignments: any[] = [];
+      for (const quiz of validQuizzes) {
+        const existingRows = await db
+          .select()
+          .from(classroomAssignments)
+          .where(and(eq(classroomAssignments.classroomId, classroomId), eq(classroomAssignments.quizId, quiz.id)))
+          .limit(1);
+
+        let assignment: any;
+        if (existingRows.length > 0) {
+          const prevTargets = Array.isArray(existingRows[0].targetStudentIds)
+            ? existingRows[0].targetStudentIds.map(Number)
+            : null;
+          const mergedTargets =
+            targetIdsToStore === null
+              ? null
+              : prevTargets === null
+                ? null
+                : Array.from(new Set([...prevTargets, ...targetIdsToStore]));
+          const [updated] = await db
+            .update(classroomAssignments)
+            .set({
+              responseMode: mode,
+              dueAt: dueAtIso ?? existingRows[0].dueAt,
+              notes: cleanNotes ?? existingRows[0].notes,
+              targetStudentIds: mergedTargets,
+            })
+            .where(eq(classroomAssignments.id, existingRows[0].id))
+            .returning();
+          assignment = updated;
+        } else {
+          const [inserted] = await db
+            .insert(classroomAssignments)
+            .values({
+              classroomId,
+              teacherId: actor.id,
+              quizId: quiz.id,
+              responseMode: mode,
+              dueAt: dueAtIso,
+              notes: cleanNotes,
+              targetStudentIds: targetIdsToStore,
+            })
+            .returning();
+          assignment = inserted;
+        }
+
+        savedAssignments.push(assignment);
+
+        for (const sid of targets) {
+          await db
+            .insert(userQuizzes)
+            .values({ userId: sid, quizId: quiz.id, responseMode: mode })
+            .onConflictDoUpdate({
+              target: [userQuizzes.userId, userQuizzes.quizId],
+              set: { responseMode: mode },
+            });
+        }
+      }
+
+      res.status(201).json({
+        success: true,
+        assignment: savedAssignments[0] || null,
+        assignments: savedAssignments,
+        assignedCount: targets.length,
+        quizCount: savedAssignments.length,
+      });
     } catch (err) {
       console.error("[teacher/assignments POST]", err);
       res.status(500).json({ message: "Error asignando actividad al grupo." });
@@ -1666,7 +2218,7 @@ export function registerTeacherRoutes(
 
       const assignments = Array.from(
         await db.execute(sql`
-          SELECT ca.id, ca.quiz_id, ca.due_at, q.title AS quiz_title
+          SELECT ca.id, ca.quiz_id, ca.due_at, ca.target_student_ids, q.title AS quiz_title
           FROM classroom_assignments ca
           JOIN quizzes q ON q.id = ca.quiz_id
           WHERE ca.classroom_id = ${classroomId}
@@ -1674,8 +2226,26 @@ export function registerTeacherRoutes(
         `)
       ) as any[];
 
+      const targetSetByQuiz = new Map<number, Set<number> | null>();
+      for (const a of assignments) {
+        const qid = Number(a.quiz_id);
+        const rawTarget =
+          Array.isArray(a.target_student_ids) && a.target_student_ids.length > 0
+            ? a.target_student_ids.map(Number).filter((n: number) => Number.isFinite(n) && n > 0)
+            : null;
+        if (!targetSetByQuiz.has(qid)) {
+          targetSetByQuiz.set(qid, rawTarget ? new Set(rawTarget) : null);
+        } else {
+          const existing = targetSetByQuiz.get(qid);
+          if (existing !== null && existing !== undefined) {
+            if (rawTarget === null) targetSetByQuiz.set(qid, null);
+            else rawTarget.forEach((uid: number) => existing.add(uid));
+          }
+        }
+      }
+
       const studentIds = students.map((s) => Number(s.id));
-      const quizIds = assignments.map((a) => Number(a.quiz_id));
+      const quizIds = Array.from(new Set(assignments.map((a) => Number(a.quiz_id))));
 
       const cells: Record<number, Record<number, { status: string; score: number | null; progressId: number | null; completedAt: string | null }>> = {};
       for (const sid of studentIds) cells[sid] = {};
@@ -1695,6 +2265,8 @@ export function registerTeacherRoutes(
         for (const p of progRows) {
           const sid = Number(p.user_id);
           const qid = Number(p.quiz_id);
+          const targetSet = targetSetByQuiz.get(qid);
+          if (targetSet && !targetSet.has(sid)) continue;
           if (!cells[sid]) cells[sid] = {};
           cells[sid][qid] = {
             status: p.status,
@@ -1713,6 +2285,10 @@ export function registerTeacherRoutes(
           quizId: Number(a.quiz_id),
           quizTitle: a.quiz_title,
           dueAt: a.due_at,
+          targetStudentIds:
+            Array.isArray(a.target_student_ids) && a.target_student_ids.length > 0
+              ? a.target_student_ids.map(Number).filter((n: number) => Number.isFinite(n) && n > 0)
+              : null,
         })),
         cells,
       });
@@ -2208,7 +2784,7 @@ export function registerTeacherRoutes(
           categoryId: Number(r.category_id),
           categoryName: r.category_name || "",
           difficulty: r.difficulty,
-          timeLimit: Number(r.time_limit || 20),
+          timeLimit: Number(r.time_limit) || 1200,
           totalQuestions: Number(r.actual_questions || r.total_questions || 0),
           isAiGenerated: Boolean(r.is_ai_generated),
           isPublic: Boolean(r.is_public),
@@ -2247,7 +2823,7 @@ export function registerTeacherRoutes(
           description: description ? String(description).trim() : "Cuestionario creado por el profesor.",
           categoryId: Number(categoryId),
           subcategoryId: null,
-          timeLimit: Number(timeLimit) || 20,
+          timeLimit: normalizeTimeLimitToSeconds(timeLimit, 20),
           difficulty: difficulty || "intermediate",
           totalQuestions: incomingQuestions.length,
           isPublic: false,
@@ -2330,7 +2906,7 @@ export function registerTeacherRoutes(
       if (description !== undefined) patch.description = String(description).trim();
       if (categoryId !== undefined) patch.categoryId = Number(categoryId);
       if (difficulty !== undefined) patch.difficulty = String(difficulty);
-      if (timeLimit !== undefined) patch.timeLimit = Number(timeLimit) || 20;
+      if (timeLimit !== undefined) patch.timeLimit = normalizeTimeLimitToSeconds(timeLimit, 20);
 
       const [updated] = await db.update(quizzes).set(patch).where(eq(quizzes.id, quizId)).returning();
       res.json({ success: true, quiz: updated });
@@ -2505,7 +3081,7 @@ export function registerTeacherRoutes(
           description: aiData.description || `Cuestionario generado con IA sobre ${String(topic).trim()}.`,
           categoryId: Number(categoryId),
           subcategoryId: null,
-          timeLimit: safeCount * 2,
+          timeLimit: Math.max(10, safeCount * 2) * 60,
           difficulty: safeDiff === "easy" ? "beginner" : safeDiff === "hard" ? "advanced" : "intermediate",
           totalQuestions: qList.length,
           isPublic: false,
@@ -2547,102 +3123,517 @@ export function registerTeacherRoutes(
   apiRouter.post("/teacher/classrooms/:id/create-exam-assignment", requireTeacherOrAdmin, async (req: Request, res: Response) => {
     const actor = (req as any).actor;
     const classroomId = Number(req.params.id);
-    const { title, categoryId, sourceQuizIds, questionCount, dueAt, notes, responseMode } = req.body || {};
+    const {
+      title,
+      categoryId,
+      sourceQuizIds,
+      topics,
+      mode: rawMode,
+      difficulty: rawDifficulty,
+      timeLimitMinutes,
+      questionCount,
+      dueAt,
+      notes,
+      responseMode,
+      studentIds,
+    } = req.body || {};
 
-    if (!title || !categoryId || !Array.isArray(sourceQuizIds) || sourceQuizIds.length === 0) {
-      return res.status(400).json({ message: "Título, materia y al menos un cuestionario base son obligatorios." });
+    const hasSourceQuizzes = Array.isArray(sourceQuizIds) && sourceQuizIds.length > 0;
+    const hasTopics = Array.isArray(topics) && topics.length > 0;
+    const examMode: "bank" | "ai" = rawMode === "ai" ? "ai" : "bank";
+    const safeTitle = typeof title === "string" ? title.trim() : "";
+    const catIdNum = Number(categoryId);
+
+    if (!safeTitle || !Number.isInteger(catIdNum) || catIdNum <= 0 || (!hasSourceQuizzes && !hasTopics)) {
+      return res.status(400).json({ message: "Título, materia válida y al menos un tema o cuestionario base son obligatorios." });
+    }
+    if (hasTopics && topics.length > 25) {
+      return res.status(400).json({ message: "Puedes seleccionar máximo 25 temas o cuestionarios por parcial." });
+    }
+    let dueAtIso: string | null = null;
+    if (dueAt) {
+      const parsedDue = new Date(dueAt);
+      if (Number.isNaN(parsedDue.getTime())) {
+        return res.status(400).json({ message: "Fecha límite inválida." });
+      }
+      dueAtIso = parsedDue.toISOString();
     }
     try {
       const cls = await getOwnedClassroom({ id: actor.id, role: actor.role }, classroomId);
       if (!cls) return res.status(403).json({ message: "No tienes permiso sobre este grupo." });
 
-      const cleanQuizIds = sourceQuizIds.map(Number).filter((n) => Number.isFinite(n) && n > 0);
-      const poolQuestions = await db
-        .select()
-        .from(questionsTable)
-        .where(inArray(questionsTable.quizId, cleanQuizIds));
-
-      if (poolQuestions.length === 0) {
-        return res.status(400).json({ message: "Los cuestionarios seleccionados no tienen preguntas." });
-      }
-
-      // Shuffle and slice
-      const targetCount = Math.min(poolQuestions.length, Math.max(3, Number(questionCount) || 10));
-      const shuffled = [...poolQuestions].sort(() => Math.random() - 0.5).slice(0, targetCount);
-
-      const [examQuiz] = await db
-        .insert(quizzes)
-        .values({
-          title: String(title).trim(),
-          description: notes ? String(notes).trim() : `Parcial personalizado para ${cls.name}`,
-          categoryId: Number(categoryId),
-          subcategoryId: null,
-          timeLimit: Math.max(15, targetCount * 2),
-          difficulty: "intermediate",
-          totalQuestions: shuffled.length,
-          isPublic: false,
-          isVerified: false,
-          isAiGenerated: false,
-          createdByUserId: actor.id,
-        })
-        .returning();
-
-      for (const pq of shuffled) {
-        const [newQ] = await db
-          .insert(questionsTable)
-          .values({
-            quizId: examQuiz.id,
-            content: pq.content,
-            type: pq.type,
-            difficulty: pq.difficulty,
-            points: pq.points,
-            explanation: pq.explanation,
-            imageUrl: pq.imageUrl,
-          })
-          .returning();
-        const ansRows = await db.select().from(answersTable).where(eq(answersTable.questionId, pq.id));
-        for (const a of ansRows) {
-          await db.insert(answersTable).values({
-            questionId: newQ.id,
-            content: a.content,
-            isCorrect: a.isCorrect,
-            explanation: a.explanation,
+      const teacherProfile = actor.role === "teacher" ? await getTeacherProfileWithSchool(actor.id) : null;
+      if (actor.role === "teacher") {
+        const targetAccess = await canTeacherAccessCategory(actor.id, catIdNum, {
+          allowIfAnyGradeUnlocked: true,
+          preloadedProfile: teacherProfile,
+        });
+        if (!targetAccess.allowed) {
+          return res.status(403).json({
+            message: targetAccess.message || "Esta materia no está incluida en tu plan docente actual.",
+            lockedByTeacherPlan: true,
+            reason: targetAccess.reason,
           });
         }
       }
 
-      const mode = responseMode === "direct_input" ? "direct_input" : "multiple_choice";
-      const [assignment] = await db
-        .insert(classroomAssignments)
-        .values({
-          classroomId,
-          teacherId: actor.id,
-          quizId: examQuiz.id,
-          responseMode: mode,
-          dueAt: dueAt ? new Date(dueAt).toISOString() : null,
-          notes: notes?.trim() || null,
-        })
-        .returning();
-
+      // Resolve target active members of the classroom
       const activeMembers = await db
         .select({ studentId: classroomMembers.studentId })
         .from(classroomMembers)
         .where(and(eq(classroomMembers.classroomId, classroomId), eq(classroomMembers.status, "active")));
-
-      for (const m of activeMembers) {
-        await db
-          .insert(userQuizzes)
-          .values({ userId: m.studentId, quizId: examQuiz.id, responseMode: mode })
-          .onConflictDoNothing();
+      const activeIdSet = new Set(activeMembers.map((m) => Number(m.studentId)));
+      const isSubsetRequest = Array.isArray(studentIds);
+      const requestedStudentIds = isSubsetRequest
+        ? Array.from(new Set(studentIds.map(Number).filter((id) => Number.isFinite(id) && activeIdSet.has(id))))
+        : [];
+      if (isSubsetRequest && requestedStudentIds.length === 0) {
+        return res.status(400).json({ message: "Ninguno de los estudiantes seleccionados pertenece activamente a este grupo." });
       }
+      const targetStudentIds = isSubsetRequest
+        ? requestedStudentIds
+        : activeMembers.map((m) => Number(m.studentId));
+      const targetIdsToStore = isSubsetRequest ? requestedStudentIds : null;
 
-      res.status(201).json({
-        success: true,
-        quiz: examQuiz,
-        assignment,
-        assignedCount: activeMembers.length,
-        questionCount: shuffled.length,
-      });
+      const rawRespMode = responseMode === "direct_input" ? "direct_input" : "multiple_choice";
+      const requestedCount = Math.max(3, Math.min(examMode === "ai" ? 20 : 40, Math.round(Number(questionCount) || 10)));
+      const safeTimeLimitMinutes =
+        timeLimitMinutes !== undefined && Number.isFinite(Number(timeLimitMinutes))
+          ? Math.min(120, Math.max(5, Math.round(Number(timeLimitMinutes))))
+          : Math.max(15, requestedCount * 2);
+      const safeTimeLimitSeconds = safeTimeLimitMinutes * 60;
+      const normalizedTopics = hasTopics
+        ? topics
+            .map((t: any) => ({
+              kind: t?.kind === "quiz" ? "quiz" : "node",
+              nodeId: t?.nodeId ? String(t.nodeId) : undefined,
+              nodeLabel: t?.nodeLabel ? String(t.nodeLabel).trim() : undefined,
+              label: String(t?.label || "").trim(),
+              subcategoryIds: Array.isArray(t?.subcategoryIds)
+                ? t.subcategoryIds.map(Number).filter((n: number) => Number.isFinite(n) && n > 0)
+                : [],
+              quizIds: Array.isArray(t?.quizIds)
+                ? t.quizIds.map(Number).filter((n: number) => Number.isFinite(n) && n > 0)
+                : [],
+            }))
+            .filter((t: any) => t.label || t.subcategoryIds.length > 0 || t.quizIds.length > 0)
+        : [];
+
+      let examQuiz: any;
+      let createdQuestionsCount = 0;
+
+      if (examMode === "ai") {
+        if (actor.role === "teacher") {
+          if (!teacherProfile?.licenseActive) {
+            return res.status(403).json({ message: "Tu licencia docente no está vigente." });
+          }
+          if (!teacherProfile.canCreateQuizzes) {
+            return res.status(403).json({ message: "No tienes permiso para generar cuestionarios con IA." });
+          }
+        }
+        const [cat] = await db.select().from(categories).where(eq(categories.id, catIdNum)).limit(1);
+        const safeDiff = ["easy", "medium", "hard"].includes(rawDifficulty) ? rawDifficulty : "medium";
+        const topicEntries = normalizedTopics
+          .map((t: any) => {
+            if (!t.label) return null;
+            if (t.kind === "quiz") {
+              return t.nodeLabel
+                ? `Cuestionario específico: "${t.label}" (del tema "${t.nodeLabel}")`
+                : `Cuestionario específico: "${t.label}"`;
+            }
+            return `Tema completo: "${t.label}"`;
+          })
+          .filter(Boolean);
+        const topicDescription =
+          topicEntries.length > 0
+            ? `Parcial evaluativo de ${cat?.name || "Matemáticas"}. Genera preguntas ÚNICAMENTE sobre los siguientes contenidos seleccionados (sin incluir otros subtemas que no aparezcan en la lista): ${topicEntries.join("; ")}`
+            : `Parcial evaluativo de ${cat?.name || "Matemáticas"}: ${safeTitle}`;
+
+        const aiData = await generateAiQuizData({
+          topicDescription,
+          categoryName: cat?.name || "Matemáticas",
+          difficulty: safeDiff,
+          questionCount: requestedCount,
+        });
+
+        const qList = Array.isArray(aiData?.questions) ? aiData.questions : [];
+        if (qList.length === 0) {
+          return res.status(500).json({ message: "La IA no generó preguntas válidas." });
+        }
+
+        await storage.synchronizeSequences();
+        const txResult = await db.transaction(async (tx) => {
+          const [created] = await tx
+            .insert(quizzes)
+            .values({
+              title: safeTitle,
+              description: notes ? String(notes).trim() : aiData.description || `Parcial con IA para ${cls.name}`,
+              categoryId: catIdNum,
+              subcategoryId: null,
+              timeLimit: safeTimeLimitSeconds,
+              difficulty: safeDiff === "easy" ? "beginner" : safeDiff === "hard" ? "advanced" : "intermediate",
+              totalQuestions: qList.length,
+              isPublic: false,
+              isVerified: false,
+              isAiGenerated: true,
+              createdByUserId: actor.id,
+            })
+            .returning();
+
+          let qCount = 0;
+          for (const q of qList) {
+            const [createdQ] = await tx
+              .insert(questionsTable)
+              .values({
+                quizId: created.id,
+                content: String(q.content || ""),
+                type: "multiple_choice",
+                difficulty: safeDiff === "easy" ? 1 : safeDiff === "hard" ? 3 : 2,
+                points: 5,
+                explanation: q.explanation || null,
+              })
+              .returning();
+            const opts = Array.isArray(q.options) ? q.options : [];
+            for (const opt of opts) {
+              await tx.insert(answersTable).values({
+                questionId: createdQ.id,
+                content: String(opt.content || ""),
+                isCorrect: Boolean(opt.isCorrect),
+              });
+            }
+            qCount++;
+          }
+
+          const [newAssignment] = await tx
+            .insert(classroomAssignments)
+            .values({
+              classroomId,
+              teacherId: actor.id,
+              quizId: created.id,
+              responseMode: rawRespMode,
+              dueAt: dueAtIso,
+              notes: notes?.trim() || null,
+              targetStudentIds: targetIdsToStore,
+            })
+            .returning();
+
+          for (const sid of targetStudentIds) {
+            await tx
+              .insert(userQuizzes)
+              .values({ userId: sid, quizId: created.id, responseMode: rawRespMode })
+              .onConflictDoNothing();
+          }
+
+          return { created, newAssignment, qCount };
+        });
+
+        return res.status(201).json({
+          success: true,
+          quiz: txResult.created,
+          assignment: txResult.newAssignment,
+          assignedCount: targetStudentIds.length,
+          questionCount: txResult.qCount,
+        });
+      } else {
+        // BANK MODE: either explicit sourceQuizIds or visual map topics (round-robin balanced)
+        const selectedQuestions: any[] = [];
+        const allCandidateQuizIds = new Set<number>();
+
+        if (hasTopics) {
+          const allSubIds = new Set<number>();
+          const allDirectQIds = new Set<number>();
+          for (const t of normalizedTopics) {
+            t.subcategoryIds.forEach((sid: number) => allSubIds.add(sid));
+            t.quizIds.forEach((qid: number) => allDirectQIds.add(qid));
+          }
+
+          const candidateQuizzes: Array<{
+            id: number;
+            subcategoryId: number | null;
+            categoryId: number | null;
+            createdByUserId: number | null;
+            isPublic: boolean | null;
+            isAiGenerated: boolean | null;
+          }> = [];
+          const isAllowedBankQuiz = (q: any) =>
+            actor.role === "admin" ||
+            Boolean(q.isPublic) ||
+            (q.createdByUserId == null && !q.isAiGenerated) ||
+            Number(q.createdByUserId) === Number(actor.id);
+
+          if (allSubIds.size > 0) {
+            const bySub = await db
+              .select({
+                id: quizzes.id,
+                subcategoryId: quizzes.subcategoryId,
+                categoryId: quizzes.categoryId,
+                createdByUserId: quizzes.createdByUserId,
+                isPublic: quizzes.isPublic,
+                isAiGenerated: quizzes.isAiGenerated,
+              })
+              .from(quizzes)
+              .where(inArray(quizzes.subcategoryId, Array.from(allSubIds)));
+            for (const q of bySub) {
+              if (isAllowedBankQuiz(q)) candidateQuizzes.push(q);
+            }
+          }
+          if (allDirectQIds.size > 0) {
+            const byId = await db
+              .select({
+                id: quizzes.id,
+                subcategoryId: quizzes.subcategoryId,
+                categoryId: quizzes.categoryId,
+                createdByUserId: quizzes.createdByUserId,
+                isPublic: quizzes.isPublic,
+                isAiGenerated: quizzes.isAiGenerated,
+              })
+              .from(quizzes)
+              .where(inArray(quizzes.id, Array.from(allDirectQIds)));
+            for (const q of byId) {
+              if (isAllowedBankQuiz(q)) candidateQuizzes.push(q);
+            }
+          }
+
+          // Deduplicate candidate quizzes
+          const quizMetaMap = new Map<number, (typeof candidateQuizzes)[number]>();
+          for (const q of candidateQuizzes) quizMetaMap.set(q.id, q);
+
+          // Build per-topic quizId buckets
+          const topicBucketsQuizIds: number[][] = normalizedTopics.map((t: any) => {
+            const bucket = new Set<number>();
+            for (const qid of t.quizIds) {
+              if (quizMetaMap.has(qid)) {
+                bucket.add(qid);
+                allCandidateQuizIds.add(qid);
+              }
+            }
+            for (const q of Array.from(quizMetaMap.values())) {
+              if (q.subcategoryId && t.subcategoryIds.includes(Number(q.subcategoryId))) {
+                bucket.add(q.id);
+                allCandidateQuizIds.add(q.id);
+              }
+            }
+            return Array.from(bucket);
+          });
+
+          if (allCandidateQuizIds.size === 0) {
+            return res.status(400).json({ message: "Los temas seleccionados no tienen cuestionarios disponibles en el banco." });
+          }
+
+          if (actor.role === "teacher") {
+            for (const sq of Array.from(quizMetaMap.values())) {
+              if (!allCandidateQuizIds.has(sq.id)) continue;
+              if (sq.createdByUserId !== actor.id && sq.categoryId) {
+                const srcAccess = await canTeacherAccessCategory(actor.id, Number(sq.categoryId), {
+                  allowIfAnyGradeUnlocked: true,
+                  preloadedProfile: teacherProfile,
+                });
+                if (!srcAccess.allowed) {
+                  return res.status(403).json({
+                    message: srcAccess.message || "Uno o más temas pertenecen a una materia bloqueada en tu plan.",
+                    lockedByTeacherPlan: true,
+                    reason: srcAccess.reason,
+                  });
+                }
+              }
+            }
+          }
+
+          const poolQuestions = await db
+            .select()
+            .from(questionsTable)
+            .where(inArray(questionsTable.quizId, Array.from(allCandidateQuizIds)));
+
+          if (poolQuestions.length === 0) {
+            return res.status(400).json({ message: "Los temas seleccionados no tienen preguntas disponibles todavía." });
+          }
+
+          // Group questions by topic bucket and round-robin pick without duplicates
+          const shuffle = <T,>(arr: T[]): T[] => {
+            const copy = [...arr];
+            for (let i = copy.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              [copy[i], copy[j]] = [copy[j], copy[i]];
+            }
+            return copy;
+          };
+
+          const questionBuckets = topicBucketsQuizIds
+            .map((qIds) => {
+              const qIdSet = new Set(qIds);
+              return shuffle(poolQuestions.filter((pq) => qIdSet.has(pq.quizId)));
+            })
+            .filter((b) => b.length > 0);
+
+          const usedQuestionIds = new Set<number>();
+          const targetCount = Math.min(poolQuestions.length, requestedCount);
+          let round = 0;
+          while (selectedQuestions.length < targetCount && questionBuckets.length > 0) {
+            let addedInRound = false;
+            for (const bucket of questionBuckets) {
+              while (round < bucket.length && usedQuestionIds.has(bucket[round].id)) {
+                bucket.splice(round, 1);
+              }
+              if (round < bucket.length) {
+                const pick = bucket[round];
+                usedQuestionIds.add(pick.id);
+                selectedQuestions.push(pick);
+                addedInRound = true;
+                if (selectedQuestions.length >= targetCount) break;
+              }
+            }
+            if (!addedInRound) break;
+            round++;
+          }
+        } else {
+          // Legacy sourceQuizIds flow
+          const cleanQuizIds = sourceQuizIds.map(Number).filter((n: number) => Number.isFinite(n) && n > 0);
+          const sourceMeta = await db
+            .select({
+              id: quizzes.id,
+              categoryId: quizzes.categoryId,
+              createdByUserId: quizzes.createdByUserId,
+              isPublic: quizzes.isPublic,
+            })
+            .from(quizzes)
+            .where(inArray(quizzes.id, cleanQuizIds));
+
+          for (const sq of sourceMeta) {
+            const isAllowedVisibility =
+              actor.role === "admin" ||
+              Boolean(sq.isPublic) ||
+              sq.createdByUserId == null ||
+              Number(sq.createdByUserId) === Number(actor.id);
+            if (!isAllowedVisibility) {
+              return res.status(403).json({
+                message: "No puedes clonar cuestionarios privados de otro usuario.",
+              });
+            }
+            if (actor.role === "teacher" && sq.createdByUserId !== actor.id && sq.categoryId) {
+              const srcAccess = await canTeacherAccessCategory(actor.id, Number(sq.categoryId), {
+                allowIfAnyGradeUnlocked: true,
+                preloadedProfile: teacherProfile,
+              });
+              if (!srcAccess.allowed) {
+                return res.status(403).json({
+                  message: srcAccess.message || "Uno o más cuestionarios base pertenecen a una materia bloqueada en tu plan.",
+                  lockedByTeacherPlan: true,
+                  reason: srcAccess.reason,
+                });
+              }
+            }
+          }
+
+          const poolQuestions = await db
+            .select()
+            .from(questionsTable)
+            .where(inArray(questionsTable.quizId, cleanQuizIds));
+
+          if (poolQuestions.length === 0) {
+            return res.status(400).json({ message: "Los cuestionarios seleccionados no tienen preguntas." });
+          }
+
+          const targetCount = Math.min(poolQuestions.length, requestedCount);
+          const shuffled = [...poolQuestions].sort(() => Math.random() - 0.5).slice(0, targetCount);
+          selectedQuestions.push(...shuffled);
+        }
+
+        if (selectedQuestions.length === 0) {
+          return res.status(400).json({ message: "No se encontraron preguntas válidas para armar el parcial." });
+        }
+
+        await storage.synchronizeSequences();
+        const bankTxResult = await db.transaction(async (tx) => {
+          const [created] = await tx
+            .insert(quizzes)
+            .values({
+              title: safeTitle,
+              description: notes ? String(notes).trim() : `Parcial personalizado para ${cls.name}`,
+              categoryId: catIdNum,
+              subcategoryId: null,
+              timeLimit: safeTimeLimitSeconds,
+              difficulty: "intermediate",
+              totalQuestions: selectedQuestions.length,
+              isPublic: false,
+              isVerified: false,
+              isAiGenerated: false,
+              createdByUserId: actor.id,
+            })
+            .returning();
+
+          const qIds = selectedQuestions.map((pq) => pq.id);
+          const allAns = qIds.length > 0
+            ? await tx.select().from(answersTable).where(inArray(answersTable.questionId, qIds))
+            : [];
+          const ansByQ = new Map<number, typeof allAns>();
+          for (const a of allAns) {
+            const list = ansByQ.get(a.questionId) || [];
+            list.push(a);
+            ansByQ.set(a.questionId, list);
+          }
+
+          let qCount = 0;
+          for (const pq of selectedQuestions) {
+            const [newQ] = await tx
+              .insert(questionsTable)
+              .values({
+                quizId: created.id,
+                content: pq.content,
+                type: pq.type,
+                difficulty: pq.difficulty,
+                points: pq.points,
+                explanation: pq.explanation,
+                imageUrl: pq.imageUrl,
+                variables: pq.variables,
+                hint1: pq.hint1,
+                hint2: pq.hint2,
+                hint3: pq.hint3,
+              })
+              .returning();
+            for (const a of ansByQ.get(pq.id) || []) {
+              await tx.insert(answersTable).values({
+                questionId: newQ.id,
+                content: a.content,
+                isCorrect: a.isCorrect,
+                explanation: a.explanation,
+              });
+            }
+            qCount++;
+          }
+
+          const [newAssignment] = await tx
+            .insert(classroomAssignments)
+            .values({
+              classroomId,
+              teacherId: actor.id,
+              quizId: created.id,
+              responseMode: rawRespMode,
+              dueAt: dueAtIso,
+              notes: notes?.trim() || null,
+              targetStudentIds: targetIdsToStore,
+            })
+            .returning();
+
+          for (const sid of targetStudentIds) {
+            await tx
+              .insert(userQuizzes)
+              .values({ userId: sid, quizId: created.id, responseMode: rawRespMode })
+              .onConflictDoNothing();
+          }
+
+          return { created, newAssignment, qCount };
+        });
+
+        examQuiz = bankTxResult.created;
+        createdQuestionsCount = bankTxResult.qCount;
+        return res.status(201).json({
+          success: true,
+          quiz: examQuiz,
+          assignment: bankTxResult.newAssignment,
+          assignedCount: targetStudentIds.length,
+          questionCount: createdQuestionsCount,
+        });
+      }
     } catch (err) {
       console.error("[teacher/create-exam-assignment]", err);
       res.status(500).json({ message: "Error creando el parcial del grupo." });
@@ -2674,7 +3665,11 @@ export function registerTeacherRoutes(
     const actor = (req as any).actor;
     const classroomId = Number(req.params.id);
     const categoryId = Number(req.params.categoryId);
-    const grade = String(req.query.grade || "").trim();
+    if (!Number.isInteger(classroomId) || classroomId <= 0 || !Number.isInteger(categoryId) || categoryId <= 0) {
+      return res.status(400).json({ message: "Parámetros inválidos." });
+    }
+    const rawGrade = String(req.query.grade || "").replace(/^grade-/i, "").trim();
+    const grade = rawGrade.toLowerCase() === FULL_MAP_TOKEN ? "" : rawGrade;
 
     try {
       const cls = await getOwnedClassroom({ id: actor.id, role: actor.role }, classroomId);
@@ -2692,16 +3687,22 @@ export function registerTeacherRoutes(
         )
         .limit(1);
 
-      res.json(
-        cfg || {
+      if (!cfg) {
+        return res.json({
           classroomId,
           categoryId,
           grade,
           hiddenNodeIds: [],
           requiredNodeIds: [],
           customNodeQuizzes: {},
-        }
-      );
+        });
+      }
+      res.json({
+        ...cfg,
+        hiddenNodeIds: stripMasteryIds(cfg.hiddenNodeIds),
+        requiredNodeIds: stripMasteryIds(cfg.requiredNodeIds),
+        customNodeQuizzes: sanitizeCustomNodeQuizzes(cfg.customNodeQuizzes),
+      });
     } catch (err) {
       console.error("[teacher/map-config GET]", err);
       res.status(500).json({ message: "Error cargando configuración del mapa." });
@@ -2712,17 +3713,69 @@ export function registerTeacherRoutes(
     const actor = (req as any).actor;
     const classroomId = Number(req.params.id);
     const categoryId = Number(req.params.categoryId);
-    const grade = String(req.body?.grade || "").trim();
-    const hiddenNodeIds: string[] = Array.isArray(req.body?.hiddenNodeIds) ? req.body.hiddenNodeIds.map(String) : [];
-    const requiredNodeIds: string[] = Array.isArray(req.body?.requiredNodeIds) ? req.body.requiredNodeIds.map(String) : [];
-    const customNodeQuizzes: Record<string, number[]> =
-      req.body?.customNodeQuizzes && typeof req.body.customNodeQuizzes === "object"
-        ? req.body.customNodeQuizzes
-        : {};
+    if (!Number.isInteger(classroomId) || classroomId <= 0 || !Number.isInteger(categoryId) || categoryId <= 0) {
+      return res.status(400).json({ message: "Parámetros inválidos." });
+    }
+    const rawGrade = String(req.body?.grade || "").replace(/^grade-/i, "").trim();
+    const grade = rawGrade.toLowerCase() === FULL_MAP_TOKEN ? "" : rawGrade;
+    const hiddenNodeIds: string[] = stripMasteryIds(req.body?.hiddenNodeIds);
+    const requiredNodeIds: string[] = stripMasteryIds(req.body?.requiredNodeIds);
+    const customNodeQuizzes: Record<string, number[]> = sanitizeCustomNodeQuizzes(req.body?.customNodeQuizzes);
 
     try {
       const cls = await getOwnedClassroom({ id: actor.id, role: actor.role }, classroomId);
       if (!cls) return res.status(403).json({ message: "No tienes permiso sobre este grupo." });
+
+      let teacherAllowedGrades: Record<string, string[]> | null = null;
+      if (actor.role === "teacher") {
+        const access = await canTeacherAccessCategory(actor.id, categoryId, { grade: grade || null });
+        if (!access.allowed) {
+          return res.status(403).json({
+            message: access.message || "Esta materia o grado no está incluido en tu plan docente actual.",
+            lockedByTeacherPlan: true,
+            reason: access.reason,
+          });
+        }
+        const catAccess = await getTeacherEffectiveCategoryAccess(actor.id);
+        teacherAllowedGrades = catAccess.allowedCategoryGrades || null;
+      }
+
+      if (!classroomHasMapScope(cls as any, categoryId, grade || null, teacherAllowedGrades)) {
+        return res.status(403).json({
+          message: "Este mapa no está asignado a este grupo. Agrégalo primero en Editar materias del grupo.",
+          notAssignedToClassroom: true,
+        });
+      }
+
+      // IDOR fix: verify every quiz attached in customNodeQuizzes exists and is accessible to this actor
+      const referencedQuizIds = Array.from(new Set(Object.values(customNodeQuizzes).flat()));
+      if (referencedQuizIds.length > 0) {
+        const qRows = await db
+          .select({
+            id: quizzes.id,
+            isPublic: quizzes.isPublic,
+            createdByUserId: quizzes.createdByUserId,
+            categoryId: quizzes.categoryId,
+          })
+          .from(quizzes)
+          .where(inArray(quizzes.id, referencedQuizIds));
+        if (qRows.length !== referencedQuizIds.length) {
+          return res.status(400).json({ message: "Uno o más cuestionarios adjuntos no existen." });
+        }
+        for (const q of qRows) {
+          const isOwn = q.createdByUserId != null && Number(q.createdByUserId) === Number(actor.id);
+          const isVisible = actor.role === "admin" || Boolean(q.isPublic) || q.createdByUserId == null || isOwn;
+          if (!isVisible) {
+            return res.status(403).json({ message: "No tienes permiso para adjuntar uno de los cuestionarios seleccionados." });
+          }
+          if (actor.role === "teacher" && !isOwn && q.categoryId != null) {
+            const qAccess = await canTeacherAccessCategory(actor.id, Number(q.categoryId), { allowIfAnyGradeUnlocked: true });
+            if (!qAccess.allowed) {
+              return res.status(403).json({ message: "Uno de los cuestionarios adjuntos pertenece a una materia fuera de tu plan." });
+            }
+          }
+        }
+      }
 
       const [existing] = await db
         .select()
@@ -2771,17 +3824,25 @@ export function registerTeacherRoutes(
   apiRouter.get("/student/map-overlay/:categoryId", requireAuth, async (req: Request, res: Response) => {
     const studentId = req.session.userId!;
     const categoryId = Number(req.params.categoryId);
-    const grade = String(req.query.grade || "").trim();
+    if (!Number.isInteger(categoryId) || categoryId <= 0) {
+      return res.status(400).json({ message: "Categoría inválida." });
+    }
+    const rawGrade = String(req.query.grade || "").replace(/^grade-/i, "").trim();
+    const grade = rawGrade.toLowerCase() === FULL_MAP_TOKEN ? "" : rawGrade;
 
     try {
-      const rows = Array.from(
+      const rawRows = Array.from(
         await db.execute(sql`
           SELECT
             cmc.hidden_node_ids, cmc.required_node_ids, cmc.custom_node_quizzes,
-            c.name AS classroom_name, tu.name AS teacher_name
+            c.name AS classroom_name, c.grade AS classroom_grade,
+            c.default_category_ids, c.default_category_grades,
+            tp.allowed_category_grades, tp.school_id,
+            tu.name AS teacher_name
           FROM classroom_members cm
           JOIN classrooms c ON c.id = cm.classroom_id AND c.is_archived = false
           JOIN users tu ON tu.id = c.teacher_id
+          LEFT JOIN teacher_profiles tp ON tp.user_id = c.teacher_id
           JOIN classroom_map_configs cmc
             ON cmc.classroom_id = c.id
             AND cmc.category_id = ${categoryId}
@@ -2789,6 +3850,20 @@ export function registerTeacherRoutes(
           WHERE cm.student_id = ${studentId} AND cm.status = 'active'
         `)
       ) as any[];
+
+      // Only apply overlays for map scopes currently assigned to each classroom
+      const rows = rawRows.filter((r) =>
+        classroomHasMapScope(
+          {
+            grade: r.classroom_grade,
+            defaultCategoryIds: r.default_category_ids,
+            defaultCategoryGrades: r.default_category_grades,
+          },
+          categoryId,
+          grade || null,
+          r.school_id ? null : r.allowed_category_grades
+        )
+      );
 
       if (rows.length === 0) {
         return res.json({
@@ -2806,19 +3881,15 @@ export function registerTeacherRoutes(
       let hiddenSet: Set<string> | null = null;
 
       for (const r of rows) {
-        const h = new Set<string>(Array.isArray(r.hidden_node_ids) ? r.hidden_node_ids.map(String) : []);
+        const h = new Set<string>(stripMasteryIds(r.hidden_node_ids));
         hiddenSet = hiddenSet === null ? h : new Set<string>(Array.from<string>(hiddenSet).filter((x) => h.has(x)));
 
-        const reqList: string[] = Array.isArray(r.required_node_ids) ? r.required_node_ids.map(String) : [];
-        reqList.forEach((n) => requiredSet.add(n));
+        stripMasteryIds(r.required_node_ids).forEach((n) => requiredSet.add(n));
 
-        const cMap = r.custom_node_quizzes && typeof r.custom_node_quizzes === "object" ? r.custom_node_quizzes : {};
+        const cMap = sanitizeCustomNodeQuizzes(r.custom_node_quizzes);
         for (const [nodeId, qIds] of Object.entries(cMap)) {
-          if (!Array.isArray(qIds)) continue;
           const existing = customMap[nodeId] || [];
-          for (const qid of qIds) {
-            const num = Number(qid);
-            if (!Number.isFinite(num)) continue;
+          for (const num of qIds) {
             if (!existing.includes(num)) existing.push(num);
             customIdsSet.add(num);
           }
@@ -3712,7 +4783,7 @@ export function registerTeacherRoutes(
       isShared = true,
     } = req.body || {};
 
-    // Verify active teacher license (admins bypass)
+    // Verify active teacher license & category access (admins bypass)
     if (actor.role === "teacher") {
       try {
         const profile = await getTeacherProfileWithSchool(actor.id);
@@ -3720,6 +4791,19 @@ export function registerTeacherRoutes(
           return res.status(403).json({
             message: "Tu licencia docente o periodo de prueba no está vigente. Contacta al administrador para renovarla.",
           });
+        }
+        if (categoryId && Number.isFinite(Number(categoryId)) && Number(categoryId) > 0) {
+          const access = await canTeacherAccessCategory(actor.id, Number(categoryId), {
+            allowIfAnyGradeUnlocked: true,
+            preloadedProfile: profile,
+          });
+          if (!access.allowed) {
+            return res.status(403).json({
+              message: access.message || "Esta materia no está incluida en tu plan docente actual.",
+              lockedByTeacherPlan: true,
+              reason: access.reason,
+            });
+          }
         }
       } catch (err) {
         console.error("[teacher/class-assistant/generate] license check error:", err);
@@ -3866,6 +4950,113 @@ export function registerTeacherRoutes(
     } catch (err: any) {
       console.error("[teacher/class-assistant/generate]", err);
       res.status(500).json({ message: err?.message || "No se pudo generar la asistencia de clase." });
+    }
+  });
+
+  // POST /api/teacher/onboarding-selection — lock initial trial grade OR subject for independent teachers
+  apiRouter.post("/teacher/onboarding-selection", requireTeacherOrAdmin, async (req: Request, res: Response) => {
+    const actor = (req as any).actor;
+    if (actor.role !== "teacher") {
+      return res.status(403).json({ message: "Solo disponible para cuentas docentes." });
+    }
+    const { selectedGrade, categoryId } = req.body || {};
+
+    try {
+      const profile = await getTeacherProfileWithSchool(actor.id);
+      if (!profile || !profile.needsCategoryOnboarding) {
+        return res.status(403).json({
+          message: "Ya configuraste tu materia o grado inicial. Mejora tu plan para desbloquear más materias.",
+        });
+      }
+
+      const gradeKey =
+        selectedGrade !== undefined && selectedGrade !== null && String(selectedGrade).trim() !== ""
+          ? String(selectedGrade).replace(/^grade-/i, "").trim()
+          : null;
+      const bundle =
+        gradeKey && Object.prototype.hasOwnProperty.call(GRADE_BUNDLES, gradeKey)
+          ? GRADE_BUNDLES[gradeKey]
+          : undefined;
+
+      if (bundle && bundle.length > 0) {
+        const allowedIds: number[] = [];
+        const allowedGrades: Record<string, string[]> = {};
+        for (const item of bundle) {
+          if (!allowedIds.includes(item.categoryId)) allowedIds.push(item.categoryId);
+          if (item.grade !== null) {
+            allowedGrades[String(item.categoryId)] = [item.grade];
+          }
+        }
+        const [updated] = await db
+          .update(teacherProfiles)
+          .set({
+            allowedCategoryIds: allowedIds,
+            allowedCategoryGrades: Object.keys(allowedGrades).length > 0 ? allowedGrades : null,
+          })
+          .where(
+            and(
+              eq(teacherProfiles.userId, actor.id),
+              or(
+                isNull(teacherProfiles.allowedCategoryIds),
+                sql`jsonb_array_length(${teacherProfiles.allowedCategoryIds}) = 0`
+              )
+            )
+          )
+          .returning({ userId: teacherProfiles.userId });
+
+        if (!updated) {
+          return res.status(403).json({
+            message: "Ya configuraste tu materia o grado inicial. Mejora tu plan para desbloquear más materias.",
+          });
+        }
+
+        return res.json({
+          success: true,
+          allowedCategoryIds: allowedIds,
+          allowedCategoryGrades: Object.keys(allowedGrades).length > 0 ? allowedGrades : null,
+        });
+      }
+
+      const catIdNum = Number(categoryId);
+      if (Number.isInteger(catIdNum) && catIdNum > 0) {
+        const [cat] = await db.select({ id: categories.id }).from(categories).where(eq(categories.id, catIdNum)).limit(1);
+        if (!cat) {
+          return res.status(404).json({ message: "Materia no encontrada." });
+        }
+        const [updated] = await db
+          .update(teacherProfiles)
+          .set({
+            allowedCategoryIds: [catIdNum],
+            allowedCategoryGrades: null,
+          })
+          .where(
+            and(
+              eq(teacherProfiles.userId, actor.id),
+              or(
+                isNull(teacherProfiles.allowedCategoryIds),
+                sql`jsonb_array_length(${teacherProfiles.allowedCategoryIds}) = 0`
+              )
+            )
+          )
+          .returning({ userId: teacherProfiles.userId });
+
+        if (!updated) {
+          return res.status(403).json({
+            message: "Ya configuraste tu materia o grado inicial. Mejora tu plan para desbloquear más materias.",
+          });
+        }
+
+        return res.json({
+          success: true,
+          allowedCategoryIds: [catIdNum],
+          allowedCategoryGrades: null,
+        });
+      }
+
+      return res.status(400).json({ message: "Debes elegir un grado escolar o una materia." });
+    } catch (err) {
+      console.error("[teacher/onboarding-selection POST]", err);
+      res.status(500).json({ message: "Error guardando tu selección inicial." });
     }
   });
 

@@ -16,7 +16,7 @@ const userSchema = z.object({
   hintCredits: z.number().default(0),
   canReport: z.boolean().optional(),
   totalReports: z.number().optional(),
-});
+}).passthrough();
 
 type User = z.infer<typeof userSchema>;
 

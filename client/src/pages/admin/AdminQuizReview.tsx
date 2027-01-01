@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, useLocation } from 'wouter';
+import { useSmartBack } from '@/lib/smart-back';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -14,6 +15,7 @@ import { ZoomableImage } from "@/components/ui/ZoomableImage";
 
 function AdminQuizReview({ mode = 'admin' }: { mode?: 'admin' | 'teacher' }) {
   const isTeacherMode = mode === 'teacher';
+  const goBack = useSmartBack(isTeacherMode ? '/teacher/grade' : '/admin/calificar');
   const { progressId } = useParams<{ progressId: string }>();
   const [_, setLocation] = useLocation();
   const [feedbackText, setFeedbackText] = useState('');
@@ -162,7 +164,8 @@ function AdminQuizReview({ mode = 'admin' }: { mode?: 'admin' | 'teacher' }) {
             variant="ghost"
             size="icon"
             className="mr-3 text-slate-400 hover:text-white hover:bg-white/5"
-            onClick={() => setLocation(isTeacherMode ? '/teacher/grade' : '/admin/calificar')}
+            onClick={goBack}
+            title="Volver"
           >
             <ArrowLeft className="h-5 w-5" />
           </Button>

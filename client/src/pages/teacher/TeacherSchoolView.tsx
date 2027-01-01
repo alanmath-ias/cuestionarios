@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { useSmartBack } from "@/lib/smart-back";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -8,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 
 export default function TeacherSchoolView() {
   const { toast } = useToast();
+  const goBack = useSmartBack("/teacher");
   const { data, isLoading, error } = useQuery<any>({
     queryKey: ["/api/teacher/school-overview"],
     retry: false,
@@ -73,11 +75,9 @@ export default function TeacherSchoolView() {
       <div className="max-w-7xl mx-auto space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Link href="/teacher">
-              <Button variant="ghost" size="icon" className="text-slate-400 hover:text-white">
-                <ArrowLeft className="h-5 w-5" />
-              </Button>
-            </Link>
+            <Button variant="ghost" size="icon" onClick={goBack} className="text-slate-400 hover:text-white" title="Volver">
+              <ArrowLeft className="h-5 w-5" />
+            </Button>
             <div>
               <h1 className="text-2xl md:text-3xl font-black text-white flex items-center gap-2">
                 <Building2 className="h-7 w-7 text-indigo-400" />

@@ -53,6 +53,7 @@ export function UsernameSetupDialog({ isOpen, user, onSuccess }: UsernameSetupDi
         onSuccess: () => {
             sessionStorage.removeItem('registerIntentRole');
             queryClient.invalidateQueries({ queryKey: ['/api/user'] });
+            queryClient.invalidateQueries({ queryKey: ['/api/auth/me'] });
             toast({
                 title: "¡Solicitud Recibida!",
                 description: "Hemos notificado al administrador para que vincule tu cuenta con la de tu hijo.",
@@ -77,12 +78,13 @@ export function UsernameSetupDialog({ isOpen, user, onSuccess }: UsernameSetupDi
         onSuccess: () => {
             sessionStorage.removeItem('registerIntentRole');
             queryClient.invalidateQueries({ queryKey: ['/api/user'] });
+            queryClient.invalidateQueries({ queryKey: ['/api/auth/me'] });
             toast({
                 title: "¡Cuenta Docente Activada!",
-                description: "Tienes 14 días de prueba gratis (5 alumnos, 2 grupos, 2 materias).",
+                description: "Tienes 14 días de prueba gratis (5 alumnos, 2 grupos, 1 grado o 1 materia).",
                 className: "bg-cyan-600 text-white border-none"
             });
-            setLocation('/teacher');
+            setLocation('/welcome');
         },
         onError: (error: any) => {
             toast({
@@ -100,6 +102,7 @@ export function UsernameSetupDialog({ isOpen, user, onSuccess }: UsernameSetupDi
         onSuccess: () => {
             sessionStorage.removeItem('registerIntentRole');
             queryClient.invalidateQueries({ queryKey: ['/api/user'] });
+            queryClient.invalidateQueries({ queryKey: ['/api/auth/me'] });
             toast({
                 title: "¡Bienvenido!",
                 description: "Tu nombre de usuario ha sido actualizado.",
@@ -186,7 +189,7 @@ export function UsernameSetupDialog({ isOpen, user, onSuccess }: UsernameSetupDi
                         {isParentMode
                             ? "Completa tus datos para que podamos vincularte con el progreso de tu hijo."
                             : isTeacherMode
-                            ? "Activa tu prueba gratuita de 14 días (hasta 5 estudiantes, 2 grupos y 2 materias)."
+                            ? "Activa tu prueba gratuita de 14 días (hasta 5 estudiantes, 2 grupos y 1 grado escolar o 1 materia)."
                             : "Para terminar tu registro, elige un nombre de usuario único."}
                     </DialogDescription>
                 </DialogHeader>

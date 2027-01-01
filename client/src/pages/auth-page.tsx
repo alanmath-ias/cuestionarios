@@ -102,7 +102,10 @@ export default function AuthPage() {
         username: normalizedUsername,
         password
       });
-      await queryClient.invalidateQueries({ queryKey: ['/api/user'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['/api/user'] }),
+        queryClient.invalidateQueries({ queryKey: ['/api/auth/me'] }),
+      ]);
       setUsername('');
       setPassword('');
       toast({
@@ -161,6 +164,15 @@ export default function AuthPage() {
 
       setRegistrationSuccess(true);
 
+      // Update session caches BEFORE navigating to /welcome so /welcome doesn't see a stale 401 isError and bounce back
+      if (newUser && typeof newUser === 'object') {
+        queryClient.setQueryData(['/api/user'], newUser);
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['/api/user'] }),
+        queryClient.invalidateQueries({ queryKey: ['/api/auth/me'] }),
+      ]);
+
       // Redirect based on role / pending invite
       const hasPendingSchool = !!localStorage.getItem('pendingSchoolJoinCode');
       const hasPendingClass = !!localStorage.getItem('pendingJoinCode');
@@ -169,12 +181,10 @@ export default function AuthPage() {
       } else if (isParent || newUser.role === 'parent') {
         setLocation('/parent-dashboard');
       } else if (isTeacher || newUser.role === 'teacher') {
-        setLocation('/teacher');
+        setLocation('/welcome');
       } else {
         setLocation('/welcome');
       }
-
-      queryClient.invalidateQueries({ queryKey: ['/api/user'] });
 
     } catch (error) {
       console.error('Register error:', error);
@@ -447,7 +457,7 @@ export default function AuthPage() {
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-300">
-                      Incluye hasta 5 estudiantes, 2 grupos y 2 materias asignables durante tu prueba.
+                      Incluye hasta 5 estudiantes, 2 grupos y 1 grado escolar o 1 materia completa durante tu prueba.
                     </p>
                     <input
                       className="w-full bg-slate-950/80 border border-cyan-500/30 rounded-lg py-2 px-3 text-slate-200 placeholder:text-slate-600 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition-all text-sm"

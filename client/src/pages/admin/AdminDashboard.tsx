@@ -346,6 +346,22 @@ const AdminDashboard: React.FC = () => {
               </CardContent>
             </Card>
           </Link>
+
+          <Link href="/welcome?preview=1" className="block">
+            <Card className="shadow-xl border border-purple-500/15 bg-slate-900/50 backdrop-blur group hover:border-purple-500/40 transition-all cursor-pointer h-full">
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wider font-bold text-purple-400/90">Onboarding</p>
+                    <h3 className="text-lg font-black text-white mt-1 group-hover:text-purple-300 transition-colors leading-tight">Vista Registro</h3>
+                  </div>
+                  <div className="p-2 bg-purple-500/10 rounded-lg border border-purple-500/20">
+                    <Eye className="w-5 h-5 text-purple-400" />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">

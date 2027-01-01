@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
+import { useSmartBack } from "@/lib/smart-back";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -246,6 +247,7 @@ function levelBadgeCls(level: string) {
 
 export default function TeacherClassAssistant() {
   const { toast } = useToast();
+  const goBack = useSmartBack("/teacher");
   const { openVideo } = useVideoPlayer();
   const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
@@ -642,11 +644,9 @@ export default function TeacherClassAssistant() {
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Link href="/teacher">
-              <Button variant="ghost" size="icon" className="text-slate-400 hover:text-white">
-                <ArrowLeft className="h-5 w-5" />
-              </Button>
-            </Link>
+            <Button variant="ghost" size="icon" onClick={goBack} className="text-slate-400 hover:text-white" title="Volver">
+              <ArrowLeft className="h-5 w-5" />
+            </Button>
             <div>
               <h1 className="text-2xl md:text-3xl font-black text-white flex items-center gap-2.5">
                 <Sparkles className="h-7 w-7 text-indigo-400" />

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useLocation, Link } from "wouter";
+import { useSmartBack } from "@/lib/smart-back";
 import { Eye, Trash2, ArrowLeft, CheckCircle, Clock } from "lucide-react";
 import { formatAppDateTime } from "@/lib/date-utils";
 import {
@@ -44,6 +45,7 @@ type UserGroup = {
 
 const Calificar = ({ mode = 'admin' }: { mode?: 'admin' | 'teacher' }) => {
   const isTeacherMode = mode === 'teacher';
+  const goBack = useSmartBack(isTeacherMode ? "/teacher" : "/admin");
   const [submissions, setSubmissions] = useState<QuizSubmission[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
@@ -163,12 +165,10 @@ const Calificar = ({ mode = 'admin' }: { mode?: 'admin' | 'teacher' }) => {
       <div className="max-w-6xl mx-auto">
         <div className="mb-8">
           {!selectedUserId ? (
-            <Link href={isTeacherMode ? "/teacher" : "/admin"}>
-              <Button variant="ghost" className="mb-4 text-slate-400 hover:text-white hover:bg-white/5">
-                <ArrowLeft className="h-4 w-4 mr-2" />
-                Volver al Panel
-              </Button>
-            </Link>
+            <Button variant="ghost" onClick={goBack} className="mb-4 text-slate-400 hover:text-white hover:bg-white/5">
+              <ArrowLeft className="h-4 w-4 mr-2" />
+              Volver
+            </Button>
           ) : (
             <Button variant="ghost" onClick={() => setSelectedUserId(null)} className="mb-4 text-slate-400 hover:text-white hover:bg-white/5">
               <ArrowLeft className="h-4 w-4 mr-2" />
